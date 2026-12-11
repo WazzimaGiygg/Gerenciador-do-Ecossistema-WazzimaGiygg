@@ -1,0 +1,888 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowUpDown,
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  BLUEPRINT_LIMITS,
+  ProjectRecord,
+  UPDATE_CATEGORIES,
+  UpdateCategory,
+  UpdateRecord,
+} from '../types';
+
+export type SortField = 'createdAt' | 'updateCode' | 'projectName';
+export type SortDirection = 'asc' | 'desc';
+
+interface SpreadsheetGridProps {
+  projects: ProjectRecord[];
+  updates: UpdateRecord[];
+  loading: boolean;
+  isAdmin: boolean;
+  activeProjectId: string; // 'all' or projectId
+  onSelectProject: (projectId: string) => void;
+  searchQuery: string;
+  categoryFilter: string;
+  sortField: SortField;
+  sortDirection: SortDirection;
+  onToggleSort: (field: SortField) => void;
+  showQuickInsert: boolean;
+  onToggleQuickInsert: (open: boolean) => void;
+  onCreateUpdate: (payload: {
+    updateCode: string;
+    projectId: string;
+    description: string;
+    category: UpdateCategory;
+    published: boolean;
+  }) => Promise<void>;
+  onUpdateEntry: (
+    id: string,
+    payload: {
+      updateCode: string;
+      projectId: string;
+      description: string;
+      category: UpdateCategory;
+      published: boolean;
+    }
+  ) => Promise<void>;
+  onDeleteEntry: (id: string) => Promise<void>;
+  onOpenNewProject: () => void;
+  onEditProject: (project: ProjectRecord) => void;
+  onSeedInitialData: () => Promise<void>;
+  seeding: boolean;
+  recentlyArrivedIds: Set<string>;
+  onResetFilters: () => void;
+}
+
+function formatDateTime(ts: UpdateRecord['createdAt']): string {
+  if (!ts) return 'Agora mesmo';
+  const date = ts.toDate();
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
+  projects,
+  updates,
+  loading,
+  isAdmin,
+  activeProjectId,
+  onSelectProject,
+  searchQuery,
+  categoryFilter,
+  sortField,
+  sortDirection,
+  onToggleSort,
+  showQuickInsert,
+  onToggleQuickInsert,
+  onCreateUpdate,
+  onUpdateEntry,
+  onDeleteEntry,
+  onOpenNewProject,
+  onEditProject,
+  onSeedInitialData,
+  seeding,
+  recentlyArrivedIds,
+  onResetFilters,
+}) => {
+  const [selectedCell, setSelectedCell] = useState<{ rowId: string; colIndex: number; rowIndex: number } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Quick-insert form state
+  const defaultProject = useMemo(() => {
+    if (activeProjectId !== 'all') {
+      return projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+    }
+    return projects[0] || null;
+  }, [activeProjectId, projects]);
+
+  const [newCode, setNewCode] = useState('');
+  const [newProjectId, setNewProjectId] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newCategory, setNewCategory] = useState<UpdateCategory>('Sistema');
+  const [newPublished, setNewPublished] = useState(true);
+  const [insertError, setInsertError] = useState<string | null>(null);
+  const [inserting, setInserting] = useState(false);
+
+  // Inline row edit state
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editCode, setEditCode] = useState('');
+  const [editProjectId, setEditProjectId] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editCategory, setEditCategory] = useState<UpdateCategory>('Sistema');
+  const [editPublished, setEditPublished] = useState(true);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const effectiveNewProjectId = newProjectId || defaultProject?.id || '';
+
+  const selectedUpdate = useMemo(() => {
+    if (!selectedCell) return updates[0] || null;
+    return updates.find((u) => u.id === selectedCell.rowId) || updates[0] || null;
+  }, [selectedCell, updates]);
+
+  const activeCellCoord = useMemo(() => {
+    if (!selectedCell) return updates.length > 0 ? 'A1' : '—';
+    const colLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const letter = colLetters[selectedCell.colIndex] || 'A';
+    return `${letter}${selectedCell.rowIndex + 1}`;
+  }, [selectedCell, updates.length]);
+
+  const countsByProject = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of updates) {
+      map.set(item.projectId, (map.get(item.projectId) || 0) + 1);
+    }
+    return map;
+  }, [updates]);
+
+  const handleCopyCode = async (code: string, rowId: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedId(rowId);
+      setTimeout(() => setCopiedId((prev) => (prev === rowId ? null : prev)), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const suggestNextCode = (projectId: string) => {
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return '';
+    return `${proj.prefix}.B.C.0001`;
+  };
+
+  const handleQuickInsertSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInsertError(null);
+
+    const targetProjId = effectiveNewProjectId;
+    if (!targetProjId) {
+      setInsertError('Crie ou selecione um projeto antes de registrar um update.');
+      return;
+    }
+
+    const trimmedCode = newCode.trim();
+    const trimmedDesc = newDescription.trim();
+
+    if (
+      trimmedCode.length < BLUEPRINT_LIMITS.UPDATE_CODE_MIN ||
+      trimmedCode.length > BLUEPRINT_LIMITS.UPDATE_CODE_MAX ||
+      !BLUEPRINT_LIMITS.UPDATE_CODE_PATTERN.test(trimmedCode)
+    ) {
+      setInsertError('ID Update deve ter 2–64 caracteres (apenas letras, números, ".", "_" ou "-").');
+      return;
+    }
+
+    if (trimmedDesc.length < BLUEPRINT_LIMITS.UPDATE_DESC_MIN || trimmedDesc.length > BLUEPRINT_LIMITS.UPDATE_DESC_MAX) {
+      setInsertError('A descrição deve ter entre 1 e 1000 caracteres.');
+      return;
+    }
+
+    setInserting(true);
+    try {
+      await onCreateUpdate({
+        updateCode: trimmedCode,
+        projectId: targetProjId,
+        description: trimmedDesc,
+        category: newCategory,
+        published: newPublished,
+      });
+      setNewCode('');
+      setNewDescription('');
+      onToggleQuickInsert(false);
+    } catch (err) {
+      setInsertError(err instanceof Error ? err.message : 'Não foi possível salvar a linha.');
+    } finally {
+      setInserting(false);
+    }
+  };
+
+  const startEditingRow = (item: UpdateRecord) => {
+    setEditingRowId(item.id);
+    setEditCode(item.updateCode);
+    setEditProjectId(item.projectId);
+    setEditDescription(item.description);
+    setEditCategory(item.category);
+    setEditPublished(item.published);
+    setEditError(null);
+    setConfirmDeleteId(null);
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    setEditError(null);
+    const trimmedCode = editCode.trim();
+    const trimmedDesc = editDescription.trim();
+
+    if (
+      trimmedCode.length < BLUEPRINT_LIMITS.UPDATE_CODE_MIN ||
+      trimmedCode.length > BLUEPRINT_LIMITS.UPDATE_CODE_MAX ||
+      !BLUEPRINT_LIMITS.UPDATE_CODE_PATTERN.test(trimmedCode)
+    ) {
+      setEditError('ID Update inválido.');
+      return;
+    }
+    if (!trimmedDesc || trimmedDesc.length > BLUEPRINT_LIMITS.UPDATE_DESC_MAX) {
+      setEditError('Descrição inválida.');
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      await onUpdateEntry(id, {
+        updateCode: trimmedCode,
+        projectId: editProjectId,
+        description: trimmedDesc,
+        category: editCategory,
+        published: editPublished,
+      });
+      setEditingRowId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Erro ao atualizar linha.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleTogglePublished = async (item: UpdateRecord) => {
+    await onUpdateEntry(item.id, {
+      updateCode: item.updateCode,
+      projectId: item.projectId,
+      description: item.description,
+      category: item.category,
+      published: !item.published,
+    });
+  };
+
+  const hasActiveFilters = activeProjectId !== 'all' || searchQuery.trim().length > 0 || categoryFilter !== 'all';
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      {/* Spreadsheet Formula / Cell Inspector Bar (fx) */}
+      <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="font-mono font-semibold text-slate-700 bg-white border border-slate-200 px-2 py-1 rounded min-w-[44px] text-center tabular-nums">
+            {activeCellCoord}
+          </span>
+          <span className="font-mono italic font-semibold text-emerald-700 select-none px-1">fx</span>
+        </div>
+        <div className="h-4 w-px bg-slate-200 shrink-0" />
+        <div className="flex-1 min-w-0 flex items-center gap-2 text-slate-700">
+          {selectedUpdate ? (
+            <>
+              <span className="font-mono font-medium text-slate-900 shrink-0">{selectedUpdate.updateCode}</span>
+              <span className="text-slate-300 shrink-0" aria-hidden="true">/</span>
+              <span className="truncate text-slate-600">{selectedUpdate.description}</span>
+            </>
+          ) : (
+            <span className="text-slate-400">Selecione qualquer célula da planilha para inspecionar o registro completo</span>
+          )}
+        </div>
+        {isAdmin && selectedUpdate && editingRowId !== selectedUpdate.id && (
+          <button
+            type="button"
+            onClick={() => startEditingRow(selectedUpdate)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-100 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+          >
+            <Pencil className="w-3 h-3" />
+            Editar selecionada
+          </button>
+        )}
+      </div>
+
+      {/* Admin Quick-Insert Row Drawer */}
+      {isAdmin && showQuickInsert && (
+        <form
+          onSubmit={handleQuickInsertSubmit}
+          className="bg-emerald-50/50 border-b border-emerald-200 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+              <Plus className="w-4 h-4 text-emerald-700" />
+              <span>Inserir nova linha na planilha</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleQuickInsert(false);
+                setInsertError(null);
+              }}
+              className="text-slate-500 hover:text-slate-800 p-1 rounded cursor-pointer"
+              aria-label="Fechar inserção rápida"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {projects.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-emerald-200 rounded-lg p-3 text-xs text-slate-700">
+              <span>Nenhum projeto criado ainda. Crie uma aba de projeto primeiro ou importe os dados iniciais.</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenNewProject}
+                  className="px-3 py-1.5 font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800 transition-colors cursor-pointer"
+                >
+                  Criar primeiro projeto
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+              <div className="md:col-span-3">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Projeto / Aba</label>
+                <select
+                  value={effectiveNewProjectId}
+                  onChange={(e) => {
+                    setNewProjectId(e.target.value);
+                    if (!newCode.trim()) {
+                      setNewCode(suggestNextCode(e.target.value));
+                    }
+                  }}
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.prefix})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">ID Update</label>
+                <input
+                  type="text"
+                  value={newCode}
+                  onChange={(e) => setNewCode(e.target.value)}
+                  placeholder={suggestNextCode(effectiveNewProjectId) || 'SMT.B.C.FA.0847'}
+                  maxLength={BLUEPRINT_LIMITS.UPDATE_CODE_MAX}
+                  className="w-full h-9 px-2.5 font-mono text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  required
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Descrição</label>
+                <input
+                  type="text"
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder='Ex: Definição de novos ID de updates "Super Mario TypeScript"'
+                  maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  required
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Categoria</label>
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as UpdateCategory)}
+                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  {UPDATE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-1 flex md:flex-col justify-end md:items-end pt-0 md:pt-5">
+                <button
+                  type="submit"
+                  disabled={inserting}
+                  className="w-full h-9 px-3 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {inserting ? 'Salvando...' : 'Registrar'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={newPublished}
+                onChange={(e) => setNewPublished(e.target.checked)}
+                className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+              />
+              Publicar imediatamente em tempo real para todos os visitantes
+            </label>
+            {insertError && <span className="text-xs font-medium text-red-700">{insertError}</span>}
+          </div>
+        </form>
+      )}
+
+      {/* Main Spreadsheet Table */}
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+              <th className="w-12 py-2.5 px-2 text-center border-r border-slate-200 font-mono select-none">#</th>
+              <th className="w-48 py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onToggleSort('updateCode')}
+                  className="inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer"
+                >
+                  <span>ID Update</span>
+                  <ArrowUpDown
+                    className={`w-3.5 h-3.5 ${sortField === 'updateCode' ? 'text-emerald-700' : 'text-slate-400'}`}
+                  />
+                </button>
+              </th>
+              <th className="w-56 py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onToggleSort('projectName')}
+                  className="inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer"
+                >
+                  <span>Projeto / Aba</span>
+                  <ArrowUpDown
+                    className={`w-3.5 h-3.5 ${sortField === 'projectName' ? 'text-emerald-700' : 'text-slate-400'}`}
+                  />
+                </button>
+              </th>
+              <th className="min-w-[320px] py-2.5 px-3 border-r border-slate-200">Descrição</th>
+              <th className="w-28 py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Categoria</th>
+              <th className="w-28 py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Status</th>
+              <th className="w-40 py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onToggleSort('createdAt')}
+                  className="inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer"
+                >
+                  <span>Registrado em</span>
+                  <ArrowUpDown
+                    className={`w-3.5 h-3.5 ${sortField === 'createdAt' ? 'text-emerald-700' : 'text-slate-400'}`}
+                  />
+                </button>
+              </th>
+              {isAdmin && <th className="w-32 py-2.5 px-3 text-right whitespace-nowrap">Ações</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 text-sm">
+            {loading ? (
+              Array.from({ length: 5 }).map((_, idx) => (
+                <tr key={`skeleton-${idx}`} className="h-[42px]">
+                  <td className="px-2 py-2.5 border-r border-slate-200 bg-slate-50/50">
+                    <div className="h-3 w-4 mx-auto bg-slate-200 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-32 bg-slate-200 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-36 bg-slate-100 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-64 bg-slate-100 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-16 bg-slate-100 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-16 bg-slate-100 rounded animate-pulse" />
+                  </td>
+                  <td className="px-3 py-2.5 border-r border-slate-200">
+                    <div className="h-3.5 w-24 bg-slate-100 rounded animate-pulse" />
+                  </td>
+                  {isAdmin && (
+                    <td className="px-3 py-2.5">
+                      <div className="h-3.5 w-16 ml-auto bg-slate-100 rounded animate-pulse" />
+                    </td>
+                  )}
+                </tr>
+              ))
+            ) : updates.length === 0 ? (
+              <tr>
+                <td colSpan={isAdmin ? 8 : 7} className="py-14 px-6 text-center">
+                  <div className="max-w-md mx-auto space-y-3">
+                    <FileSpreadsheet className="w-8 h-8 text-slate-400 mx-auto" />
+                    <h3 className="text-base font-semibold text-slate-900">
+                      {hasActiveFilters
+                        ? 'Nenhuma atualização encontrada com esses filtros'
+                        : 'Nenhuma atualização registrada ainda'}
+                    </h3>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {hasActiveFilters
+                        ? 'Ajuste a busca ou altere a aba de projeto para visualizar os registros existentes.'
+                        : isAdmin
+                        ? 'Comece inserindo uma nova linha na planilha ou importe diretamente os registros iniciais do arquivo General_Updates.'
+                        : 'Assim que um administrador registrar uma nova linha no Firebase, ela aparecerá aqui em tempo real.'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={onResetFilters}
+                          className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
+                        >
+                          Limpar filtros
+                        </button>
+                      )}
+                      {isAdmin && !hasActiveFilters && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onToggleQuickInsert(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Inserir primeira linha
+                          </button>
+                          <button
+                            type="button"
+                            disabled={seeding}
+                            onClick={onSeedInitialData}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            {seeding ? 'Importando...' : 'Carregar General_Updates inicial'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            ) : (
+              updates.map((item, rowIndex) => {
+                const isEditing = editingRowId === item.id;
+                const isRecent = recentlyArrivedIds.has(item.id);
+
+                if (isEditing) {
+                  return (
+                    <tr key={item.id} className="bg-emerald-50/40">
+                      <td className="px-2 py-2 border-r border-slate-200 text-center font-mono text-xs text-slate-500 tabular-nums">
+                        {rowIndex + 1}
+                      </td>
+                      <td className="px-2 py-2 border-r border-slate-200">
+                        <input
+                          type="text"
+                          value={editCode}
+                          onChange={(e) => setEditCode(e.target.value)}
+                          maxLength={BLUEPRINT_LIMITS.UPDATE_CODE_MAX}
+                          className="w-full h-8 px-2 font-mono text-xs bg-white border border-emerald-500 rounded focus:outline-none"
+                        />
+                      </td>
+                      <td className="px-2 py-2 border-r border-slate-200">
+                        <select
+                          value={editProjectId}
+                          onChange={(e) => setEditProjectId(e.target.value)}
+                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none"
+                        >
+                          {projects.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-2 py-2 border-r border-slate-200">
+                        <input
+                          type="text"
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                          className="w-full h-8 px-2 text-xs bg-white border border-emerald-500 rounded focus:outline-none"
+                        />
+                        {editError && <p className="text-[11px] text-red-700 mt-1">{editError}</p>}
+                      </td>
+                      <td className="px-2 py-2 border-r border-slate-200">
+                        <select
+                          value={editCategory}
+                          onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
+                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none"
+                        >
+                          {UPDATE_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-2 py-2 border-r border-slate-200">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editPublished}
+                            onChange={(e) => setEditPublished(e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-700"
+                          />
+                          <span>{editPublished ? 'Publicado' : 'Rascunho'}</span>
+                        </label>
+                      </td>
+                      <td className="px-3 py-2 border-r border-slate-200 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                        {formatDateTime(item.createdAt)}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => handleSaveEdit(item.id)}
+                            className="px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+                          >
+                            {savingEdit ? '...' : 'Salvar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRowId(null)}
+                            className="px-2 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                const cellHighlight = (colIdx: number) =>
+                  selectedCell?.rowId === item.id && selectedCell?.colIndex === colIdx
+                    ? 'ring-2 ring-inset ring-emerald-700 bg-emerald-50/20'
+                    : '';
+
+                return (
+                  <tr
+                    key={item.id}
+                    className={`group hover:bg-slate-50/90 transition-colors ${
+                      isRecent ? 'animate-row-arrive' : ''
+                    } ${!item.published ? 'bg-amber-50/30' : ''}`}
+                  >
+                    <td className="px-2 py-2.5 border-r border-slate-200 text-center font-mono text-xs text-slate-400 bg-slate-50/60 tabular-nums select-none">
+                      {rowIndex + 1}
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 0, rowIndex })}
+                      onDoubleClick={() => isAdmin && startEditingRow(item)}
+                      className={`px-3 py-2.5 border-r border-slate-200 font-mono text-xs font-medium text-slate-900 whitespace-nowrap cursor-cell ${cellHighlight(
+                        0
+                      )}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{item.updateCode}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleCopyCode(item.updateCode, item.id);
+                          }}
+                          title="Copiar ID Update"
+                          className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 p-0.5 rounded transition-opacity cursor-pointer"
+                        >
+                          {copiedId === item.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 1, rowIndex })}
+                      onDoubleClick={() => isAdmin && startEditingRow(item)}
+                      className={`px-3 py-2.5 border-r border-slate-200 text-xs text-slate-700 whitespace-nowrap cursor-cell ${cellHighlight(
+                        1
+                      )}`}
+                    >
+                      <span className="font-medium text-slate-800">{item.projectName}</span>
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 2, rowIndex })}
+                      onDoubleClick={() => isAdmin && startEditingRow(item)}
+                      className={`px-3 py-2.5 border-r border-slate-200 text-[13px] text-slate-800 leading-snug cursor-cell ${cellHighlight(
+                        2
+                      )}`}
+                    >
+                      {item.description}
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 3, rowIndex })}
+                      className={`px-3 py-2.5 border-r border-slate-200 text-xs text-slate-600 whitespace-nowrap cursor-cell ${cellHighlight(
+                        3
+                      )}`}
+                    >
+                      {item.category}
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 4, rowIndex })}
+                      className={`px-3 py-2.5 border-r border-slate-200 text-xs whitespace-nowrap cursor-cell ${cellHighlight(
+                        4
+                      )}`}
+                    >
+                      {item.published ? (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          Publicado
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+                          <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                          Rascunho
+                        </span>
+                      )}
+                    </td>
+
+                    <td
+                      onClick={() => setSelectedCell({ rowId: item.id, colIndex: 5, rowIndex })}
+                      className={`px-3 py-2.5 border-r border-slate-200 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap cursor-cell ${cellHighlight(
+                        5
+                      )}`}
+                    >
+                      {formatDateTime(item.createdAt)}
+                    </td>
+
+                    {isAdmin && (
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        {confirmDeleteId === item.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void onDeleteEntry(item.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-2 py-1 text-xs font-medium text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                            >
+                              Confirmar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
+                            >
+                              Não
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePublished(item)}
+                              title={item.published ? 'Mover para rascunho' : 'Publicar linha'}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            >
+                              {item.published ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditingRow(item)}
+                              title="Editar linha"
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              title="Excluir linha"
+                              className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Bottom Spreadsheet Sheet Tabs Bar */}
+      <div className="flex items-center justify-between gap-4 px-3 py-2 bg-slate-50 border-t border-slate-200 overflow-x-auto">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => onSelectProject('all')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeProjectId === 'all'
+                ? 'bg-white text-slate-900 border border-slate-300 font-semibold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            Todas as Abas <span className="font-mono text-slate-400 ml-1 tabular-nums">{updates.length}</span>
+          </button>
+
+          {projects.map((proj) => {
+            const isActive = activeProjectId === proj.id;
+            const count = countsByProject.get(proj.id) || 0;
+            return (
+              <div key={proj.id} className="inline-flex items-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSelectProject(proj.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-white text-emerald-900 border border-emerald-300 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  <span className="font-mono text-[11px] text-emerald-700">{proj.prefix}</span>
+                  <span>{proj.name}</span>
+                  {activeProjectId === 'all' && (
+                    <span className="font-mono text-slate-400 tabular-nums">{count}</span>
+                  )}
+                  {!proj.published && <EyeOff className="w-3 h-3 text-amber-700" />}
+                </button>
+                {isAdmin && isActive && (
+                  <button
+                    type="button"
+                    onClick={() => onEditProject(proj)}
+                    title="Configurar aba do projeto"
+                    className="ml-0.5 p-1 text-slate-400 hover:text-slate-800 rounded cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenNewProject}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Nova Aba
+            </button>
+          )}
+        </div>
+
+        <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 font-mono tabular-nums shrink-0">
+          <span>{updates.length} linha(s)</span>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,951 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  Download,
+  FileUp,
+  LogOut,
+  Plus,
+  Search,
+  ShieldCheck,
+  Table2,
+} from 'lucide-react';
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
+import {
+  AdminInviteRecord,
+  BLUEPRINT_LIMITS,
+  ProjectRecord,
+  UPDATE_CATEGORIES,
+  UpdateCategory,
+  UpdateRecord,
+} from './types';
+import {
+  DEFAULT_SEED_CSV,
+  exportUpdatesToCsv,
+  makeSafeDocId,
+  ParsedCsvRow,
+  parseUpdatesCsv,
+} from './utils/csvParser';
+import { SortDirection, SortField, SpreadsheetGrid } from './components/SpreadsheetGrid';
+import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [updates, setUpdates] = useState<UpdateRecord[]>([]);
+  const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [liveSyncedAt, setLiveSyncedAt] = useState<Date | null>(null);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  // Filters & sorting
+  const [activeProjectId, setActiveProjectId] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [sortField, setSortField] = useState<SortField>('createdAt');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+
+  // UI modals & drawers
+  const [showQuickInsert, setShowQuickInsert] = useState(false);
+  const [projectModalState, setProjectModalState] = useState<{ open: boolean; project: ProjectRecord | null }>({
+    open: false,
+    project: null,
+  });
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+
+  // Highlight newly arrived real-time rows
+  const seenUpdateIdsRef = useRef<Set<string>>(new Set());
+  const initialSnapshotDoneRef = useRef(false);
+  const [recentlyArrivedIds, setRecentlyArrivedIds] = useState<Set<string>>(new Set());
+
+  const sheetSectionRef = useRef<HTMLElement | null>(null);
+  const projectsSectionRef = useRef<HTMLElement | null>(null);
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const captureFirestoreError = useCallback(
+    (err: unknown, op: OperationType, path: string | null) => {
+      try {
+        handleFirestoreError(err, op, path);
+      } catch (wrapped) {
+        setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    },
+    []
+  );
+
+  // 1. Auth readiness & Admin verification gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      setAuthMessage(null);
+
+      if (!currentUser) {
+        setIsAdmin(false);
+        setAuthReady(true);
+        return;
+      }
+
+      const emailLower = (currentUser.email || '').toLowerCase();
+      if (!currentUser.emailVerified || !emailLower) {
+        setIsAdmin(false);
+        setAuthReady(true);
+        return;
+      }
+
+      if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
+        setIsAdmin(true);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const inviteSnap = await getDoc(doc(db, 'admin_invites', emailLower));
+        setIsAdmin(inviteSnap.exists());
+      } catch {
+        setIsAdmin(false);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  // 2. Real-time Projects listener
+  useEffect(() => {
+    if (!authReady) return;
+
+    const projectsQuery = isAdmin
+      ? query(collection(db, 'projects'), limit(100))
+      : query(collection(db, 'projects'), where('published', '==', true), limit(100));
+
+    const unsubscribe = onSnapshot(
+      projectsQuery,
+      (snapshot) => {
+        const next: ProjectRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ''),
+            prefix: String(data.prefix || ''),
+            description: String(data.description || ''),
+            published: Boolean(data.published),
+            sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+            createdBy: String(data.createdBy || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        next.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'));
+        setProjects(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'projects');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError]);
+
+  // 3. Real-time Updates listener
+  useEffect(() => {
+    if (!authReady) return;
+
+    setDataLoading(true);
+    const updatesQuery = isAdmin
+      ? query(collection(db, 'updates'), limit(200))
+      : query(collection(db, 'updates'), where('published', '==', true), limit(200));
+
+    const unsubscribe = onSnapshot(
+      updatesQuery,
+      (snapshot) => {
+        const next: UpdateRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            updateCode: String(data.updateCode || ''),
+            projectId: String(data.projectId || ''),
+            projectName: String(data.projectName || ''),
+            description: String(data.description || ''),
+            category: (UPDATE_CATEGORIES.includes(data.category) ? data.category : 'Sistema') as UpdateCategory,
+            published: Boolean(data.published),
+            authorId: String(data.authorId || ''),
+            authorName: String(data.authorName || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+
+        if (initialSnapshotDoneRef.current) {
+          const newlyAdded = next
+            .filter((item) => !seenUpdateIdsRef.current.has(item.id))
+            .map((item) => item.id);
+          if (newlyAdded.length > 0) {
+            setRecentlyArrivedIds(new Set(newlyAdded));
+            setTimeout(() => setRecentlyArrivedIds(new Set()), 2200);
+          }
+        }
+        seenUpdateIdsRef.current = new Set(next.map((item) => item.id));
+        initialSnapshotDoneRef.current = true;
+
+        setUpdates(next);
+        setLiveSyncedAt(new Date());
+        setDataLoading(false);
+      },
+      (err) => {
+        setDataLoading(false);
+        captureFirestoreError(err, OperationType.LIST, 'updates');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError]);
+
+  // 4. Real-time Admin Invites listener (Admin only)
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setAdminInvites([]);
+      return;
+    }
+
+    const invitesQuery = query(collection(db, 'admin_invites'), limit(50));
+    const unsubscribe = onSnapshot(
+      invitesQuery,
+      (snapshot) => {
+        const next: AdminInviteRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            email: String(data.email || d.id),
+            label: String(data.label || ''),
+            addedBy: String(data.addedBy || ''),
+            createdAt: data.createdAt || null,
+          };
+        });
+        setAdminInvites(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'admin_invites');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError]);
+
+  // Auth actions
+  const handleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthMessage(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao autenticar com o Google.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthMessage(msg);
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setShowQuickInsert(false);
+    setCsvModalOpen(false);
+    setAdminModalOpen(false);
+    setProjectModalState({ open: false, project: null });
+  };
+
+  // Filtered & sorted rows
+  const filteredUpdates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const list = updates.filter((item) => {
+      if (activeProjectId !== 'all' && item.projectId !== activeProjectId) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && item.category !== categoryFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'updateCode') {
+        cmp = a.updateCode.localeCompare(b.updateCode, 'pt-BR');
+      } else if (sortField === 'projectName') {
+        cmp = a.projectName.localeCompare(b.projectName, 'pt-BR');
+      } else {
+        const timeA = a.createdAt ? a.createdAt.toMillis() : Date.now();
+        const timeB = b.createdAt ? b.createdAt.toMillis() : Date.now();
+        cmp = timeA - timeB;
+      }
+      return sortDirection === 'asc' ? cmp : -cmp;
+    });
+
+    return list;
+  }, [updates, activeProjectId, categoryFilter, searchQuery, sortField, sortDirection]);
+
+  const handleToggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection(field === 'createdAt' ? 'desc' : 'asc');
+    }
+  };
+
+  // CRUD Mutations (Admin only)
+  const getAuthorDisplayName = () => {
+    const raw = user?.displayName || user?.email?.split('@')[0] || 'Administrador';
+    return raw.trim().slice(0, BLUEPRINT_LIMITS.AUTHOR_NAME_MAX) || 'Administrador';
+  };
+
+  const handleCreateUpdate = async (payload: {
+    updateCode: string;
+    projectId: string;
+    description: string;
+    category: UpdateCategory;
+    published: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    const proj = projects.find((p) => p.id === payload.projectId);
+    if (!proj) throw new Error('Projeto selecionado não encontrado.');
+
+    try {
+      await addDoc(collection(db, 'updates'), {
+        updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+        projectId: proj.id,
+        projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+        description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+        category: payload.category,
+        published: payload.published,
+        authorId: user.uid,
+        authorName: getAuthorDisplayName(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'updates');
+    }
+  };
+
+  const handleUpdateEntry = async (
+    id: string,
+    payload: {
+      updateCode: string;
+      projectId: string;
+      description: string;
+      category: UpdateCategory;
+      published: boolean;
+    }
+  ) => {
+    if (!user || !isAdmin) return;
+    const proj = projects.find((p) => p.id === payload.projectId);
+    if (!proj) throw new Error('Projeto selecionado não encontrado.');
+
+    try {
+      await updateDoc(doc(db, 'updates', id), {
+        updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+        projectId: proj.id,
+        projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+        description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+        category: payload.category,
+        published: payload.published,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `updates/${id}`);
+    }
+  };
+
+  const handleDeleteEntry = async (id: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'updates', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `updates/${id}`);
+    }
+  };
+
+  const handleSaveProject = async (data: {
+    id?: string;
+    name: string;
+    prefix: string;
+    description: string;
+    published: boolean;
+    sortOrder: number;
+  }) => {
+    if (!user || !isAdmin) return;
+
+    if (data.id) {
+      try {
+        await updateDoc(doc(db, 'projects', data.id), {
+          name: data.name,
+          prefix: data.prefix,
+          description: data.description,
+          published: data.published,
+          sortOrder: data.sortOrder,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `projects/${data.id}`);
+      }
+      return;
+    }
+
+    const candidateId = makeSafeDocId(data.name);
+    const existingWithId = projects.some((p) => p.id === candidateId);
+    const finalId = existingWithId ? `${candidateId}-${Date.now().toString(36)}` : candidateId;
+
+    try {
+      await setDoc(doc(db, 'projects', finalId), {
+        name: data.name,
+        prefix: data.prefix,
+        description: data.description,
+        published: data.published,
+        sortOrder: data.sortOrder,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `projects/${finalId}`);
+    }
+  };
+
+  const handleImportCsvRows = async (rows: ParsedCsvRow[]) => {
+    if (!user || !isAdmin || rows.length === 0) return;
+
+    const batch = writeBatch(db);
+    const projectLookup = new Map<string, ProjectRecord>();
+    for (const p of projects) {
+      projectLookup.set(p.name.toLowerCase(), p);
+    }
+
+    let nextOrder = projects.length;
+    const authorName = getAuthorDisplayName();
+
+    for (const row of rows) {
+      const key = row.projectName.toLowerCase();
+      let targetProject = projectLookup.get(key);
+
+      if (!targetProject) {
+        const newProjId = makeSafeDocId(row.projectName);
+        const projRef = doc(db, 'projects', newProjId);
+        const createdProj: ProjectRecord = {
+          id: newProjId,
+          name: row.projectName.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+          prefix: row.projectPrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX),
+          description: '',
+          published: true,
+          sortOrder: nextOrder,
+          createdBy: user.uid,
+          createdAt: null,
+          updatedAt: null,
+        };
+        nextOrder += 1;
+        projectLookup.set(key, createdProj);
+        targetProject = createdProj;
+
+        batch.set(projRef, {
+          name: createdProj.name,
+          prefix: createdProj.prefix,
+          description: '',
+          published: true,
+          sortOrder: createdProj.sortOrder,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const updateRef = doc(collection(db, 'updates'));
+      batch.set(updateRef, {
+        updateCode: row.updateCode.slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+        projectId: targetProject.id,
+        projectName: targetProject.name,
+        description: row.description.slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+        category: row.category,
+        published: true,
+        authorId: user.uid,
+        authorName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'updates/batch');
+    }
+  };
+
+  const handleSeedInitialData = async () => {
+    setSeeding(true);
+    try {
+      const parsed = parseUpdatesCsv(DEFAULT_SEED_CSV);
+      if (parsed.rows.length > 0) {
+        await handleImportCsvRows(parsed.rows);
+      }
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleAddAdmin = async (email: string, label: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await setDoc(doc(db, 'admin_invites', email), {
+        email,
+        label,
+        addedBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `admin_invites/${email}`);
+    }
+  };
+
+  const handleRemoveAdmin = async (email: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'admin_invites', email));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `admin_invites/${email}`);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csvContent = exportUpdatesToCsv(projects, filteredUpdates, true);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'central_updates.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const scrollToSection = (ref: React.RefObject<HTMLElement | null>) => {
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const projectSummaryRows = useMemo(() => {
+    return projects.map((p) => {
+      const projUpdates = updates.filter((u) => u.projectId === p.id);
+      const latest = projUpdates[0];
+      return {
+        project: p,
+        count: projUpdates.length,
+        latestCode: latest?.updateCode || '—',
+        latestDesc: latest?.description || 'Sem registros publicados ainda.',
+      };
+    });
+  }, [projects, updates]);
+
+  const syncedTimeLabel = liveSyncedAt
+    ? new Intl.DateTimeFormat('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(liveSyncedAt)
+    : 'Conectando';
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* 3-Zone Top Bar Contract */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single text element wordmark */}
+          <a
+            href="#planilha"
+            onClick={(e) => {
+              e.preventDefault();
+              scrollToSection(sheetSectionRef);
+            }}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display"
+          >
+            Central de Updates
+          </a>
+
+          {/* Zone 2: Concise single-line nav links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <button
+              type="button"
+              onClick={() => scrollToSection(sheetSectionRef)}
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Planilha
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection(projectsSectionRef)}
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Projetos
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Exportar CSV
+            </button>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(true)}
+                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Administradores
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Acesso Restrito
+              </button>
+            )}
+          </nav>
+
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center shrink-0">
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickInsert((prev) => !prev);
+                  scrollToSection(sheetSectionRef);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Novo Update</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleSignIn()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {authLoading ? 'Conectando...' : 'Entrar como Admin'}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-8">
+        {/* Hero / Intro & Real-Time Metadata */}
+        <section ref={sheetSectionRef} id="planilha" className="space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+                Planilha de Atualizações em Tempo Real
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.
+              </p>
+            </div>
+
+            {/* Clean Unboxed Metadata */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-slate-700 font-sans font-medium">
+                <Table2 className="w-3.5 h-3.5 text-emerald-700" />
+                Sincronizado em tempo real
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{projects.length} projeto(s)</span>
+              <span aria-hidden="true">·</span>
+              <span>{updates.length} registro(s)</span>
+              <span aria-hidden="true">·</span>
+              <span>Última leitura {syncedTimeLabel}</span>
+            </div>
+          </div>
+
+          {/* Signed-in Status & Non-Admin Notice */}
+          {authMessage && (
+            <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 text-xs text-red-800">
+              {authMessage}
+            </div>
+          )}
+
+          {user && !isAdmin && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+              <span>
+                Sessão conectada como <strong className="font-semibold">{user.email}</strong> (somente leitura — apenas administradores autorizados podem inserir dados).
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center gap-1.5 px-3 py-1 font-medium text-amber-950 bg-white border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sair
+              </button>
+            </div>
+          )}
+
+          {/* Workspace Toolbar */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
+            <div className="flex flex-1 flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filtrar por ID Update, descrição ou projeto..."
+                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filtrar por categoria"
+                className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              >
+                <option value="all">Todas as categorias</option>
+                {UPDATE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={filteredUpdates.length === 0}
+                className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Exportar CSV
+              </button>
+
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCsvModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    Importar CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProjectModalState({ open: true, project: null })}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Nova Aba
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Admins
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    title={`Conectado como ${user?.email || ''}`}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sair
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Main Spreadsheet Component */}
+          <SpreadsheetGrid
+            projects={projects}
+            updates={filteredUpdates}
+            loading={dataLoading}
+            isAdmin={isAdmin}
+            activeProjectId={activeProjectId}
+            onSelectProject={setActiveProjectId}
+            searchQuery={searchQuery}
+            categoryFilter={categoryFilter}
+            sortField={sortField}
+            sortDirection={sortDirection}
+            onToggleSort={handleToggleSort}
+            showQuickInsert={showQuickInsert}
+            onToggleQuickInsert={setShowQuickInsert}
+            onCreateUpdate={handleCreateUpdate}
+            onUpdateEntry={handleUpdateEntry}
+            onDeleteEntry={handleDeleteEntry}
+            onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
+            onEditProject={(proj) => setProjectModalState({ open: true, project: proj })}
+            onSeedInitialData={handleSeedInitialData}
+            seeding={seeding}
+            recentlyArrivedIds={recentlyArrivedIds}
+            onResetFilters={() => {
+              setActiveProjectId('all');
+              setSearchQuery('');
+              setCategoryFilter('all');
+            }}
+          />
+        </section>
+
+        {/* Projects Directory Summary */}
+        <section ref={projectsSectionRef} id="projetos" className="space-y-4 pt-2">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">Abas e Projetos Registrados</h2>
+              <p className="text-xs text-slate-500">
+                Selecione um projeto para filtrar a planilha ou visualizar o último ID cadastrado.
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setProjectModalState({ open: true, project: null })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Adicionar Projeto
+              </button>
+            )}
+          </div>
+
+          {projectSummaryRows.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+              Nenhuma aba de projeto cadastrada ainda.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {projectSummaryRows.map(({ project, count, latestCode, latestDesc }) => {
+                const isSelected = activeProjectId === project.id;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveProjectId(isSelected ? 'all' : project.id);
+                      scrollToSection(sheetSectionRef);
+                    }}
+                    className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
+                      isSelected
+                        ? 'border-emerald-600 ring-1 ring-emerald-600'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
+                      <span className="font-semibold text-emerald-800">{project.prefix}</span>
+                      <span>{count} update(s)</span>
+                    </div>
+                    <h3 className="text-sm font-semibold text-slate-900 truncate">{project.name}</h3>
+                    <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
+                    <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Último ID:</span>
+                      <span className="font-mono font-medium text-slate-800">{latestCode}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* Quiet Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="max-w-[1380px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+          <span>Central de Updates · Leitura pública em tempo real · Inserção restrita a administradores</span>
+          {user && isAdmin ? (
+            <span className="font-mono text-emerald-800">Admin ativo: {user.email}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSignIn()}
+              className="text-slate-700 hover:text-slate-900 underline underline-offset-4 cursor-pointer"
+            >
+              Autenticar administrador
+            </button>
+          )}
+        </div>
+      </footer>
+
+      {/* Admin Modals */}
+      {isAdmin && projectModalState.open && (
+        <ProjectModal
+          project={projectModalState.project}
+          nextSortOrder={projects.length}
+          onClose={() => setProjectModalState({ open: false, project: null })}
+          onSave={handleSaveProject}
+        />
+      )}
+
+      {isAdmin && csvModalOpen && (
+        <CsvImportModal
+          onClose={() => setCsvModalOpen(false)}
+          onImportRows={handleImportCsvRows}
+        />
+      )}
+
+      {isAdmin && adminModalOpen && (
+        <AdminManagerModal
+          bootstrappedEmail={BOOTSTRAPPED_ADMIN_EMAIL}
+          invites={adminInvites}
+          onClose={() => setAdminModalOpen(false)}
+          onAddAdmin={handleAddAdmin}
+          onRemoveAdmin={handleRemoveAdmin}
+        />
+      )}
+    </div>
+  );
+}

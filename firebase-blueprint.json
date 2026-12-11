@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "A project tab in the update spreadsheet (e.g., Super Mario TypeScript, WazzimaGiygg Wiki).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the project tab.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Short uppercase code prefix for update IDs (e.g., SMT, WZW).",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9._-]+$"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary of the project.",
+          "maxLength": 300
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this project is visible to public visitors."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order for spreadsheet tabs."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the admin who created the project.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project was last updated."
+        }
+      },
+      "required": [
+        "name",
+        "prefix",
+        "description",
+        "published",
+        "sortOrder",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UpdateEntry": {
+      "title": "UpdateEntry",
+      "description": "A single update row inside the real-time spreadsheet.",
+      "type": "object",
+      "properties": {
+        "updateCode": {
+          "type": "string",
+          "description": "Structured update identifier (e.g., SMT.B.C.FA.0846).",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Reference ID of the parent project document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Denormalized project name for fast spreadsheet display.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed description of the update.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "description": "Update classification.",
+          "enum": ["Sistema", "Conteúdo", "Correção", "Estrutura", "Outro"]
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the update row is visible to public visitors."
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID of the admin who created this update.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name of the admin author (no PII email).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the update was logged."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the update was last modified."
+        }
+      },
+      "required": [
+        "updateCode",
+        "projectId",
+        "projectName",
+        "description",
+        "category",
+        "published",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Authorized administrator email allowlist record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google email address of the authorized administrator.",
+          "minLength": 5,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "Display label or name for the administrator.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "UID of the admin who added this entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["email", "label", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Spreadsheet tabs/projects. Publicly readable when published == true; writable only by verified admins."
+    },
+    "/updates/{updateId}": {
+      "schema": { "$ref": "#/entities/UpdateEntry" },
+      "description": "Real-time update rows. Publicly readable when published == true; writable only by verified admins."
+    },
+    "/admin_invites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Authorized admin email allowlist. Strictly isolated from public reads."
+    }
+  }
+}

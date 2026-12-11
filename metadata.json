@@ -1,0 +1,6 @@
+{
+  "name": "Central de Updates",
+  "description": "Central de updates em tempo real inspirada em planilhas online, com registro exclusivo para administradores via Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

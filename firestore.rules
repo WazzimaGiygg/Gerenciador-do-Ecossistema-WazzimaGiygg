@@ -1,0 +1,188 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 128 &&
+        email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() &&
+        request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com';
+    }
+
+    function isInvitedAdmin() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/admin_invites/$(request.auth.token.email));
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || isInvitedAdmin();
+    }
+
+    // --- Validation Blueprints ---
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'name', 'prefix', 'description', 'published',
+          'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'prefix', 'description', 'published',
+          'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.prefix is string && data.prefix.size() >= 1 && data.prefix.size() <= 16 &&
+        data.prefix.matches('^[A-Z0-9._-]+$') &&
+        data.description is string && data.description.size() <= 300 &&
+        data.published is bool &&
+        data.sortOrder is number && data.sortOrder >= 0 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUpdateEntry(data) {
+      return data.keys().hasAll([
+          'updateCode', 'projectId', 'projectName', 'description',
+          'category', 'published', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'updateCode', 'projectId', 'projectName', 'description',
+          'category', 'published', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.updateCode is string && data.updateCode.size() >= 2 && data.updateCode.size() <= 64 &&
+        data.updateCode.matches('^[A-Za-z0-9._-]+$') &&
+        isValidId(data.projectId) &&
+        data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        data.category in ['Sistema', 'Conteúdo', 'Correção', 'Estrutura', 'Outro'] &&
+        data.published is bool &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt']) &&
+        isValidEmailId(data.email) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'prefix', 'description', 'published', 'sortOrder', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidId(projectId) && isAdmin();
+    }
+
+    match /updates/{updateId} {
+      allow get: if isValidId(updateId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(updateId) &&
+        isValidUpdateEntry(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if isVerified() &&
+        isValidId(updateId) &&
+        isValidUpdateEntry(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'updateCode', 'projectId', 'projectName', 'description',
+          'category', 'published', 'updatedAt'
+        ]) &&
+        isAdmin() &&
+        existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow delete: if isVerified() && isValidId(updateId) && isAdmin();
+    }
+
+    match /admin_invites/{inviteEmail} {
+      allow get: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        (request.auth.token.email == inviteEmail || isAdmin());
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        isValidAdminInvite(incoming()) &&
+        incoming().email == inviteEmail &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+
+      allow delete: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        inviteEmail != 'pedrohenriquecardonaperes@gmail.com' &&
+        isAdmin();
+    }
+  }
+}
