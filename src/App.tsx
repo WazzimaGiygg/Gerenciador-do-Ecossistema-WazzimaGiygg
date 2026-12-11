@@ -20,8 +20,10 @@ import {
   Database,
   Download,
   FileUp,
+  GitCommitHorizontal,
   LogOut,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Table2,
@@ -68,6 +70,8 @@ import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/Ad
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
 import { JsonUploadModal } from './components/JsonUploadModal';
 import { TotpAuthModal } from './components/TotpAuthModal';
+import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
+import { GitHubCommitEntry } from './services/githubCommitsService';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -116,6 +120,7 @@ export default function App() {
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [jsonUploadOpen, setJsonUploadOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [commitsRefreshTrigger, setCommitsRefreshTrigger] = useState(0);
 
   // Highlight newly arrived real-time rows
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
@@ -983,6 +988,91 @@ export default function App() {
     }, 30);
   };
 
+  const handlePromoteCommitToUpdate = async (commit: GitHubCommitEntry) => {
+    if (!user || !isAdmin) return;
+    const matchedProj = projects.find(
+      (p) => p.name.toLowerCase() === commit.repoName.toLowerCase()
+    );
+    const derivedPrefix =
+      matchedProj?.prefix ||
+      commit.repoName
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 6) ||
+      'GH';
+    const safePrefix = derivedPrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX);
+    const projectId = matchedProj?.id || makeSafeDocId(commit.repoName);
+    const projectName = (matchedProj?.name || commit.repoName).slice(
+      0,
+      BLUEPRINT_LIMITS.PROJECT_NAME_MAX
+    );
+
+    const headlineLower = commit.headline.toLowerCase();
+    let category: UpdateCategory = 'Sistema';
+    if (headlineLower.startsWith('fix') || headlineLower.includes('corri')) {
+      category = 'Correção';
+    } else if (headlineLower.startsWith('feat') || headlineLower.includes('add')) {
+      category = 'Conteúdo';
+    } else if (headlineLower.startsWith('refactor') || headlineLower.startsWith('chore')) {
+      category = 'Estrutura';
+    }
+
+    const updateCode = `${safePrefix}.${commit.shortSha.toUpperCase()}`.slice(
+      0,
+      BLUEPRINT_LIMITS.UPDATE_CODE_MAX
+    );
+    const description = `[${commit.branch || 'main'}] ${commit.headline} (${commit.authorName})`.slice(
+      0,
+      BLUEPRINT_LIMITS.UPDATE_DESC_MAX
+    );
+
+    const batch = writeBatch(db);
+    let writeCount = 0;
+    let writtenBytes = 0;
+
+    if (!matchedProj) {
+      const projPayload = {
+        name: projectName,
+        prefix: safePrefix,
+        description: `Repositório GitHub WazzimaGiygg/${commit.repoName}`.slice(
+          0,
+          BLUEPRINT_LIMITS.PROJECT_DESC_MAX
+        ),
+        published: true,
+        sortOrder: projects.length,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      batch.set(doc(db, 'projects', projectId), projPayload);
+      writeCount += 1;
+      writtenBytes += computeJsonBytes(projPayload);
+    }
+
+    const updatePayload = {
+      updateCode,
+      projectId,
+      projectName,
+      description,
+      category,
+      published: true,
+      authorId: user.uid,
+      authorName: getAuthorDisplayName(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    batch.set(doc(collection(db, 'updates')), updatePayload);
+    writeCount += 1;
+    writtenBytes += computeJsonBytes(updatePayload);
+
+    try {
+      await batch.commit();
+      bumpTelemetry({ writes: writeCount, bytesWritten: writtenBytes });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'updates/commit');
+    }
+  };
+
   const projectSummaryRows = useMemo(() => {
     return projects.map((p) => {
       const projUpdates = updates.filter((u) => u.projectId === p.id);
@@ -1041,6 +1131,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('commits')}
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'commits' ? 'text-emerald-800 font-semibold' : ''
+              }`}
+            >
+              Commits
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('firebase')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'firebase' ? 'text-emerald-800 font-semibold' : ''
@@ -1059,7 +1158,16 @@ export default function App() {
 
           {/* Zone 3: 1 primary action */}
           <div className="flex items-center shrink-0">
-            {isAdmin ? (
+            {activeTab === 'commits' ? (
+              <button
+                type="button"
+                onClick={() => setCommitsRefreshTrigger((c) => c + 1)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Atualizar Commits</span>
+              </button>
+            ) : isAdmin ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1097,18 +1205,22 @@ export default function App() {
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
               {activeTab === 'sheet'
                 ? 'Planilha de Atualizações em Tempo Real'
+                : activeTab === 'commits'
+                ? 'Commits em Tempo Real · WazzimaGiygg'
                 : `Gestão de Espaço, Uso e JSON · ${FIREBASE_META.projectId}`}
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
               {activeTab === 'sheet'
                 ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
+                : activeTab === 'commits'
+                ? 'Monitore commits enviados em tempo real para todos os repositórios públicos de WazzimaGiygg no GitHub, inspecione arquivos alterados e promova registros para a planilha.'
                 : 'Monitore espaço ocupado por coleção, memória ativa, leituras, gravações e todos os documentos JSON armazenados no Firestore.'}
             </p>
           </div>
 
           <div className="flex flex-col sm:items-end gap-2">
             {/* Clean Segmented Workspace Switcher (Mobile & Desktop quick switch) */}
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end">
               <button
                 type="button"
                 onClick={() => setActiveTab('sheet')}
@@ -1120,6 +1232,18 @@ export default function App() {
               >
                 <Table2 className="w-3.5 h-3.5" />
                 Planilha de Updates
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('commits')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'commits'
+                    ? 'bg-white text-emerald-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GitCommitHorizontal className="w-3.5 h-3.5" />
+                Commits GitHub
               </button>
               <button
                 type="button"
@@ -1173,7 +1297,13 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'firebase' ? (
+        {activeTab === 'commits' ? (
+          <GitHubCommitsMonitor
+            isAdmin={isAdmin}
+            onPromoteCommitToUpdate={handlePromoteCommitToUpdate}
+            externalRefreshTrigger={commitsRefreshTrigger}
+          />
+        ) : activeTab === 'firebase' ? (
           <DatabaseManagementPanel
             isAdmin={isAdmin}
             projects={projects}

@@ -114,4 +114,4 @@ export interface AdminTotpStatusRecord {
   lastVerifiedAt: Timestamp | null;
 }
 
-export type ActiveWorkspaceTab = 'sheet' | 'firebase';
+export type ActiveWorkspaceTab = 'sheet' | 'commits' | 'firebase';
