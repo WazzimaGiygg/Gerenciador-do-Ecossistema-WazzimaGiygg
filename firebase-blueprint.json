@@ -169,6 +169,127 @@
         }
       },
       "required": ["email", "label", "addedBy", "createdAt"]
+    },
+    "JsonFile": {
+      "title": "JsonFile",
+      "description": "Structured JSON document stored natively in Firestore for inspection, backup, and space management.",
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "description": "File name identifier (e.g., general_updates_backup.json).",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "folder": {
+          "type": "string",
+          "description": "Logical folder/group name.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary of the JSON file purpose.",
+          "maxLength": 300
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore map representing the JSON document content."
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "UTF-8 byte size of the serialized JSON payload."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this JSON document is publicly readable."
+        },
+        "uploadedBy": {
+          "type": "string",
+          "description": "UID of the admin who stored this JSON file.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "fileName",
+        "folder",
+        "description",
+        "payload",
+        "sizeBytes",
+        "published",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Daily Firestore read, write, delete, and real-time operation counters recorded by the app.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "description": "Date key in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reads": {
+          "type": "number",
+          "description": "Recorded document read operations."
+        },
+        "writes": {
+          "type": "number",
+          "description": "Recorded document write operations."
+        },
+        "deletes": {
+          "type": "number",
+          "description": "Recorded document delete operations."
+        },
+        "realtimePushes": {
+          "type": "number",
+          "description": "Recorded real-time snapshot update deliveries."
+        },
+        "bytesWritten": {
+          "type": "number",
+          "description": "Recorded UTF-8 bytes written."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the admin who last synced this daily usage record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last sync."
+        }
+      },
+      "required": [
+        "dateKey",
+        "reads",
+        "writes",
+        "deletes",
+        "realtimePushes",
+        "bytesWritten",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -183,6 +304,14 @@
     "/admin_invites/{inviteEmail}": {
       "schema": { "$ref": "#/entities/AdminInvite" },
       "description": "Authorized admin email allowlist. Strictly isolated from public reads."
+    },
+    "/json_files/{fileId}": {
+      "schema": { "$ref": "#/entities/JsonFile" },
+      "description": "JSON documents stored natively in Firestore for inspection, backup, and storage management."
+    },
+    "/usage_logs/{dateKey}": {
+      "schema": { "$ref": "#/entities/UsageLog" },
+      "description": "Daily read/write/realtime usage ledger. Accessible strictly to verified admins."
     }
   }
 }

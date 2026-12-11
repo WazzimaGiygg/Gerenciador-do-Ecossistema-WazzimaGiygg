@@ -29,6 +29,21 @@ export const BLUEPRINT_LIMITS = {
   EMAIL_MAX: 128,
   EMAIL_PATTERN: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
   DOC_ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
+  JSON_FILE_NAME_MIN: 1,
+  JSON_FILE_NAME_MAX: 120,
+  JSON_FILE_NAME_PATTERN: /^[a-zA-Z0-9._-]+$/,
+  JSON_FOLDER_MIN: 1,
+  JSON_FOLDER_MAX: 64,
+  JSON_DESC_MAX: 300,
+  JSON_MAX_BYTES: 900000,
+} as const;
+
+export const FIRESTORE_SPARK_QUOTAS = {
+  DAILY_READS: 50_000,
+  DAILY_WRITES: 40_000,
+  DAILY_REALTIME_UPDATES: 50_000,
+  DOC_MAX_BYTES: 1_048_576, // 1 MiB hard Firestore document cap
+  STORAGE_FREE_BYTES: 1_073_741_824, // 1 GiB Spark free tier storage
 } as const;
 
 export interface ProjectRecord {
@@ -58,11 +73,36 @@ export interface UpdateRecord {
 }
 
 export interface AdminInviteRecord {
-  id: string; // normalized lowercase email
+  id: string;
   email: string;
   label: string;
   addedBy: string;
   createdAt: Timestamp | null;
 }
 
-export type ActiveNavSection = 'sheet' | 'projects' | 'import' | 'admins';
+export interface JsonFileRecord {
+  id: string;
+  fileName: string;
+  folder: string;
+  description: string;
+  payload: Record<string, unknown>;
+  sizeBytes: number;
+  published: boolean;
+  uploadedBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface UsageLogRecord {
+  id: string; // YYYY-MM-DD
+  dateKey: string;
+  reads: number;
+  writes: number;
+  deletes: number;
+  realtimePushes: number;
+  bytesWritten: number;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export type ActiveWorkspaceTab = 'sheet' | 'firebase';

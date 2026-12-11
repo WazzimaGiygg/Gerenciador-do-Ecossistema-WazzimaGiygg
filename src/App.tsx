@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  increment,
   limit,
   onSnapshot,
   query,
@@ -16,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  Database,
   Download,
   FileUp,
   LogOut,
@@ -28,17 +30,21 @@ import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
+  FIREBASE_META,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from './firebase';
 import {
+  ActiveWorkspaceTab,
   AdminInviteRecord,
   BLUEPRINT_LIMITS,
+  JsonFileRecord,
   ProjectRecord,
   UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
+  UsageLogRecord,
 } from './types';
 import {
   DEFAULT_SEED_CSV,
@@ -47,8 +53,19 @@ import {
   ParsedCsvRow,
   parseUpdatesCsv,
 } from './utils/csvParser';
+import {
+  BrowserMemoryInfo,
+  computeJsonBytes,
+  getTodayDateKey,
+  loadDailySessionTelemetry,
+  readBrowserMemory,
+  saveDailySessionTelemetry,
+  SessionTelemetry,
+} from './utils/firebaseTelemetry';
 import { SortDirection, SortField, SpreadsheetGrid } from './components/SpreadsheetGrid';
 import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
+import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
+import { JsonUploadModal } from './components/JsonUploadModal';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -57,12 +74,22 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<ActiveWorkspaceTab>('sheet');
+
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [updates, setUpdates] = useState<UpdateRecord[]>([]);
+  const [jsonFiles, setJsonFiles] = useState<JsonFileRecord[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [usageLogs, setUsageLogs] = useState<UsageLogRecord[]>([]);
+
   const [dataLoading, setDataLoading] = useState(true);
   const [liveSyncedAt, setLiveSyncedAt] = useState<Date | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  // Telemetry & Browser Memory
+  const [telemetry, setTelemetry] = useState<SessionTelemetry>(() => loadDailySessionTelemetry());
+  const [browserMemory, setBrowserMemory] = useState<BrowserMemoryInfo>(() => readBrowserMemory());
+  const [syncingUsage, setSyncingUsage] = useState(false);
 
   // Filters & sorting
   const [activeProjectId, setActiveProjectId] = useState<string>('all');
@@ -79,6 +106,7 @@ export default function App() {
   });
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [jsonUploadOpen, setJsonUploadOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
   // Highlight newly arrived real-time rows
@@ -92,6 +120,25 @@ export default function App() {
   if (fatalError) {
     throw fatalError;
   }
+
+  const bumpTelemetry = useCallback((delta: Partial<Omit<SessionTelemetry, 'dateKey'>>) => {
+    setTelemetry((prev) => {
+      const today = getTodayDateKey();
+      const base = prev.dateKey === today ? prev : loadDailySessionTelemetry();
+      const next: SessionTelemetry = {
+        dateKey: today,
+        reads: base.reads + (delta.reads || 0),
+        writes: base.writes + (delta.writes || 0),
+        deletes: base.deletes + (delta.deletes || 0),
+        realtimePushes: base.realtimePushes + (delta.realtimePushes || 0),
+        bytesRead: base.bytesRead + (delta.bytesRead || 0),
+        bytesWritten: base.bytesWritten + (delta.bytesWritten || 0),
+      };
+      saveDailySessionTelemetry(next);
+      return next;
+    });
+    setBrowserMemory(readBrowserMemory());
+  }, []);
 
   const captureFirestoreError = useCallback(
     (err: unknown, op: OperationType, path: string | null) => {
@@ -131,6 +178,7 @@ export default function App() {
 
       try {
         const inviteSnap = await getDoc(doc(db, 'admin_invites', emailLower));
+        bumpTelemetry({ reads: 1 });
         setIsAdmin(inviteSnap.exists());
       } catch {
         setIsAdmin(false);
@@ -140,7 +188,7 @@ export default function App() {
     });
 
     return unsubscribe;
-  }, []);
+  }, [bumpTelemetry]);
 
   // 2. Real-time Projects listener
   useEffect(() => {
@@ -150,6 +198,7 @@ export default function App() {
       ? query(collection(db, 'projects'), limit(100))
       : query(collection(db, 'projects'), where('published', '==', true), limit(100));
 
+    let firstBatch = true;
     const unsubscribe = onSnapshot(
       projectsQuery,
       (snapshot) => {
@@ -169,6 +218,16 @@ export default function App() {
         });
         next.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'));
         setProjects(next);
+
+        const changedCount = firstBatch ? snapshot.docs.length : snapshot.docChanges().length;
+        if (changedCount > 0) {
+          bumpTelemetry({
+            reads: changedCount,
+            realtimePushes: firstBatch ? 0 : 1,
+            bytesRead: computeJsonBytes(next),
+          });
+        }
+        firstBatch = false;
       },
       (err) => {
         captureFirestoreError(err, OperationType.LIST, 'projects');
@@ -176,7 +235,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
 
   // 3. Real-time Updates listener
   useEffect(() => {
@@ -187,6 +246,7 @@ export default function App() {
       ? query(collection(db, 'updates'), limit(200))
       : query(collection(db, 'updates'), where('published', '==', true), limit(200));
 
+    let firstBatch = true;
     const unsubscribe = onSnapshot(
       updatesQuery,
       (snapshot) => {
@@ -222,6 +282,16 @@ export default function App() {
         setUpdates(next);
         setLiveSyncedAt(new Date());
         setDataLoading(false);
+
+        const changedCount = firstBatch ? snapshot.docs.length : snapshot.docChanges().length;
+        if (changedCount > 0) {
+          bumpTelemetry({
+            reads: changedCount,
+            realtimePushes: firstBatch ? 0 : 1,
+            bytesRead: computeJsonBytes(next),
+          });
+        }
+        firstBatch = false;
       },
       (err) => {
         setDataLoading(false);
@@ -230,17 +300,65 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
 
-  // 4. Real-time Admin Invites listener (Admin only)
+  // 4. Real-time JSON Files listener
+  useEffect(() => {
+    if (!authReady) return;
+
+    const jsonQuery = isAdmin
+      ? query(collection(db, 'json_files'), limit(100))
+      : query(collection(db, 'json_files'), where('published', '==', true), limit(100));
+
+    let firstBatch = true;
+    const unsubscribe = onSnapshot(
+      jsonQuery,
+      (snapshot) => {
+        const next: JsonFileRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            fileName: String(data.fileName || d.id),
+            folder: String(data.folder || 'geral'),
+            description: String(data.description || ''),
+            payload: (data.payload && typeof data.payload === 'object' ? data.payload : {}) as Record<string, unknown>,
+            sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+            published: Boolean(data.published),
+            uploadedBy: String(data.uploadedBy || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setJsonFiles(next);
+
+        const changedCount = firstBatch ? snapshot.docs.length : snapshot.docChanges().length;
+        if (changedCount > 0) {
+          bumpTelemetry({
+            reads: changedCount,
+            realtimePushes: firstBatch ? 0 : 1,
+            bytesRead: computeJsonBytes(next),
+          });
+        }
+        firstBatch = false;
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'json_files');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
+
+  // 5. Real-time Admin Invites & Usage Logs listeners (Admin only)
   useEffect(() => {
     if (!authReady || !isAdmin) {
       setAdminInvites([]);
+      setUsageLogs([]);
       return;
     }
 
     const invitesQuery = query(collection(db, 'admin_invites'), limit(50));
-    const unsubscribe = onSnapshot(
+    const unsubInvites = onSnapshot(
       invitesQuery,
       (snapshot) => {
         const next: AdminInviteRecord[] = snapshot.docs.map((d) => {
@@ -260,7 +378,36 @@ export default function App() {
       }
     );
 
-    return unsubscribe;
+    const usageQuery = query(collection(db, 'usage_logs'), limit(30));
+    const unsubUsage = onSnapshot(
+      usageQuery,
+      (snapshot) => {
+        const next: UsageLogRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            dateKey: String(data.dateKey || d.id),
+            reads: Number(data.reads) || 0,
+            writes: Number(data.writes) || 0,
+            deletes: Number(data.deletes) || 0,
+            realtimePushes: Number(data.realtimePushes) || 0,
+            bytesWritten: Number(data.bytesWritten) || 0,
+            updatedBy: String(data.updatedBy || ''),
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        next.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+        setUsageLogs(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'usage_logs');
+      }
+    );
+
+    return () => {
+      unsubInvites();
+      unsubUsage();
+    };
   }, [authReady, isAdmin, captureFirestoreError]);
 
   // Auth actions
@@ -284,6 +431,7 @@ export default function App() {
     setShowQuickInsert(false);
     setCsvModalOpen(false);
     setAdminModalOpen(false);
+    setJsonUploadOpen(false);
     setProjectModalState({ open: false, project: null });
   };
 
@@ -348,19 +496,22 @@ export default function App() {
     const proj = projects.find((p) => p.id === payload.projectId);
     if (!proj) throw new Error('Projeto selecionado não encontrado.');
 
+    const docPayload = {
+      updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+      projectId: proj.id,
+      projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+      description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+      category: payload.category,
+      published: payload.published,
+      authorId: user.uid,
+      authorName: getAuthorDisplayName(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
     try {
-      await addDoc(collection(db, 'updates'), {
-        updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
-        projectId: proj.id,
-        projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
-        description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
-        category: payload.category,
-        published: payload.published,
-        authorId: user.uid,
-        authorName: getAuthorDisplayName(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await addDoc(collection(db, 'updates'), docPayload);
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(docPayload) });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'updates');
     }
@@ -380,16 +531,19 @@ export default function App() {
     const proj = projects.find((p) => p.id === payload.projectId);
     if (!proj) throw new Error('Projeto selecionado não encontrado.');
 
+    const patch = {
+      updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+      projectId: proj.id,
+      projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+      description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+      category: payload.category,
+      published: payload.published,
+      updatedAt: serverTimestamp(),
+    };
+
     try {
-      await updateDoc(doc(db, 'updates', id), {
-        updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
-        projectId: proj.id,
-        projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
-        description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
-        category: payload.category,
-        published: payload.published,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'updates', id), patch);
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `updates/${id}`);
     }
@@ -399,6 +553,7 @@ export default function App() {
     if (!user || !isAdmin) return;
     try {
       await deleteDoc(doc(db, 'updates', id));
+      bumpTelemetry({ deletes: 1 });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `updates/${id}`);
     }
@@ -415,15 +570,17 @@ export default function App() {
     if (!user || !isAdmin) return;
 
     if (data.id) {
+      const patch = {
+        name: data.name,
+        prefix: data.prefix,
+        description: data.description,
+        published: data.published,
+        sortOrder: data.sortOrder,
+        updatedAt: serverTimestamp(),
+      };
       try {
-        await updateDoc(doc(db, 'projects', data.id), {
-          name: data.name,
-          prefix: data.prefix,
-          description: data.description,
-          published: data.published,
-          sortOrder: data.sortOrder,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'projects', data.id), patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `projects/${data.id}`);
       }
@@ -433,18 +590,20 @@ export default function App() {
     const candidateId = makeSafeDocId(data.name);
     const existingWithId = projects.some((p) => p.id === candidateId);
     const finalId = existingWithId ? `${candidateId}-${Date.now().toString(36)}` : candidateId;
+    const payload = {
+      name: data.name,
+      prefix: data.prefix,
+      description: data.description,
+      published: data.published,
+      sortOrder: data.sortOrder,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
 
     try {
-      await setDoc(doc(db, 'projects', finalId), {
-        name: data.name,
-        prefix: data.prefix,
-        description: data.description,
-        published: data.published,
-        sortOrder: data.sortOrder,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'projects', finalId), payload);
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `projects/${finalId}`);
     }
@@ -460,6 +619,8 @@ export default function App() {
     }
 
     let nextOrder = projects.length;
+    let writeCount = 0;
+    let totalWrittenBytes = 0;
     const authorName = getAuthorDisplayName();
 
     for (const row of rows) {
@@ -484,7 +645,7 @@ export default function App() {
         projectLookup.set(key, createdProj);
         targetProject = createdProj;
 
-        batch.set(projRef, {
+        const projWrite = {
           name: createdProj.name,
           prefix: createdProj.prefix,
           description: '',
@@ -493,11 +654,14 @@ export default function App() {
           createdBy: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        batch.set(projRef, projWrite);
+        writeCount += 1;
+        totalWrittenBytes += computeJsonBytes(projWrite);
       }
 
       const updateRef = doc(collection(db, 'updates'));
-      batch.set(updateRef, {
+      const updateWrite = {
         updateCode: row.updateCode.slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
         projectId: targetProject.id,
         projectName: targetProject.name,
@@ -508,11 +672,15 @@ export default function App() {
         authorName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      batch.set(updateRef, updateWrite);
+      writeCount += 1;
+      totalWrittenBytes += computeJsonBytes(updateWrite);
     }
 
     try {
       await batch.commit();
+      bumpTelemetry({ writes: writeCount, bytesWritten: totalWrittenBytes });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'updates/batch');
     }
@@ -532,13 +700,15 @@ export default function App() {
 
   const handleAddAdmin = async (email: string, label: string) => {
     if (!user || !isAdmin) return;
+    const payload = {
+      email,
+      label,
+      addedBy: user.uid,
+      createdAt: serverTimestamp(),
+    };
     try {
-      await setDoc(doc(db, 'admin_invites', email), {
-        email,
-        label,
-        addedBy: user.uid,
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'admin_invites', email), payload);
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `admin_invites/${email}`);
     }
@@ -548,9 +718,101 @@ export default function App() {
     if (!user || !isAdmin) return;
     try {
       await deleteDoc(doc(db, 'admin_invites', email));
+      bumpTelemetry({ deletes: 1 });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `admin_invites/${email}`);
     }
+  };
+
+  const handleSaveJsonFile = async (data: {
+    fileName: string;
+    folder: string;
+    description: string;
+    payload: Record<string, unknown>;
+    sizeBytes: number;
+    published: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    const docId = `${makeSafeDocId(data.fileName)}-${Date.now().toString(36)}`;
+    const record = {
+      fileName: data.fileName,
+      folder: data.folder,
+      description: data.description,
+      payload: data.payload,
+      sizeBytes: data.sizeBytes,
+      published: data.published,
+      uploadedBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'json_files', docId), record);
+      bumpTelemetry({ writes: 1, bytesWritten: data.sizeBytes });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `json_files/${docId}`);
+    }
+  };
+
+  const handleDeleteManagedDocument = async (collectionName: ManagedCollectionName, docId: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, collectionName, docId));
+      bumpTelemetry({ deletes: 1 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${docId}`);
+    }
+  };
+
+  const handleSyncUsageToFirestore = async () => {
+    if (!user || !isAdmin) return;
+    setSyncingUsage(true);
+    const dateKey = telemetry.dateKey;
+    const logRef = doc(db, 'usage_logs', dateKey);
+    try {
+      const existingSnap = await getDoc(logRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data();
+        await updateDoc(logRef, {
+          reads: Math.max(Number(existingData.reads) || 0, telemetry.reads),
+          writes: Math.max(Number(existingData.writes) || 0, telemetry.writes) + 1,
+          deletes: Math.max(Number(existingData.deletes) || 0, telemetry.deletes),
+          realtimePushes: Math.max(Number(existingData.realtimePushes) || 0, telemetry.realtimePushes),
+          bytesWritten: Math.max(Number(existingData.bytesWritten) || 0, telemetry.bytesWritten),
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(logRef, {
+          dateKey,
+          reads: telemetry.reads + 1,
+          writes: telemetry.writes + 1,
+          deletes: telemetry.deletes,
+          realtimePushes: telemetry.realtimePushes,
+          bytesWritten: telemetry.bytesWritten,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      bumpTelemetry({ reads: 1, writes: 1 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `usage_logs/${dateKey}`);
+    } finally {
+      setSyncingUsage(false);
+    }
+  };
+
+  const handleResetSessionTelemetry = () => {
+    const fresh: SessionTelemetry = {
+      dateKey: getTodayDateKey(),
+      reads: 0,
+      writes: 0,
+      deletes: 0,
+      realtimePushes: 0,
+      bytesRead: 0,
+      bytesWritten: 0,
+    };
+    saveDailySessionTelemetry(fresh);
+    setTelemetry(fresh);
   };
 
   const handleExportCsv = () => {
@@ -567,7 +829,10 @@ export default function App() {
   };
 
   const scrollToSection = (ref: React.RefObject<HTMLElement | null>) => {
-    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActiveTab('sheet');
+    setTimeout(() => {
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
   };
 
   const projectSummaryRows = useMemo(() => {
@@ -613,7 +878,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => scrollToSection(sheetSectionRef)}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'sheet' ? 'text-slate-900 font-semibold' : ''
+              }`}
             >
               Planilha
             </button>
@@ -626,28 +893,20 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('firebase')}
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'firebase' ? 'text-emerald-800 font-semibold' : ''
+              }`}
+            >
+              Banco &amp; JSON
+            </button>
+            <button
+              type="button"
               onClick={handleExportCsv}
               className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Exportar CSV
             </button>
-            {isAdmin ? (
-              <button
-                type="button"
-                onClick={() => setAdminModalOpen(true)}
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Administradores
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSignIn()}
-                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Acesso Restrito
-              </button>
-            )}
           </nav>
 
           {/* Zone 3: 1 primary action */}
@@ -656,13 +915,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowQuickInsert((prev) => !prev);
-                  scrollToSection(sheetSectionRef);
+                  if (activeTab === 'firebase') {
+                    setJsonUploadOpen(true);
+                  } else {
+                    setShowQuickInsert((prev) => !prev);
+                    scrollToSection(sheetSectionRef);
+                  }
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Novo Update</span>
+                <span>{activeTab === 'firebase' ? 'Novo JSON' : 'Novo Update'}</span>
               </button>
             ) : (
               <button
@@ -679,233 +942,291 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-8">
-        {/* Hero / Intro & Real-Time Metadata */}
-        <section ref={sheetSectionRef} id="planilha" className="space-y-5">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="space-y-1.5 max-w-2xl">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-                Planilha de Atualizações em Tempo Real
-              </h1>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.
-              </p>
+      <main className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-6">
+        {/* Intro & Workspace Mode Switcher */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+              {activeTab === 'sheet'
+                ? 'Planilha de Atualizações em Tempo Real'
+                : `Gestão de Espaço, Uso e JSON · ${FIREBASE_META.projectId}`}
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {activeTab === 'sheet'
+                ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
+                : 'Monitore espaço ocupado por coleção, memória ativa, leituras, gravações e todos os documentos JSON armazenados no Firestore.'}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:items-end gap-2">
+            {/* Clean Segmented Workspace Switcher (Mobile & Desktop quick switch) */}
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end">
+              <button
+                type="button"
+                onClick={() => setActiveTab('sheet')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'sheet'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                Planilha de Updates
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('firebase')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'firebase'
+                    ? 'bg-white text-emerald-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                Gestão Firebase &amp; JSON
+              </button>
             </div>
 
             {/* Clean Unboxed Metadata */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-              <span className="inline-flex items-center gap-1.5 text-slate-700 font-sans font-medium">
-                <Table2 className="w-3.5 h-3.5 text-emerald-700" />
-                Sincronizado em tempo real
-              </span>
+              <span className="text-slate-700 font-sans font-medium">Sincronizado em tempo real</span>
               <span aria-hidden="true">·</span>
               <span>{projects.length} projeto(s)</span>
               <span aria-hidden="true">·</span>
-              <span>{updates.length} registro(s)</span>
+              <span>{updates.length} update(s)</span>
               <span aria-hidden="true">·</span>
-              <span>Última leitura {syncedTimeLabel}</span>
+              <span>{jsonFiles.length} JSON(s)</span>
+              <span aria-hidden="true">·</span>
+              <span>Leitura {syncedTimeLabel}</span>
             </div>
           </div>
+        </div>
 
-          {/* Signed-in Status & Non-Admin Notice */}
-          {authMessage && (
-            <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 text-xs text-red-800">
-              {authMessage}
-            </div>
-          )}
+        {/* Signed-in Status & Non-Admin Notice */}
+        {authMessage && (
+          <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 text-xs text-red-800">
+            {authMessage}
+          </div>
+        )}
 
-          {user && !isAdmin && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
-              <span>
-                Sessão conectada como <strong className="font-semibold">{user.email}</strong> (somente leitura — apenas administradores autorizados podem inserir dados).
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-1 font-medium text-amber-950 bg-white border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sair
-              </button>
-            </div>
-          )}
+        {user && !isAdmin && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+            <span>
+              Sessão conectada como <strong className="font-semibold">{user.email}</strong> (somente leitura — apenas administradores autorizados podem inserir dados).
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 font-medium text-amber-950 bg-white border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair
+            </button>
+          </div>
+        )}
 
-          {/* Workspace Toolbar */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-            <div className="flex flex-1 flex-wrap items-center gap-2.5">
-              <div className="relative flex-1 min-w-[220px] max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filtrar por ID Update, descrição ou projeto..."
-                  className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
+        {activeTab === 'firebase' ? (
+          <DatabaseManagementPanel
+            isAdmin={isAdmin}
+            projects={projects}
+            updates={updates}
+            jsonFiles={jsonFiles}
+            adminInvites={adminInvites}
+            usageLogs={usageLogs}
+            telemetry={telemetry}
+            browserMemory={browserMemory}
+            onRefreshMemory={() => setBrowserMemory(readBrowserMemory())}
+            onSyncUsageToFirestore={handleSyncUsageToFirestore}
+            onResetSessionTelemetry={handleResetSessionTelemetry}
+            onOpenJsonUpload={() => setJsonUploadOpen(true)}
+            onDeleteDocument={handleDeleteManagedDocument}
+            syncingUsage={syncingUsage}
+            onSignIn={() => void handleSignIn()}
+          />
+        ) : (
+          <>
+            {/* Spreadsheet Section */}
+            <section ref={sheetSectionRef} id="planilha" className="space-y-5">
+              {/* Workspace Toolbar */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
+                <div className="flex flex-1 flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filtrar por ID Update, descrição ou projeto..."
+                      className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
 
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                aria-label="Filtrar por categoria"
-                className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              >
-                <option value="all">Todas as categorias</option>
-                {UPDATE_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    aria-label="Filtrar por categoria"
+                    className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    <option value="all">Todas as categorias</option>
+                    {UPDATE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={filteredUpdates.length === 0}
-                className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Exportar CSV
-              </button>
-
-              {isAdmin && (
-                <>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setCsvModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={handleExportCsv}
+                    disabled={filteredUpdates.length === 0}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <FileUp className="w-3.5 h-3.5" />
-                    Importar CSV
+                    <Download className="w-3.5 h-3.5" />
+                    Exportar CSV
                   </button>
+
+                  {isAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setCsvModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <FileUp className="w-3.5 h-3.5" />
+                        Importar CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProjectModalState({ open: true, project: null })}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Nova Aba
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Admins
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSignOut()}
+                        title={`Conectado como ${user?.email || ''}`}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Sair
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Main Spreadsheet Component */}
+              <SpreadsheetGrid
+                projects={projects}
+                updates={filteredUpdates}
+                loading={dataLoading}
+                isAdmin={isAdmin}
+                activeProjectId={activeProjectId}
+                onSelectProject={setActiveProjectId}
+                searchQuery={searchQuery}
+                categoryFilter={categoryFilter}
+                sortField={sortField}
+                sortDirection={sortDirection}
+                onToggleSort={handleToggleSort}
+                showQuickInsert={showQuickInsert}
+                onToggleQuickInsert={setShowQuickInsert}
+                onCreateUpdate={handleCreateUpdate}
+                onUpdateEntry={handleUpdateEntry}
+                onDeleteEntry={handleDeleteEntry}
+                onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
+                onEditProject={(proj) => setProjectModalState({ open: true, project: proj })}
+                onSeedInitialData={handleSeedInitialData}
+                seeding={seeding}
+                recentlyArrivedIds={recentlyArrivedIds}
+                onResetFilters={() => {
+                  setActiveProjectId('all');
+                  setSearchQuery('');
+                  setCategoryFilter('all');
+                }}
+              />
+            </section>
+
+            {/* Projects Directory Summary */}
+            <section ref={projectsSectionRef} id="projetos" className="space-y-4 pt-2">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900">Abas e Projetos Registrados</h2>
+                  <p className="text-xs text-slate-500">
+                    Selecione um projeto para filtrar a planilha ou visualizar o último ID cadastrado.
+                  </p>
+                </div>
+                {isAdmin && (
                   <button
                     type="button"
                     onClick={() => setProjectModalState({ open: true, project: null })}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Nova Aba
+                    Adicionar Projeto
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setAdminModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Admins
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    title={`Conectado como ${user?.email || ''}`}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sair
-                  </button>
-                </>
+                )}
+              </div>
+
+              {projectSummaryRows.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+                  Nenhuma aba de projeto cadastrada ainda.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {projectSummaryRows.map(({ project, count, latestCode, latestDesc }) => {
+                    const isSelected = activeProjectId === project.id;
+                    return (
+                      <button
+                        key={project.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveProjectId(isSelected ? 'all' : project.id);
+                          scrollToSection(sheetSectionRef);
+                        }}
+                        className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
+                          isSelected
+                            ? 'border-emerald-600 ring-1 ring-emerald-600'
+                            : 'border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
+                          <span className="font-semibold text-emerald-800">{project.prefix}</span>
+                          <span>{count} update(s)</span>
+                        </div>
+                        <h3 className="text-sm font-semibold text-slate-900 truncate">{project.name}</h3>
+                        <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
+                        <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                          <span>Último ID:</span>
+                          <span className="font-mono font-medium text-slate-800">{latestCode}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </div>
-          </div>
-
-          {/* Main Spreadsheet Component */}
-          <SpreadsheetGrid
-            projects={projects}
-            updates={filteredUpdates}
-            loading={dataLoading}
-            isAdmin={isAdmin}
-            activeProjectId={activeProjectId}
-            onSelectProject={setActiveProjectId}
-            searchQuery={searchQuery}
-            categoryFilter={categoryFilter}
-            sortField={sortField}
-            sortDirection={sortDirection}
-            onToggleSort={handleToggleSort}
-            showQuickInsert={showQuickInsert}
-            onToggleQuickInsert={setShowQuickInsert}
-            onCreateUpdate={handleCreateUpdate}
-            onUpdateEntry={handleUpdateEntry}
-            onDeleteEntry={handleDeleteEntry}
-            onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
-            onEditProject={(proj) => setProjectModalState({ open: true, project: proj })}
-            onSeedInitialData={handleSeedInitialData}
-            seeding={seeding}
-            recentlyArrivedIds={recentlyArrivedIds}
-            onResetFilters={() => {
-              setActiveProjectId('all');
-              setSearchQuery('');
-              setCategoryFilter('all');
-            }}
-          />
-        </section>
-
-        {/* Projects Directory Summary */}
-        <section ref={projectsSectionRef} id="projetos" className="space-y-4 pt-2">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">Abas e Projetos Registrados</h2>
-              <p className="text-xs text-slate-500">
-                Selecione um projeto para filtrar a planilha ou visualizar o último ID cadastrado.
-              </p>
-            </div>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setProjectModalState({ open: true, project: null })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Adicionar Projeto
-              </button>
-            )}
-          </div>
-
-          {projectSummaryRows.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
-              Nenhuma aba de projeto cadastrada ainda.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {projectSummaryRows.map(({ project, count, latestCode, latestDesc }) => {
-                const isSelected = activeProjectId === project.id;
-                return (
-                  <button
-                    key={project.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveProjectId(isSelected ? 'all' : project.id);
-                      scrollToSection(sheetSectionRef);
-                    }}
-                    className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
-                      isSelected
-                        ? 'border-emerald-600 ring-1 ring-emerald-600'
-                        : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                      <span className="font-semibold text-emerald-800">{project.prefix}</span>
-                      <span>{count} update(s)</span>
-                    </div>
-                    <h3 className="text-sm font-semibold text-slate-900 truncate">{project.name}</h3>
-                    <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
-                    <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>Último ID:</span>
-                      <span className="font-mono font-medium text-slate-800">{latestCode}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+            </section>
+          </>
+        )}
       </main>
 
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-[1380px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>Central de Updates · Leitura pública em tempo real · Inserção restrita a administradores</span>
+          <span>
+            Central de Updates · Projeto Firebase <span className="font-mono">{FIREBASE_META.projectId}</span>
+          </span>
           {user && isAdmin ? (
             <span className="font-mono text-emerald-800">Admin ativo: {user.email}</span>
           ) : (
@@ -944,6 +1265,13 @@ export default function App() {
           onClose={() => setAdminModalOpen(false)}
           onAddAdmin={handleAddAdmin}
           onRemoveAdmin={handleRemoveAdmin}
+        />
+      )}
+
+      {isAdmin && jsonUploadOpen && (
+        <JsonUploadModal
+          onClose={() => setJsonUploadOpen(false)}
+          onSaveJsonFile={handleSaveJsonFile}
         />
       )}
     </div>

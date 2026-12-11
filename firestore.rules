@@ -23,6 +23,12 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidDateKey(dateKey) {
+      return dateKey is string &&
+        dateKey.size() == 10 &&
+        dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
     function isValidEmailId(email) {
       return email is string &&
         email.size() >= 5 &&
@@ -107,6 +113,46 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidJsonFile(data) {
+      return data.keys().hasAll([
+          'fileName', 'folder', 'description', 'payload',
+          'sizeBytes', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fileName', 'folder', 'description', 'payload',
+          'sizeBytes', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+        data.fileName.matches('^[a-zA-Z0-9._-]+$') &&
+        data.folder is string && data.folder.size() >= 1 && data.folder.size() <= 64 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.payload is map &&
+        data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 900000 &&
+        data.published is bool &&
+        isValidId(data.uploadedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsageLog(data) {
+      return data.keys().hasAll([
+          'dateKey', 'reads', 'writes', 'deletes',
+          'realtimePushes', 'bytesWritten', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dateKey', 'reads', 'writes', 'deletes',
+          'realtimePushes', 'bytesWritten', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidDateKey(data.dateKey) &&
+        data.reads is number && data.reads >= 0 &&
+        data.writes is number && data.writes >= 0 &&
+        data.deletes is number && data.deletes >= 0 &&
+        data.realtimePushes is number && data.realtimePushes >= 0 &&
+        data.bytesWritten is number && data.bytesWritten >= 0 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
@@ -183,6 +229,59 @@ service cloud.firestore {
         isValidEmailId(inviteEmail) &&
         inviteEmail != 'pedrohenriquecardonaperes@gmail.com' &&
         isAdmin();
+    }
+
+    match /json_files/{fileId} {
+      allow get: if isValidId(fileId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(fileId) &&
+        isValidJsonFile(incoming()) &&
+        incoming().uploadedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(fileId) &&
+        isValidJsonFile(incoming()) &&
+        incoming().uploadedBy == existing().uploadedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fileName', 'folder', 'description', 'payload',
+          'sizeBytes', 'published', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidId(fileId) && isAdmin();
+    }
+
+    match /usage_logs/{dateKey} {
+      allow get: if isVerified() && isValidDateKey(dateKey) && isAdmin();
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified() &&
+        isValidDateKey(dateKey) &&
+        isValidUsageLog(incoming()) &&
+        incoming().dateKey == dateKey &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidDateKey(dateKey) &&
+        isValidUsageLog(incoming()) &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'reads', 'writes', 'deletes', 'realtimePushes', 'bytesWritten', 'updatedBy', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidDateKey(dateKey) && isAdmin();
     }
   }
 }
