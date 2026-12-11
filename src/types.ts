@@ -105,4 +105,13 @@ export interface UsageLogRecord {
   updatedAt: Timestamp | null;
 }
 
+export interface AdminTotpStatusRecord {
+  id: string; // email
+  email: string;
+  uid: string;
+  enabled: boolean;
+  enrolledAt: Timestamp | null;
+  lastVerifiedAt: Timestamp | null;
+}
+
 export type ActiveWorkspaceTab = 'sheet' | 'firebase';

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FileUp, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
-import { AdminInviteRecord, BLUEPRINT_LIMITS, ProjectRecord } from '../types';
+import { AdminInviteRecord, AdminTotpStatusRecord, BLUEPRINT_LIMITS, ProjectRecord } from '../types';
 import { DEFAULT_SEED_CSV, ParsedCsvRow, parseUpdatesCsv } from '../utils/csvParser';
 
 interface ProjectModalProps {
@@ -320,17 +320,21 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({ onClose, onImpor
 interface AdminManagerModalProps {
   bootstrappedEmail: string;
   invites: AdminInviteRecord[];
+  totpStatuses: AdminTotpStatusRecord[];
   onClose: () => void;
   onAddAdmin: (email: string, label: string) => Promise<void>;
   onRemoveAdmin: (email: string) => Promise<void>;
+  onResetAdminTotp: (email: string, uid: string) => Promise<void>;
 }
 
 export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
   bootstrappedEmail,
   invites,
+  totpStatuses,
   onClose,
   onAddAdmin,
   onRemoveAdmin,
+  onResetAdminTotp,
 }) => {
   const [email, setEmail] = useState('');
   const [label, setLabel] = useState('');
@@ -388,7 +392,9 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
 
         <div className="p-5 space-y-4">
           <form onSubmit={handleAdd} className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
-            <p className="text-xs font-medium text-slate-700">Autorizar novo administrador por e-mail Google</p>
+            <p className="text-xs font-medium text-slate-700">
+              Autorizar novo administrador (deverá ativar o Google Autenticador no primeiro login)
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
                 type="email"
@@ -424,27 +430,48 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
             <div className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-emerald-50/40">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 truncate">{bootstrappedEmail}</p>
-                <p className="text-[11px] text-slate-500">Administrador principal (protegido)</p>
+                <p className="text-[11px] text-slate-500">
+                  Primeiro administrador · Isento de Google Autenticador
+                </p>
               </div>
-              <span className="text-[11px] font-medium text-emerald-800 shrink-0">Fixo</span>
+              <span className="text-[11px] font-medium text-emerald-800 shrink-0">Principal</span>
             </div>
 
-            {invites.map((inv) => (
-              <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-900 truncate">{inv.email}</p>
-                  <p className="text-[11px] text-slate-500 truncate">{inv.label}</p>
+            {invites.map((inv) => {
+              const totpStatus = totpStatuses.find((s) => s.email === inv.email);
+              return (
+                <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-900 truncate">{inv.email}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {inv.label} ·{' '}
+                      <span className={totpStatus?.enabled ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                        {totpStatus?.enabled ? 'Google Autenticador ativo' : 'Aguardando ativação 2FA'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {totpStatus?.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => void onResetAdminTotp(inv.email, totpStatus.uid)}
+                        className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
+                      >
+                        Resetar 2FA
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void onRemoveAdmin(inv.id)}
+                      title="Revogar acesso"
+                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void onRemoveAdmin(inv.id)}
-                  title="Revogar acesso"
-                  className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

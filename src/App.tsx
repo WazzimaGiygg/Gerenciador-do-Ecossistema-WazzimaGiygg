@@ -5,12 +5,12 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  increment,
   limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -38,6 +38,7 @@ import {
 import {
   ActiveWorkspaceTab,
   AdminInviteRecord,
+  AdminTotpStatusRecord,
   BLUEPRINT_LIMITS,
   JsonFileRecord,
   ProjectRecord,
@@ -66,6 +67,7 @@ import { SortDirection, SortField, SpreadsheetGrid } from './components/Spreadsh
 import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
 import { JsonUploadModal } from './components/JsonUploadModal';
+import { TotpAuthModal } from './components/TotpAuthModal';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -80,7 +82,13 @@ export default function App() {
   const [updates, setUpdates] = useState<UpdateRecord[]>([]);
   const [jsonFiles, setJsonFiles] = useState<JsonFileRecord[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [totpStatuses, setTotpStatuses] = useState<AdminTotpStatusRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLogRecord[]>([]);
+  const [totpGate, setTotpGate] = useState<{
+    mode: 'enroll' | 'verify';
+    email: string;
+    secret: string | null;
+  } | null>(null);
 
   const [dataLoading, setDataLoading] = useState(true);
   const [liveSyncedAt, setLiveSyncedAt] = useState<Date | null>(null);
@@ -151,7 +159,7 @@ export default function App() {
     []
   );
 
-  // 1. Auth readiness & Admin verification gate
+  // 1. Auth readiness & Admin + Google Authenticator verification gate
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
@@ -159,6 +167,7 @@ export default function App() {
 
       if (!currentUser) {
         setIsAdmin(false);
+        setTotpGate(null);
         setAuthReady(true);
         return;
       }
@@ -166,12 +175,15 @@ export default function App() {
       const emailLower = (currentUser.email || '').toLowerCase();
       if (!currentUser.emailVerified || !emailLower) {
         setIsAdmin(false);
+        setTotpGate(null);
         setAuthReady(true);
         return;
       }
 
+      // First / primary administrator is exempt from Google Authenticator 2FA
       if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
         setIsAdmin(true);
+        setTotpGate(null);
         setAuthReady(true);
         return;
       }
@@ -179,9 +191,41 @@ export default function App() {
       try {
         const inviteSnap = await getDoc(doc(db, 'admin_invites', emailLower));
         bumpTelemetry({ reads: 1 });
-        setIsAdmin(inviteSnap.exists());
+        if (!inviteSnap.exists()) {
+          setIsAdmin(false);
+          setTotpGate(null);
+          return;
+        }
+
+        const totpSnap = await getDoc(doc(db, 'admin_totp', currentUser.uid));
+        bumpTelemetry({ reads: 1 });
+
+        if (!totpSnap.exists() || !totpSnap.data().enabled) {
+          setIsAdmin(false);
+          setTotpGate({ mode: 'enroll', email: emailLower, secret: null });
+          return;
+        }
+
+        const totpData = totpSnap.data();
+        const lastVerified = totpData.lastVerifiedAt as Timestamp | undefined;
+        const lastVerifiedMs = lastVerified ? lastVerified.toMillis() : 0;
+        const withinTwelveHours = Date.now() - lastVerifiedMs < 12 * 60 * 60 * 1000;
+        const sessionVerified = sessionStorage.getItem('totp_verified_uid') === currentUser.uid;
+
+        if (withinTwelveHours && sessionVerified) {
+          setIsAdmin(true);
+          setTotpGate(null);
+        } else {
+          setIsAdmin(false);
+          setTotpGate({
+            mode: 'verify',
+            email: emailLower,
+            secret: String(totpData.secret || ''),
+          });
+        }
       } catch {
         setIsAdmin(false);
+        setTotpGate(null);
       } finally {
         setAuthReady(true);
       }
@@ -349,10 +393,11 @@ export default function App() {
     return unsubscribe;
   }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
 
-  // 5. Real-time Admin Invites & Usage Logs listeners (Admin only)
+  // 5. Real-time Admin Invites, TOTP Status & Usage Logs listeners (Admin only)
   useEffect(() => {
     if (!authReady || !isAdmin) {
       setAdminInvites([]);
+      setTotpStatuses([]);
       setUsageLogs([]);
       return;
     }
@@ -375,6 +420,28 @@ export default function App() {
       },
       (err) => {
         captureFirestoreError(err, OperationType.LIST, 'admin_invites');
+      }
+    );
+
+    const totpStatusQuery = query(collection(db, 'admin_totp_status'), limit(50));
+    const unsubTotpStatus = onSnapshot(
+      totpStatusQuery,
+      (snapshot) => {
+        const next: AdminTotpStatusRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            email: String(data.email || d.id),
+            uid: String(data.uid || ''),
+            enabled: Boolean(data.enabled),
+            enrolledAt: data.enrolledAt || null,
+            lastVerifiedAt: data.lastVerifiedAt || null,
+          };
+        });
+        setTotpStatuses(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'admin_totp_status');
       }
     );
 
@@ -406,6 +473,7 @@ export default function App() {
 
     return () => {
       unsubInvites();
+      unsubTotpStatus();
       unsubUsage();
     };
   }, [authReady, isAdmin, captureFirestoreError]);
@@ -427,6 +495,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    sessionStorage.removeItem('totp_verified_uid');
+    setTotpGate(null);
     await signOut(auth);
     setShowQuickInsert(false);
     setCsvModalOpen(false);
@@ -721,6 +791,84 @@ export default function App() {
       bumpTelemetry({ deletes: 1 });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `admin_invites/${email}`);
+    }
+  };
+
+  const handleResetAdminTotp = async (email: string, uid: string) => {
+    if (!user || !isAdmin) return;
+    const batch = writeBatch(db);
+    if (uid) {
+      batch.delete(doc(db, 'admin_totp', uid));
+    }
+    batch.delete(doc(db, 'admin_totp_status', email));
+    try {
+      await batch.commit();
+      bumpTelemetry({ deletes: uid ? 2 : 1 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `admin_totp_status/${email}`);
+    }
+  };
+
+  const handleCompleteTotpEnrollment = async (secret: string) => {
+    if (!user || !totpGate) return;
+    const emailLower = totpGate.email;
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'admin_totp', user.uid), {
+      uid: user.uid,
+      email: emailLower,
+      secret,
+      enabled: true,
+      enrolledAt: serverTimestamp(),
+      lastVerifiedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'admin_totp_status', emailLower), {
+      email: emailLower,
+      uid: user.uid,
+      enabled: true,
+      enrolledAt: serverTimestamp(),
+      lastVerifiedAt: serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+      sessionStorage.setItem('totp_verified_uid', user.uid);
+      setTotpGate(null);
+      setIsAdmin(true);
+      bumpTelemetry({ writes: 2 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `admin_totp/${user.uid}`);
+    }
+  };
+
+  const handleCompleteTotpVerification = async () => {
+    if (!user || !totpGate) return;
+    const emailLower = totpGate.email;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'admin_totp', user.uid), {
+      lastVerifiedAt: serverTimestamp(),
+    });
+    const statusRef = doc(db, 'admin_totp_status', emailLower);
+    const statusSnap = await getDoc(statusRef);
+    if (statusSnap.exists()) {
+      batch.update(statusRef, {
+        lastVerifiedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(statusRef, {
+        email: emailLower,
+        uid: user.uid,
+        enabled: true,
+        enrolledAt: serverTimestamp(),
+        lastVerifiedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      sessionStorage.setItem('totp_verified_uid', user.uid);
+      setTotpGate(null);
+      setIsAdmin(true);
+      bumpTelemetry({ reads: 1, writes: 2 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `admin_totp/${user.uid}`);
     }
   };
 
@@ -1262,9 +1410,11 @@ export default function App() {
         <AdminManagerModal
           bootstrappedEmail={BOOTSTRAPPED_ADMIN_EMAIL}
           invites={adminInvites}
+          totpStatuses={totpStatuses}
           onClose={() => setAdminModalOpen(false)}
           onAddAdmin={handleAddAdmin}
           onRemoveAdmin={handleRemoveAdmin}
+          onResetAdminTotp={handleResetAdminTotp}
         />
       )}
 
@@ -1272,6 +1422,17 @@ export default function App() {
         <JsonUploadModal
           onClose={() => setJsonUploadOpen(false)}
           onSaveJsonFile={handleSaveJsonFile}
+        />
+      )}
+
+      {user && totpGate && (
+        <TotpAuthModal
+          mode={totpGate.mode}
+          email={totpGate.email}
+          existingSecret={totpGate.secret}
+          onCompleteEnrollment={handleCompleteTotpEnrollment}
+          onCompleteVerification={handleCompleteTotpVerification}
+          onSignOut={handleSignOut}
         />
       )}
     </div>

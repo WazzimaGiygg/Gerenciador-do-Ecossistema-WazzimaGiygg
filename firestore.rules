@@ -44,19 +44,28 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // First/Bootstrapped administrator is exempt from Google Authenticator 2FA
     function isBootstrappedAdmin() {
       return isVerified() &&
         request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com';
     }
 
-    function isInvitedAdmin() {
+    function isInvitedAdminEmail() {
       return isVerified() &&
         request.auth.token.email is string &&
         exists(/databases/$(database)/documents/admin_invites/$(request.auth.token.email));
     }
 
+    // Invited administrators MUST have activated Google Authenticator and verified within the last 12 hours
+    function hasFreshTotpSession() {
+      return exists(/databases/$(database)/documents/admin_totp/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true &&
+        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt is timestamp &&
+        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt > request.time - duration.value(12, 'h');
+    }
+
     function isAdmin() {
-      return isBootstrappedAdmin() || isInvitedAdmin();
+      return isBootstrappedAdmin() || (isInvitedAdminEmail() && hasFreshTotpSession());
     }
 
     // --- Validation Blueprints ---
@@ -111,6 +120,36 @@ service cloud.firestore {
         data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
         isValidId(data.addedBy) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAdminTotp(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'secret', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'secret', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidEmailId(data.email) &&
+        data.secret is string && data.secret.size() >= 16 && data.secret.size() <= 64 &&
+        data.secret.matches('^[A-Z2-7]+$') &&
+        data.enabled == true &&
+        data.enrolledAt is timestamp &&
+        data.lastVerifiedAt is timestamp;
+    }
+
+    function isValidAdminTotpStatus(data) {
+      return data.keys().hasAll([
+          'email', 'uid', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'uid', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        isValidEmailId(data.email) &&
+        isValidId(data.uid) &&
+        data.enabled is bool &&
+        data.enrolledAt is timestamp &&
+        data.lastVerifiedAt is timestamp;
     }
 
     function isValidJsonFile(data) {
@@ -229,6 +268,72 @@ service cloud.firestore {
         isValidEmailId(inviteEmail) &&
         inviteEmail != 'pedrohenriquecardonaperes@gmail.com' &&
         isAdmin();
+    }
+
+    match /admin_totp/{userId} {
+      allow get: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isInvitedAdminEmail();
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidAdminTotp(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().enrolledAt == request.time &&
+        incoming().lastVerifiedAt == request.time &&
+        isInvitedAdminEmail();
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidAdminTotp(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().secret == existing().secret &&
+        incoming().enrolledAt == existing().enrolledAt &&
+        incoming().lastVerifiedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']) &&
+        isInvitedAdminEmail();
+
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+    }
+
+    match /admin_totp_status/{inviteEmail} {
+      allow get: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        (request.auth.token.email == inviteEmail || isAdmin());
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        request.auth.token.email == inviteEmail &&
+        isValidAdminTotpStatus(incoming()) &&
+        incoming().email == inviteEmail &&
+        incoming().uid == request.auth.uid &&
+        incoming().enabled == true &&
+        incoming().enrolledAt == request.time &&
+        incoming().lastVerifiedAt == request.time &&
+        isInvitedAdminEmail() &&
+        existsAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid));
+
+      allow update: if isVerified() &&
+        isValidEmailId(inviteEmail) &&
+        request.auth.token.email == inviteEmail &&
+        isValidAdminTotpStatus(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().uid == existing().uid &&
+        incoming().enabled == true &&
+        incoming().enrolledAt == existing().enrolledAt &&
+        incoming().lastVerifiedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']) &&
+        isInvitedAdminEmail() &&
+        existsAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid));
+
+      allow delete: if isVerified() && isValidEmailId(inviteEmail) && isAdmin();
     }
 
     match /json_files/{fileId} {
