@@ -1188,6 +1188,8 @@ export default function App() {
             onResetSessionTelemetry={handleResetSessionTelemetry}
             onOpenJsonUpload={() => setJsonUploadOpen(true)}
             onDeleteDocument={handleDeleteManagedDocument}
+            onRecordTelemetry={bumpTelemetry}
+            onImportJsonToLocalStore={handleSaveJsonFile}
             syncingUsage={syncingUsage}
             onSignIn={() => void handleSignIn()}
           />

@@ -28,6 +28,7 @@ import {
   formatBytes,
   SessionTelemetry,
 } from '../utils/firebaseTelemetry';
+import { MultiRepoDatabaseManager } from './MultiRepoDatabaseManager';
 
 export type ManagedCollectionName =
   | 'projects'
@@ -63,6 +64,15 @@ interface DatabaseManagementPanelProps {
   onResetSessionTelemetry: () => void;
   onOpenJsonUpload: () => void;
   onDeleteDocument: (collectionName: ManagedCollectionName, docId: string) => Promise<void>;
+  onRecordTelemetry: (delta: { reads?: number; deletes?: number; bytesRead?: number }) => void;
+  onImportJsonToLocalStore: (data: {
+    fileName: string;
+    folder: string;
+    description: string;
+    payload: Record<string, unknown>;
+    sizeBytes: number;
+    published: boolean;
+  }) => Promise<void>;
   syncingUsage: boolean;
   onSignIn: () => void;
 }
@@ -109,9 +119,12 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
   onResetSessionTelemetry,
   onOpenJsonUpload,
   onDeleteDocument,
+  onRecordTelemetry,
+  onImportJsonToLocalStore,
   syncingUsage,
   onSignIn,
 }) => {
+  const [scopeTab, setScopeTab] = useState<'local' | 'repos'>('local');
   const [collectionFilter, setCollectionFilter] = useState<'all' | ManagedCollectionName>('all');
   const [jsonSearch, setJsonSearch] = useState('');
   const [sortBy, setSortBy] = useState<'sizeDesc' | 'collection' | 'label'>('sizeDesc');
@@ -448,6 +461,37 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
           </button>
         </div>
       </div>
+
+      {/* Scope Switcher: Local Database vs 7 WazzimaGiygg Repositories */}
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <button
+          type="button"
+          onClick={() => setScopeTab('local')}
+          className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+            scopeTab === 'local' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Banco Central (Este Site)
+        </button>
+        <button
+          type="button"
+          onClick={() => setScopeTab('repos')}
+          className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+            scopeTab === 'repos' ? 'bg-white text-emerald-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Outros 7 Projetos (Repositórios WazzimaGiygg)
+        </button>
+      </div>
+
+      {scopeTab === 'repos' ? (
+        <MultiRepoDatabaseManager
+          isAdmin={isAdmin}
+          onRecordTelemetry={onRecordTelemetry}
+          onImportJsonToLocalStore={onImportJsonToLocalStore}
+        />
+      ) : (
+        <>
 
       {!isAdmin && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
@@ -879,6 +923,8 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
