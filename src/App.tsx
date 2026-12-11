@@ -19,6 +19,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import {
   Database,
   Download,
+  FileText,
   FileUp,
   GitCommitHorizontal,
   LogOut,
@@ -73,11 +74,15 @@ import { TotpAuthModal } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
 import { GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
+import { PdfExportModal } from './components/PdfExportModal';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const isPrimaryAdmin = Boolean(
+    isAdmin && user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+  );
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
@@ -120,6 +125,7 @@ export default function App() {
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [jsonUploadOpen, setJsonUploadOpen] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [commitsRefreshTrigger, setCommitsRefreshTrigger] = useState(0);
 
@@ -647,22 +653,76 @@ export default function App() {
   }) => {
     if (!user || !isAdmin) return;
 
+    const upperPrefix = data.prefix.trim().toUpperCase();
+
     if (data.id) {
+      if (!isPrimaryAdmin) {
+        throw new Error('Apenas o primeiro administrador pode alterar projetos já adicionados.');
+      }
+      const existingProj = projects.find((p) => p.id === data.id) || null;
+      const prefixConflict = projects.find(
+        (p) => p.id !== data.id && p.prefix.trim().toUpperCase() === upperPrefix
+      );
+      if (prefixConflict) {
+        throw new Error(
+          `O prefixo "${upperPrefix}" já está em uso pelo projeto "${prefixConflict.name}".`
+        );
+      }
+
+      const prefixChanged = existingProj && existingProj.prefix.toUpperCase() !== upperPrefix;
+      if (prefixChanged) {
+        const nextPrefixSnap = await getDoc(doc(db, 'project_prefixes', upperPrefix));
+        bumpTelemetry({ reads: 1 });
+        if (nextPrefixSnap.exists()) {
+          throw new Error(`O prefixo "${upperPrefix}" já está reservado por outro projeto.`);
+        }
+      }
+
       const patch = {
         name: data.name,
-        prefix: data.prefix,
+        prefix: upperPrefix,
         description: data.description,
         published: data.published,
         sortOrder: data.sortOrder,
         updatedAt: serverTimestamp(),
       };
       try {
-        await updateDoc(doc(db, 'projects', data.id), patch);
-        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+        if (prefixChanged && existingProj) {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'projects', data.id), patch);
+          batch.set(doc(db, 'project_prefixes', upperPrefix), {
+            prefix: upperPrefix,
+            projectId: data.id,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+          });
+          batch.delete(doc(db, 'project_prefixes', existingProj.prefix.toUpperCase()));
+          await batch.commit();
+          bumpTelemetry({ writes: 2, deletes: 1, bytesWritten: computeJsonBytes(patch) });
+        } else {
+          await updateDoc(doc(db, 'projects', data.id), patch);
+          bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `projects/${data.id}`);
       }
       return;
+    }
+
+    const prefixConflict = projects.find(
+      (p) => p.prefix.trim().toUpperCase() === upperPrefix
+    );
+    if (prefixConflict) {
+      throw new Error(
+        `O prefixo "${upperPrefix}" já está em uso pelo projeto "${prefixConflict.name}".`
+      );
+    }
+
+    const prefixRef = doc(db, 'project_prefixes', upperPrefix);
+    const prefixSnap = await getDoc(prefixRef);
+    bumpTelemetry({ reads: 1 });
+    if (prefixSnap.exists()) {
+      throw new Error(`O prefixo "${upperPrefix}" já está em uso por outro projeto.`);
     }
 
     const candidateId = makeSafeDocId(data.name);
@@ -670,7 +730,7 @@ export default function App() {
     const finalId = existingWithId ? `${candidateId}-${Date.now().toString(36)}` : candidateId;
     const payload = {
       name: data.name,
-      prefix: data.prefix,
+      prefix: upperPrefix,
       description: data.description,
       published: data.published,
       sortOrder: data.sortOrder,
@@ -678,11 +738,24 @@ export default function App() {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    const prefixPayload = {
+      prefix: upperPrefix,
+      projectId: finalId,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+    };
 
     try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'projects', finalId), payload);
+      batch.set(prefixRef, prefixPayload);
+
+      let totalBytes = computeJsonBytes(payload) + computeJsonBytes(prefixPayload);
+      let writeCount = 2;
+
       if (data.autoRegisterInitialUpdate) {
         const existingCodes = new Set(updates.map((u) => u.updateCode));
-        const autoCode = generateAutoUpdateId(data.prefix, new Date(), existingCodes);
+        const autoCode = generateAutoUpdateId(upperPrefix, new Date(), existingCodes);
         const initialDesc = (
           data.initialUpdateDescription || `Definição de novos ID de updates "${data.name}"`
         )
@@ -702,20 +775,17 @@ export default function App() {
           updatedAt: serverTimestamp(),
         };
 
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'projects', finalId), payload);
         batch.set(doc(collection(db, 'updates')), initialUpdatePayload);
-        await batch.commit();
-        setActiveProjectId(finalId);
-        bumpTelemetry({
-          writes: 2,
-          bytesWritten: computeJsonBytes(payload) + computeJsonBytes(initialUpdatePayload),
-        });
-      } else {
-        await setDoc(doc(db, 'projects', finalId), payload);
-        setActiveProjectId(finalId);
-        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+        totalBytes += computeJsonBytes(initialUpdatePayload);
+        writeCount += 1;
       }
+
+      await batch.commit();
+      setActiveProjectId(finalId);
+      bumpTelemetry({
+        writes: writeCount,
+        bytesWritten: totalBytes,
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `projects/${finalId}`);
     }
@@ -726,8 +796,10 @@ export default function App() {
 
     const batch = writeBatch(db);
     const projectLookup = new Map<string, ProjectRecord>();
+    const usedPrefixes = new Set<string>();
     for (const p of projects) {
       projectLookup.set(p.name.toLowerCase(), p);
+      usedPrefixes.add(p.prefix.trim().toUpperCase());
     }
 
     let nextOrder = projects.length;
@@ -740,12 +812,23 @@ export default function App() {
       let targetProject = projectLookup.get(key);
 
       if (!targetProject) {
+        const candidatePrefix = row.projectPrefix
+          .trim()
+          .toUpperCase()
+          .slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX);
+        if (usedPrefixes.has(candidatePrefix)) {
+          throw new Error(
+            `O prefixo "${candidatePrefix}" (para "${row.projectName}") já pertence a outro projeto cadastrado. Use um prefixo exclusivo no CSV.`
+          );
+        }
+        usedPrefixes.add(candidatePrefix);
+
         const newProjId = makeSafeDocId(row.projectName);
         const projRef = doc(db, 'projects', newProjId);
         const createdProj: ProjectRecord = {
           id: newProjId,
           name: row.projectName.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
-          prefix: row.projectPrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX),
+          prefix: candidatePrefix,
           description: '',
           published: true,
           sortOrder: nextOrder,
@@ -767,9 +850,16 @@ export default function App() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        const prefixWrite = {
+          prefix: createdProj.prefix,
+          projectId: newProjId,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+        };
         batch.set(projRef, projWrite);
-        writeCount += 1;
-        totalWrittenBytes += computeJsonBytes(projWrite);
+        batch.set(doc(db, 'project_prefixes', createdProj.prefix), prefixWrite);
+        writeCount += 2;
+        totalWrittenBytes += computeJsonBytes(projWrite) + computeJsonBytes(prefixWrite);
       }
 
       const updateRef = doc(collection(db, 'updates'));
@@ -945,9 +1035,23 @@ export default function App() {
 
   const handleDeleteManagedDocument = async (collectionName: ManagedCollectionName, docId: string) => {
     if (!user || !isAdmin) return;
+    if (collectionName === 'projects' && !isPrimaryAdmin) {
+      throw new Error('Apenas o primeiro administrador pode alterar ou excluir projetos já adicionados.');
+    }
     try {
-      await deleteDoc(doc(db, collectionName, docId));
-      bumpTelemetry({ deletes: 1 });
+      if (collectionName === 'projects') {
+        const proj = projects.find((p) => p.id === docId);
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'projects', docId));
+        if (proj?.prefix) {
+          batch.delete(doc(db, 'project_prefixes', proj.prefix.toUpperCase()));
+        }
+        await batch.commit();
+        bumpTelemetry({ deletes: proj?.prefix ? 2 : 1 });
+      } else {
+        await deleteDoc(doc(db, collectionName, docId));
+        bumpTelemetry({ deletes: 1 });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${docId}`);
     }
@@ -1030,14 +1134,22 @@ export default function App() {
     const matchedProj = projects.find(
       (p) => p.name.toLowerCase() === commit.repoName.toLowerCase()
     );
-    const derivedPrefix =
-      matchedProj?.prefix ||
-      commit.repoName
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 6) ||
-      'GH';
-    const safePrefix = derivedPrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX);
+    const usedPrefixes = new Set(projects.map((p) => p.prefix.trim().toUpperCase()));
+    let safePrefix = matchedProj?.prefix || '';
+    if (!matchedProj) {
+      const basePrefix =
+        commit.repoName
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 6) || 'GH';
+      safePrefix = basePrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX);
+      let suffixNum = 2;
+      while (usedPrefixes.has(safePrefix)) {
+        const suffixStr = String(suffixNum);
+        safePrefix = `${basePrefix.slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX - suffixStr.length)}${suffixStr}`;
+        suffixNum += 1;
+      }
+    }
     const projectId = matchedProj?.id || makeSafeDocId(commit.repoName);
     const projectName = (matchedProj?.name || commit.repoName).slice(
       0,
@@ -1079,9 +1191,16 @@ export default function App() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+      const prefixPayload = {
+        prefix: safePrefix,
+        projectId,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      };
       batch.set(doc(db, 'projects', projectId), projPayload);
-      writeCount += 1;
-      writtenBytes += computeJsonBytes(projPayload);
+      batch.set(doc(db, 'project_prefixes', safePrefix), prefixPayload);
+      writeCount += 2;
+      writtenBytes += computeJsonBytes(projPayload) + computeJsonBytes(prefixPayload);
     }
 
     const updatePayload = {
@@ -1341,6 +1460,7 @@ export default function App() {
         ) : activeTab === 'firebase' ? (
           <DatabaseManagementPanel
             isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
             projects={projects}
             updates={updates}
             jsonFiles={jsonFiles}
@@ -1392,6 +1512,16 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPdfModalOpen(true)}
+                    disabled={updates.length === 0}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Exportar PDF
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleExportCsv}
@@ -1448,6 +1578,7 @@ export default function App() {
                 updates={filteredUpdates}
                 loading={dataLoading}
                 isAdmin={isAdmin}
+                isPrimaryAdmin={isPrimaryAdmin}
                 activeProjectId={activeProjectId}
                 onSelectProject={setActiveProjectId}
                 searchQuery={searchQuery}
@@ -1461,7 +1592,11 @@ export default function App() {
                 onUpdateEntry={handleUpdateEntry}
                 onDeleteEntry={handleDeleteEntry}
                 onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
-                onEditProject={(proj) => setProjectModalState({ open: true, project: proj })}
+                onEditProject={(proj) => {
+                  if (isPrimaryAdmin) {
+                    setProjectModalState({ open: true, project: proj });
+                  }
+                }}
                 onSeedInitialData={handleSeedInitialData}
                 seeding={seeding}
                 recentlyArrivedIds={recentlyArrivedIds}
@@ -1560,6 +1695,8 @@ export default function App() {
       {isAdmin && projectModalState.open && (
         <ProjectModal
           project={projectModalState.project}
+          existingProjects={projects}
+          isPrimaryAdmin={isPrimaryAdmin}
           nextSortOrder={projects.length}
           onClose={() => setProjectModalState({ open: false, project: null })}
           onSave={handleSaveProject}
@@ -1589,6 +1726,15 @@ export default function App() {
         <JsonUploadModal
           onClose={() => setJsonUploadOpen(false)}
           onSaveJsonFile={handleSaveJsonFile}
+        />
+      )}
+
+      {pdfModalOpen && (
+        <PdfExportModal
+          projects={projects}
+          updates={updates}
+          defaultProjectId={activeProjectId}
+          onClose={() => setPdfModalOpen(false)}
         />
       )}
 

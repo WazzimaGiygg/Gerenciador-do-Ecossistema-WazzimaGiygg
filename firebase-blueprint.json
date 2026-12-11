@@ -60,6 +60,40 @@
         "updatedAt"
       ]
     },
+    "ProjectPrefix": {
+      "title": "ProjectPrefix",
+      "description": "Atomic uniqueness reservation record for a project prefix.",
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "description": "Unique uppercase prefix code (e.g., SMT, WZW).",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9._-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "ID of the owning project document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the admin who registered this prefix.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the prefix was reserved."
+        }
+      },
+      "required": ["prefix", "projectId", "createdBy", "createdAt"]
+    },
     "UpdateEntry": {
       "title": "UpdateEntry",
       "description": "A single update row inside the real-time spreadsheet.",
@@ -374,7 +408,11 @@
   "firestore": {
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },
-      "description": "Spreadsheet tabs/projects. Publicly readable when published == true; writable only by verified admins."
+      "description": "Spreadsheet tabs/projects. Publicly readable when published == true; creatable by verified admins with unique prefix; updatable/deletable strictly by the first/bootstrapped admin."
+    },
+    "/project_prefixes/{prefixCode}": {
+      "schema": { "$ref": "#/entities/ProjectPrefix" },
+      "description": "Unique prefix reservation index enforcing no duplicate project prefixes."
     },
     "/updates/{updateId}": {
       "schema": { "$ref": "#/entities/UpdateEntry" },

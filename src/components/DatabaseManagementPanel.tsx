@@ -52,6 +52,7 @@ export interface UnifiedJsonDocument {
 
 interface DatabaseManagementPanelProps {
   isAdmin: boolean;
+  isPrimaryAdmin: boolean;
   projects: ProjectRecord[];
   updates: UpdateRecord[];
   jsonFiles: JsonFileRecord[];
@@ -107,6 +108,7 @@ function formatTs(ts: ProjectRecord['updatedAt'] | UsageLogRecord['updatedAt']):
 
 export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = ({
   isAdmin,
+  isPrimaryAdmin,
   projects,
   updates,
   jsonFiles,
@@ -157,7 +159,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         sizeBytes: computeFirestoreDocBytes('projects', p.id, raw),
         payloadBytes: computeJsonBytes(raw),
         updatedAtLabel: formatTs(p.updatedAt),
-        deletable: isAdmin,
+        deletable: isPrimaryAdmin,
         rawObject: raw,
       });
     }

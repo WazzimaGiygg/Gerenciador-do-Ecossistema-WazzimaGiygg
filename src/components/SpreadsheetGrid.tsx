@@ -29,6 +29,7 @@ interface SpreadsheetGridProps {
   updates: UpdateRecord[];
   loading: boolean;
   isAdmin: boolean;
+  isPrimaryAdmin: boolean;
   activeProjectId: string; // 'all' or projectId
   onSelectProject: (projectId: string) => void;
   searchQuery: string;
@@ -81,6 +82,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   updates,
   loading,
   isAdmin,
+  isPrimaryAdmin,
   activeProjectId,
   onSelectProject,
   searchQuery,
@@ -913,11 +915,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   )}
                   {!proj.published && <EyeOff className="w-3 h-3 text-amber-700" />}
                 </button>
-                {isAdmin && isActive && (
+                {isPrimaryAdmin && isActive && (
                   <button
                     type="button"
                     onClick={() => onEditProject(proj)}
-                    title="Configurar aba do projeto"
+                    title="Configurar aba do projeto (apenas 1º administrador)"
                     className="ml-0.5 p-1 text-slate-400 hover:text-slate-800 rounded cursor-pointer"
                   >
                     <Pencil className="w-3 h-3" />

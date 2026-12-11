@@ -6,6 +6,8 @@ import { buildAutoUpdateIdParts } from '../utils/updateIdGenerator';
 
 interface ProjectModalProps {
   project: ProjectRecord | null;
+  existingProjects: ProjectRecord[];
+  isPrimaryAdmin: boolean;
   nextSortOrder: number;
   onClose: () => void;
   onSave: (data: {
@@ -22,10 +24,13 @@ interface ProjectModalProps {
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   project,
+  existingProjects,
+  isPrimaryAdmin,
   nextSortOrder,
   onClose,
   onSave,
 }) => {
+  const isLockedForAdmin = Boolean(project && !isPrimaryAdmin);
   const [name, setName] = useState(project?.name || '');
   const [prefix, setPrefix] = useState(project?.prefix || '');
   const [description, setDescription] = useState(project?.description || '');
@@ -36,6 +41,17 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const upperPrefix = prefix.trim().toUpperCase();
+
+  const conflictingProject = useMemo(() => {
+    if (!upperPrefix) return null;
+    return (
+      existingProjects.find(
+        (p) => p.id !== project?.id && p.prefix.trim().toUpperCase() === upperPrefix
+      ) || null
+    );
+  }, [existingProjects, project?.id, upperPrefix]);
+
   const previewParts = useMemo(() => {
     return buildAutoUpdateIdParts(prefix || 'PRJ', new Date(), false);
   }, [prefix]);
@@ -44,8 +60,12 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     e.preventDefault();
     setError(null);
 
+    if (isLockedForAdmin) {
+      setError('Apenas o primeiro administrador pode alterar projetos já adicionados.');
+      return;
+    }
+
     const trimmedName = name.trim();
-    const upperPrefix = prefix.trim().toUpperCase();
     const trimmedDesc = description.trim();
 
     if (!trimmedName || trimmedName.length > BLUEPRINT_LIMITS.PROJECT_NAME_MAX) {
@@ -58,6 +78,12 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       !BLUEPRINT_LIMITS.PROJECT_PREFIX_PATTERN.test(upperPrefix)
     ) {
       setError('Prefixo deve usar apenas letras maiúsculas, números, ".", "_" ou "-".');
+      return;
+    }
+    if (conflictingProject) {
+      setError(
+        `O prefixo "${upperPrefix}" já está em uso pelo projeto "${conflictingProject.name}". Escolha um prefixo exclusivo.`
+      );
       return;
     }
     if (trimmedDesc.length > BLUEPRINT_LIMITS.PROJECT_DESC_MAX) {
@@ -106,16 +132,23 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {isLockedForAdmin && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-900">
+              Somente o primeiro administrador tem permissão para alterar projetos já adicionados.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-700 mb-1">Nome do Projeto / Aba</label>
               <input
                 type="text"
                 value={name}
+                disabled={isLockedForAdmin}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ex: Super Mario TypeScript"
                 maxLength={BLUEPRINT_LIMITS.PROJECT_NAME_MAX}
-                className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-50"
                 required
               />
             </div>
@@ -124,14 +157,25 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               <input
                 type="text"
                 value={prefix}
+                disabled={isLockedForAdmin}
                 onChange={(e) => setPrefix(e.target.value.toUpperCase())}
                 placeholder="SMT"
                 maxLength={BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX}
-                className="w-full h-9 px-3 font-mono text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className={`w-full h-9 px-3 font-mono text-sm border rounded-lg focus:outline-none focus:ring-2 disabled:bg-slate-50 ${
+                  conflictingProject
+                    ? 'border-red-400 focus:ring-red-600 text-red-900'
+                    : 'border-slate-300 focus:ring-emerald-600'
+                }`}
                 required
               />
             </div>
           </div>
+
+          {conflictingProject && (
+            <p className="text-xs text-red-700 font-medium">
+              Prefixo "{upperPrefix}" já pertence ao projeto "{conflictingProject.name}". Não é permitido repetir prefixos.
+            </p>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Descrição (opcional)</label>
@@ -213,7 +257,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || Boolean(conflictingProject) || isLockedForAdmin}
               className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Salvando...' : project ? 'Salvar Alterações' : 'Criar Aba'}

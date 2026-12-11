@@ -23,6 +23,13 @@ service cloud.firestore {
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPrefixId(prefix) {
+      return prefix is string &&
+        prefix.size() >= 1 &&
+        prefix.size() <= 16 &&
+        prefix.matches('^[A-Z0-9._-]+$');
+    }
+
     function isValidDateKey(dateKey) {
       return dateKey is string &&
         dateKey.size() == 10 &&
@@ -45,6 +52,7 @@ service cloud.firestore {
     }
 
     // First/Bootstrapped administrator is exempt from Google Authenticator 2FA
+    // and holds exclusive permission to modify or delete existing projects
     function isBootstrappedAdmin() {
       return isVerified() &&
         request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com';
@@ -79,14 +87,22 @@ service cloud.firestore {
           'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-        data.prefix is string && data.prefix.size() >= 1 && data.prefix.size() <= 16 &&
-        data.prefix.matches('^[A-Z0-9._-]+$') &&
+        isValidPrefixId(data.prefix) &&
         data.description is string && data.description.size() <= 300 &&
         data.published is bool &&
         data.sortOrder is number && data.sortOrder >= 0 &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidProjectPrefix(data) {
+      return data.keys().hasAll(['prefix', 'projectId', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['prefix', 'projectId', 'createdBy', 'createdAt']) &&
+        isValidPrefixId(data.prefix) &&
+        isValidId(data.projectId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
     }
 
     function isValidUpdateEntry(data) {
@@ -203,8 +219,11 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        isAdmin() &&
+        !exists(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)) &&
+        existsAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix));
 
+      // Only the first (bootstrapped) administrator may alter or delete existing projects
       allow update: if isVerified() &&
         isValidId(projectId) &&
         isValidProject(incoming()) &&
@@ -214,9 +233,36 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'prefix', 'description', 'published', 'sortOrder', 'updatedAt'
         ]) &&
-        isAdmin();
+        isBootstrappedAdmin() &&
+        (
+          incoming().prefix == existing().prefix ||
+          (
+            !exists(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)) &&
+            existsAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix))
+          )
+        );
 
-      allow delete: if isVerified() && isValidId(projectId) && isAdmin();
+      allow delete: if isVerified() && isValidId(projectId) && isBootstrappedAdmin();
+    }
+
+    match /project_prefixes/{prefixCode} {
+      allow get: if isValidPrefixId(prefixCode) && isVerified() && isAdmin();
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified() &&
+        isValidPrefixId(prefixCode) &&
+        isValidProjectPrefix(incoming()) &&
+        incoming().prefix == prefixCode &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin() &&
+        existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if false;
+
+      allow delete: if isVerified() &&
+        isValidPrefixId(prefixCode) &&
+        isBootstrappedAdmin();
     }
 
     match /updates/{updateId} {
