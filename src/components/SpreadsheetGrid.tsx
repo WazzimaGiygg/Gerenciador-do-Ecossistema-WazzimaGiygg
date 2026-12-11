@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -19,6 +19,7 @@ import {
   UpdateCategory,
   UpdateRecord,
 } from '../types';
+import { buildAutoUpdateIdParts, generateAutoUpdateId } from '../utils/updateIdGenerator';
 
 export type SortField = 'createdAt' | 'updateCode' | 'projectName';
 export type SortDirection = 'asc' | 'desc';
@@ -111,6 +112,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   }, [activeProjectId, projects]);
 
   const [newCode, setNewCode] = useState('');
+  const [autoCodeMode, setAutoCodeMode] = useState(true);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
   const [newProjectId, setNewProjectId] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newCategory, setNewCategory] = useState<UpdateCategory>('Sistema');
@@ -131,6 +134,32 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const effectiveNewProjectId = newProjectId || defaultProject?.id || '';
+
+  useEffect(() => {
+    if (!showQuickInsert) return;
+    setClockNow(new Date());
+    const timer = setInterval(() => {
+      setClockNow(new Date());
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [showQuickInsert]);
+
+  const existingCodesSet = useMemo(() => {
+    return new Set(updates.map((u) => u.updateCode));
+  }, [updates]);
+
+  const selectedInsertProject = useMemo(() => {
+    return projects.find((p) => p.id === effectiveNewProjectId) || null;
+  }, [projects, effectiveNewProjectId]);
+
+  const autoIdParts = useMemo(() => {
+    const prefix = selectedInsertProject?.prefix || 'UPD';
+    const parts = buildAutoUpdateIdParts(prefix, clockNow, false);
+    const resolvedFullId = generateAutoUpdateId(prefix, clockNow, existingCodesSet);
+    return { ...parts, fullId: resolvedFullId };
+  }, [selectedInsertProject, clockNow, existingCodesSet]);
+
+  const displayedNewCode = autoCodeMode ? autoIdParts.fullId : newCode;
 
   const selectedUpdate = useMemo(() => {
     if (!selectedCell) return updates[0] || null;
@@ -165,7 +194,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const suggestNextCode = (projectId: string) => {
     const proj = projects.find((p) => p.id === projectId);
     if (!proj) return '';
-    return `${proj.prefix}.B.C.0001`;
+    return generateAutoUpdateId(proj.prefix, clockNow, existingCodesSet);
   };
 
   const handleQuickInsertSubmit = async (e: React.FormEvent) => {
@@ -173,12 +202,15 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     setInsertError(null);
 
     const targetProjId = effectiveNewProjectId;
-    if (!targetProjId) {
+    const targetProj = projects.find((p) => p.id === targetProjId);
+    if (!targetProjId || !targetProj) {
       setInsertError('Crie ou selecione um projeto antes de registrar um update.');
       return;
     }
 
-    const trimmedCode = newCode.trim();
+    const trimmedCode = autoCodeMode
+      ? generateAutoUpdateId(targetProj.prefix, new Date(), existingCodesSet)
+      : newCode.trim();
     const trimmedDesc = newDescription.trim();
 
     if (
@@ -205,6 +237,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         published: newPublished,
       });
       setNewCode('');
+      setAutoCodeMode(true);
       setNewDescription('');
       onToggleQuickInsert(false);
     } catch (err) {
@@ -351,9 +384,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   value={effectiveNewProjectId}
                   onChange={(e) => {
                     setNewProjectId(e.target.value);
-                    if (!newCode.trim()) {
-                      setNewCode(suggestNextCode(e.target.value));
-                    }
+                    setClockNow(new Date());
                   }}
                   className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 >
@@ -365,20 +396,42 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 </select>
               </div>
 
-              <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">ID Update</label>
+              <div className="md:col-span-3">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700">ID Update</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (autoCodeMode) {
+                        setNewCode(autoIdParts.fullId);
+                        setAutoCodeMode(false);
+                      } else {
+                        setAutoCodeMode(true);
+                        setClockNow(new Date());
+                      }
+                    }}
+                    className="text-[11px] font-medium text-emerald-800 hover:underline underline-offset-2 cursor-pointer"
+                  >
+                    {autoCodeMode ? 'Personalizar' : 'Usar automático'}
+                  </button>
+                </div>
                 <input
                   type="text"
-                  value={newCode}
+                  value={displayedNewCode}
+                  readOnly={autoCodeMode}
                   onChange={(e) => setNewCode(e.target.value)}
-                  placeholder={suggestNextCode(effectiveNewProjectId) || 'SMT.B.C.FA.0847'}
+                  placeholder={suggestNextCode(effectiveNewProjectId) || 'SMT.B.C.0506.7EA'}
                   maxLength={BLUEPRINT_LIMITS.UPDATE_CODE_MAX}
-                  className="w-full h-9 px-2.5 font-mono text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className={`w-full h-9 px-2.5 font-mono text-xs border rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
+                    autoCodeMode
+                      ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 font-semibold'
+                      : 'bg-white border-slate-300 text-slate-900'
+                  }`}
                   required
                 />
               </div>
 
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label className="block text-xs font-medium text-slate-700 mb-1">Descrição</label>
                 <input
                   type="text"
@@ -419,15 +472,22 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={newPublished}
-                onChange={(e) => setNewPublished(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-              />
-              Publicar imediatamente em tempo real para todos os visitantes
-            </label>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newPublished}
+                  onChange={(e) => setNewPublished(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                />
+                Publicar imediatamente em tempo real para todos os visitantes
+              </label>
+              {projects.length > 0 && autoCodeMode && (
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  Auto: {autoIdParts.prefix} · dia {autoIdParts.dayHex} (hex) · mês {autoIdParts.monthHex} (hex) · {autoIdParts.timeStr} · ano {autoIdParts.yearHex} (hex)
+                </span>
+              )}
+            </div>
             {insertError && <span className="text-xs font-medium text-red-700">{insertError}</span>}
           </div>
         </form>

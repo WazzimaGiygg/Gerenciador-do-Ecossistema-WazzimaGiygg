@@ -72,6 +72,7 @@ import { JsonUploadModal } from './components/JsonUploadModal';
 import { TotpAuthModal } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
 import { GitHubCommitEntry } from './services/githubCommitsService';
+import { generateAutoUpdateId } from './utils/updateIdGenerator';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -641,6 +642,8 @@ export default function App() {
     description: string;
     published: boolean;
     sortOrder: number;
+    autoRegisterInitialUpdate?: boolean;
+    initialUpdateDescription?: string;
   }) => {
     if (!user || !isAdmin) return;
 
@@ -677,8 +680,42 @@ export default function App() {
     };
 
     try {
-      await setDoc(doc(db, 'projects', finalId), payload);
-      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+      if (data.autoRegisterInitialUpdate) {
+        const existingCodes = new Set(updates.map((u) => u.updateCode));
+        const autoCode = generateAutoUpdateId(data.prefix, new Date(), existingCodes);
+        const initialDesc = (
+          data.initialUpdateDescription || `Definição de novos ID de updates "${data.name}"`
+        )
+          .trim()
+          .slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX);
+
+        const initialUpdatePayload = {
+          updateCode: autoCode,
+          projectId: finalId,
+          projectName: data.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+          description: initialDesc,
+          category: 'Estrutura' as UpdateCategory,
+          published: data.published,
+          authorId: user.uid,
+          authorName: getAuthorDisplayName(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'projects', finalId), payload);
+        batch.set(doc(collection(db, 'updates')), initialUpdatePayload);
+        await batch.commit();
+        setActiveProjectId(finalId);
+        bumpTelemetry({
+          writes: 2,
+          bytesWritten: computeJsonBytes(payload) + computeJsonBytes(initialUpdatePayload),
+        });
+      } else {
+        await setDoc(doc(db, 'projects', finalId), payload);
+        setActiveProjectId(finalId);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `projects/${finalId}`);
     }
@@ -1017,10 +1054,8 @@ export default function App() {
       category = 'Estrutura';
     }
 
-    const updateCode = `${safePrefix}.${commit.shortSha.toUpperCase()}`.slice(
-      0,
-      BLUEPRINT_LIMITS.UPDATE_CODE_MAX
-    );
+    const existingCodes = new Set(updates.map((u) => u.updateCode));
+    const updateCode = generateAutoUpdateId(safePrefix, new Date(), existingCodes);
     const description = `[${commit.branch || 'main'}] ${commit.headline} (${commit.authorName})`.slice(
       0,
       BLUEPRINT_LIMITS.UPDATE_DESC_MAX

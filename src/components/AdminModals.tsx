@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FileUp, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { AdminInviteRecord, AdminTotpStatusRecord, BLUEPRINT_LIMITS, ProjectRecord } from '../types';
 import { DEFAULT_SEED_CSV, ParsedCsvRow, parseUpdatesCsv } from '../utils/csvParser';
+import { buildAutoUpdateIdParts } from '../utils/updateIdGenerator';
 
 interface ProjectModalProps {
   project: ProjectRecord | null;
@@ -14,6 +15,8 @@ interface ProjectModalProps {
     description: string;
     published: boolean;
     sortOrder: number;
+    autoRegisterInitialUpdate?: boolean;
+    initialUpdateDescription?: string;
   }) => Promise<void>;
 }
 
@@ -28,8 +31,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [description, setDescription] = useState(project?.description || '');
   const [published, setPublished] = useState(project ? project.published : true);
   const [sortOrder, setSortOrder] = useState(project ? project.sortOrder : nextSortOrder);
+  const [autoRegisterInitial, setAutoRegisterInitial] = useState(!project);
+  const [initialUpdateDesc, setInitialUpdateDesc] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const previewParts = useMemo(() => {
+    return buildAutoUpdateIdParts(prefix || 'PRJ', new Date(), false);
+  }, [prefix]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,6 +67,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
     setSaving(true);
     try {
+      const defaultInitialDesc = `Definição de novos ID de updates "${trimmedName}"`;
       await onSave({
         id: project?.id,
         name: trimmedName,
@@ -65,6 +75,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         description: trimmedDesc,
         published,
         sortOrder: Number.isFinite(sortOrder) && sortOrder >= 0 ? sortOrder : 0,
+        autoRegisterInitialUpdate: !project && autoRegisterInitial,
+        initialUpdateDescription: (initialUpdateDesc.trim() || defaultInitialDesc).slice(
+          0,
+          BLUEPRINT_LIMITS.UPDATE_DESC_MAX
+        ),
       });
       onClose();
     } catch (err) {
@@ -151,6 +166,40 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               />
             </div>
           </div>
+
+          {!project && (
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoRegisterInitial}
+                    onChange={(e) => setAutoRegisterInitial(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                  />
+                  Registrar ID Update automático ao criar esta aba
+                </label>
+                <span className="font-mono font-semibold text-emerald-800 tabular-nums">
+                  {previewParts.fullId}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                Formato: Prefixo ({previewParts.prefix}) · Dia hex ({previewParts.dayHex}) · Mês hex ({previewParts.monthHex}) · Horário ({previewParts.timeStr}) · Ano hex ({previewParts.yearHex})
+              </p>
+
+              {autoRegisterInitial && (
+                <input
+                  type="text"
+                  value={initialUpdateDesc}
+                  onChange={(e) => setInitialUpdateDesc(e.target.value)}
+                  placeholder={`Definição de novos ID de updates "${name.trim() || 'Projeto'}"`}
+                  maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                  className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              )}
+            </div>
+          )}
 
           {error && <p className="text-xs text-red-700 font-medium">{error}</p>}
 
