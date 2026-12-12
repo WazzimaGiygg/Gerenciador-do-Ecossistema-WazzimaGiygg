@@ -77,6 +77,8 @@ import { GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
 import { PdfExportModal } from './components/PdfExportModal';
 import { UnifiedUsersManager } from './components/UnifiedUsersManager';
+import { WikiFooter } from './components/WikiFooter';
+import { PrivacyModalTab, PrivacyShieldModal } from './components/PrivacyShieldModal';
 import { DatePeriodFilterBar } from './components/DatePeriodFilterBar';
 import {
   collectAvailableYears,
@@ -85,6 +87,12 @@ import {
   isDateFilterActive,
   matchesDateFilter,
 } from './utils/dateFilter';
+import { CHRONUS_DENIED_MESSAGE } from './lib/trackingNetworkRules';
+import {
+  evaluateTrackingProtection,
+  installAntiTrackingWatchers,
+  TrackingProtectionResult,
+} from './utils/antiTracking';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -140,6 +148,19 @@ export default function App() {
   const [seeding, setSeeding] = useState(false);
   const [commitsRefreshTrigger, setCommitsRefreshTrigger] = useState(0);
   const [usersCreateTrigger, setUsersCreateTrigger] = useState(0);
+  const [privacyModalState, setPrivacyModalState] = useState<{
+    open: boolean;
+    tab: PrivacyModalTab;
+  }>({ open: false, tab: 'anti-tracking' });
+  const [trackingProtection, setTrackingProtection] = useState<TrackingProtectionResult>(() =>
+    evaluateTrackingProtection()
+  );
+
+  useEffect(() => {
+    return installAntiTrackingWatchers((blockedResult) => {
+      setTrackingProtection(blockedResult);
+    });
+  }, []);
 
   // Highlight newly arrived real-time rows
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
@@ -1273,6 +1294,35 @@ export default function App() {
       }).format(liveSyncedAt)
     : 'Conectando';
 
+  if (!trackingProtection.allowed) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <section
+          role="alert"
+          className="max-w-lg w-full bg-slate-900 border border-rose-500/40 rounded-xl p-6 space-y-4"
+        >
+          <div className="flex items-center gap-3 text-rose-400">
+            <ShieldCheck className="w-6 h-6 shrink-0" />
+            <h1 className="text-lg font-bold tracking-tight">
+              Acesso Restrito · Proteção Anti-Rastreio
+            </h1>
+          </div>
+          <p className="text-sm font-mono text-rose-200 bg-rose-950/60 border border-rose-500/30 rounded-lg px-3.5 py-2.5">
+            {CHRONUS_DENIED_MESSAGE}
+          </p>
+          {trackingProtection.reason && (
+            <p className="text-xs text-slate-300 leading-relaxed">{trackingProtection.reason}</p>
+          )}
+          {trackingProtection.layer && (
+            <p className="text-[11px] font-mono text-slate-400">
+              Camada acionada: {trackingProtection.layer}
+            </p>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* 3-Zone Top Bar Contract */}
@@ -1746,25 +1796,19 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="max-w-[1380px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>
-            Central de Updates · Projeto Firebase <span className="font-mono">{FIREBASE_META.projectId}</span>
-          </span>
-          {user && isAdmin ? (
-            <span className="font-mono text-emerald-800">Admin ativo: {user.email}</span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleSignIn()}
-              className="text-slate-700 hover:text-slate-900 underline underline-offset-4 cursor-pointer"
-            >
-              Autenticar administrador
-            </button>
-          )}
-        </div>
-      </footer>
+      {/* WikiWazzimaGiygg Institutional & Anti-Tracking Footer */}
+      <WikiFooter
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
+        firebaseProjectId={FIREBASE_META.projectId}
+        userEmail={user?.email || null}
+        isAdmin={isAdmin}
+        onSignIn={() => void handleSignIn()}
+      />
 
       {/* Admin Modals */}
       {isAdmin && projectModalState.open && (
@@ -1811,6 +1855,13 @@ export default function App() {
           defaultProjectId={activeProjectId}
           defaultDateFilter={dateFilter}
           onClose={() => setPdfModalOpen(false)}
+        />
+      )}
+
+      {privacyModalState.open && (
+        <PrivacyShieldModal
+          initialTab={privacyModalState.tab}
+          onClose={() => setPrivacyModalState((prev) => ({ ...prev, open: false }))}
         />
       )}
 

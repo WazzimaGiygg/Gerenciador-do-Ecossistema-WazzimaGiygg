@@ -1,0 +1,32 @@
+/*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai
+  X-Robots-Tag: Googlebot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Bingbot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: DuckDuckBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Slurp: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: YandexBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Baiduspider: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Applebot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Wikipedia: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Wikimedia: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: MediaWiki: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Fandom: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Wikia: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Wikidot: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: ia_archiver: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: archive.org_bot: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: SavePageNow: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: warcprox: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Brozzler: noindex, noarchive, nofollow, nosnippet
+  X-Archive-Control: no-archive
+  X-No-Archive: 1
+  Referrer-Policy: no-referrer
+  Permissions-Policy: interest-cohort=(), browsing-topics=(), run-ad-auction=(), join-ad-interest-group=(), attribution-reporting=(), private-aggregation=(), shared-storage=(), camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(), hid=(), serial=(), screen-wake-lock=(), idle-detection=(), display-capture=()
+  X-Content-Type-Options: nosniff
+  X-Permitted-Cross-Domain-Policies: none
+  Cross-Origin-Resource-Policy: same-site
+  Origin-Agent-Cluster: ?1
+  X-DNS-Prefetch-Control: off
+  Cross-Origin-Opener-Policy: unsafe-none
+  X-Privacy-Compliance: LGPD-13709-2018; MarcoCivil-12965-2014
+*/

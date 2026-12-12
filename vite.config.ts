@@ -9,6 +9,49 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'anti-tracking-headers',
+        configureServer(server) {
+          server.middlewares.use((_req, res, next) => {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai');
+            res.setHeader('X-Archive-Control', 'no-archive');
+            res.setHeader('X-No-Archive', '1');
+            res.setHeader('Referrer-Policy', 'no-referrer');
+            res.setHeader(
+              'Permissions-Policy',
+              'interest-cohort=(), browsing-topics=(), run-ad-auction=(), join-ad-interest-group=(), attribution-reporting=(), private-aggregation=(), shared-storage=(), camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(), hid=(), serial=(), screen-wake-lock=(), idle-detection=(), display-capture=()'
+            );
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+            res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+            res.setHeader('Origin-Agent-Cluster', '?1');
+            res.setHeader('X-DNS-Prefetch-Control', 'off');
+            res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+            res.setHeader('X-Privacy-Compliance', 'LGPD-13709-2018; MarcoCivil-12965-2014');
+            next();
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((_req, res, next) => {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai');
+            res.setHeader('X-Archive-Control', 'no-archive');
+            res.setHeader('X-No-Archive', '1');
+            res.setHeader('Referrer-Policy', 'no-referrer');
+            res.setHeader(
+              'Permissions-Policy',
+              'interest-cohort=(), browsing-topics=(), run-ad-auction=(), join-ad-interest-group=(), attribution-reporting=(), private-aggregation=(), shared-storage=(), camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(), hid=(), serial=(), screen-wake-lock=(), idle-detection=(), display-capture=()'
+            );
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+            res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+            res.setHeader('Origin-Agent-Cluster', '?1');
+            res.setHeader('X-DNS-Prefetch-Control', 'off');
+            res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+            res.setHeader('X-Privacy-Compliance', 'LGPD-13709-2018; MarcoCivil-12965-2014');
+            next();
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
