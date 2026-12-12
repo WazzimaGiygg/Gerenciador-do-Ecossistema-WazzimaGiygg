@@ -31,6 +31,15 @@ import {
   mergeCommits,
   saveCachedCommits,
 } from '../services/githubCommitsService';
+import { DatePeriodFilterBar } from './DatePeriodFilterBar';
+import {
+  collectAvailableYears,
+  createDefaultDateFilter,
+  DateFilterValue,
+  isDateFilterActive,
+  matchesDateFilter,
+  parseUnknownDateValue,
+} from '../utils/dateFilter';
 
 interface GitHubCommitsMonitorProps {
   isAdmin: boolean;
@@ -98,6 +107,7 @@ export const GitHubCommitsMonitor: React.FC<GitHubCommitsMonitorProps> = ({
   const [repoSearch, setRepoSearch] = useState('');
   const [commitSearch, setCommitSearch] = useState('');
   const [authorFilter, setAuthorFilter] = useState<string>('all');
+  const [commitDateFilter, setCommitDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
   const [hideForks, setHideForks] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(false);
@@ -426,18 +436,27 @@ export const GitHubCommitsMonitor: React.FC<GitHubCommitsMonitorProps> = ({
     });
   }, [repos, repoSearch, hideForks]);
 
+  const availableCommitYears = useMemo(() => {
+    return collectAvailableYears(commits.map((c) => parseUnknownDateValue(c.committedAt)));
+  }, [commits]);
+
   const filteredCommits = useMemo(() => {
     const q = commitSearch.trim().toLowerCase();
+    const dateActive = isDateFilterActive(commitDateFilter);
     return commits.filter((c) => {
       if (selectedRepoName !== 'all' && c.repoName !== selectedRepoName) return false;
       if (hideForks && forkRepoNames.has(c.repoName)) return false;
       if (authorFilter !== 'all' && c.authorName !== authorFilter) return false;
+      if (dateActive) {
+        const dt = parseUnknownDateValue(c.committedAt);
+        if (!matchesDateFilter(dt, commitDateFilter)) return false;
+      }
       if (!q) return true;
       return `${c.sha} ${c.repoName} ${c.message} ${c.authorName} ${c.authorLogin || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [commits, selectedRepoName, hideForks, forkRepoNames, authorFilter, commitSearch]);
+  }, [commits, selectedRepoName, hideForks, forkRepoNames, authorFilter, commitDateFilter, commitSearch]);
 
   const selectedCommit = useMemo(() => {
     if (!selectedCommitKey) return null;
@@ -554,6 +573,12 @@ export const GitHubCommitsMonitor: React.FC<GitHubCommitsMonitorProps> = ({
               </option>
             ))}
           </select>
+
+          <DatePeriodFilterBar
+            value={commitDateFilter}
+            onChange={setCommitDateFilter}
+            availableYears={availableCommitYears}
+          />
 
           <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none px-1.5">
             <input
@@ -838,6 +863,7 @@ export const GitHubCommitsMonitor: React.FC<GitHubCommitsMonitorProps> = ({
                               setSelectedRepoName('all');
                               setCommitSearch('');
                               setAuthorFilter('all');
+                              setCommitDateFilter((prev) => ({ ...prev, mode: 'all' }));
                               setHideForks(false);
                             }}
                             className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"

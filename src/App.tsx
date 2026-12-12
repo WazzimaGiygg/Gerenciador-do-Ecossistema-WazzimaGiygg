@@ -28,6 +28,7 @@ import {
   Search,
   ShieldCheck,
   Table2,
+  Users,
 } from 'lucide-react';
 import {
   auth,
@@ -75,6 +76,15 @@ import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
 import { GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
 import { PdfExportModal } from './components/PdfExportModal';
+import { UnifiedUsersManager } from './components/UnifiedUsersManager';
+import { DatePeriodFilterBar } from './components/DatePeriodFilterBar';
+import {
+  collectAvailableYears,
+  createDefaultDateFilter,
+  DateFilterValue,
+  isDateFilterActive,
+  matchesDateFilter,
+} from './utils/dateFilter';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -113,6 +123,7 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
   const [sortField, setSortField] = useState<SortField>('createdAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
@@ -128,6 +139,7 @@ export default function App() {
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [commitsRefreshTrigger, setCommitsRefreshTrigger] = useState(0);
+  const [usersCreateTrigger, setUsersCreateTrigger] = useState(0);
 
   // Highlight newly arrived real-time rows
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
@@ -517,9 +529,16 @@ export default function App() {
     setProjectModalState({ open: false, project: null });
   };
 
+  const availableUpdateYears = useMemo(() => {
+    return collectAvailableYears(
+      updates.map((item) => (item.createdAt ? item.createdAt.toDate() : null))
+    );
+  }, [updates]);
+
   // Filtered & sorted rows
   const filteredUpdates = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const dateActive = isDateFilterActive(dateFilter);
 
     const list = updates.filter((item) => {
       if (activeProjectId !== 'all' && item.projectId !== activeProjectId) {
@@ -527,6 +546,12 @@ export default function App() {
       }
       if (categoryFilter !== 'all' && item.category !== categoryFilter) {
         return false;
+      }
+      if (dateActive) {
+        const entryDate = item.createdAt ? item.createdAt.toDate() : new Date();
+        if (!matchesDateFilter(entryDate, dateFilter)) {
+          return false;
+        }
       }
       if (q) {
         const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category}`.toLowerCase();
@@ -550,7 +575,7 @@ export default function App() {
     });
 
     return list;
-  }, [updates, activeProjectId, categoryFilter, searchQuery, sortField, sortDirection]);
+  }, [updates, activeProjectId, categoryFilter, dateFilter, searchQuery, sortField, sortDirection]);
 
   const handleToggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1294,19 +1319,21 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('users')}
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'users' ? 'text-emerald-800 font-semibold' : ''
+              }`}
+            >
+              Usuários
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('firebase')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'firebase' ? 'text-emerald-800 font-semibold' : ''
               }`}
             >
               Banco &amp; JSON
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Exportar CSV
             </button>
           </nav>
 
@@ -1327,6 +1354,8 @@ export default function App() {
                 onClick={() => {
                   if (activeTab === 'firebase') {
                     setJsonUploadOpen(true);
+                  } else if (activeTab === 'users') {
+                    setUsersCreateTrigger((c) => c + 1);
                   } else {
                     setShowQuickInsert((prev) => !prev);
                     scrollToSection(sheetSectionRef);
@@ -1335,7 +1364,13 @@ export default function App() {
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>{activeTab === 'firebase' ? 'Novo JSON' : 'Novo Update'}</span>
+                <span>
+                  {activeTab === 'firebase'
+                    ? 'Novo JSON'
+                    : activeTab === 'users'
+                    ? 'Novo Usuário'
+                    : 'Novo Update'}
+                </span>
               </button>
             ) : (
               <button
@@ -1361,6 +1396,8 @@ export default function App() {
                 ? 'Planilha de Atualizações em Tempo Real'
                 : activeTab === 'commits'
                 ? 'Commits em Tempo Real · WazzimaGiygg'
+                : activeTab === 'users'
+                ? 'Gestão Unificada de Usuários · Ecossistema Wiki'
                 : `Gestão de Espaço, Uso e JSON · ${FIREBASE_META.projectId}`}
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
@@ -1368,6 +1405,8 @@ export default function App() {
                 ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
                 : activeTab === 'commits'
                 ? 'Monitore commits enviados em tempo real para todos os repositórios públicos de WazzimaGiygg no GitHub, inspecione arquivos alterados e promova registros para a planilha.'
+                : activeTab === 'users'
+                ? 'Centralize usuários, cargos, grupos burocráticos e bloqueios dos bancos Firebase de Wiki-alternative, Wiki-WazzimaGiygg-World e NotMediaWiki-Beta-.'
                 : 'Monitore espaço ocupado por coleção, memória ativa, leituras, gravações e todos os documentos JSON armazenados no Firestore.'}
             </p>
           </div>
@@ -1398,6 +1437,18 @@ export default function App() {
               >
                 <GitCommitHorizontal className="w-3.5 h-3.5" />
                 Commits GitHub
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('users')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'users'
+                    ? 'bg-white text-emerald-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                Usuários (3 Wikis)
               </button>
               <button
                 type="button"
@@ -1457,6 +1508,22 @@ export default function App() {
             onPromoteCommitToUpdate={handlePromoteCommitToUpdate}
             externalRefreshTrigger={commitsRefreshTrigger}
           />
+        ) : activeTab === 'users' ? (
+          <UnifiedUsersManager
+            isAdmin={isAdmin}
+            currentActor={
+              user && isAdmin
+                ? {
+                    uid: user.uid,
+                    name: getAuthorDisplayName(),
+                    email: user.email || '',
+                  }
+                : null
+            }
+            onRecordTelemetry={bumpTelemetry}
+            onSignIn={() => void handleSignIn()}
+            externalCreateTrigger={usersCreateTrigger}
+          />
         ) : activeTab === 'firebase' ? (
           <DatabaseManagementPanel
             isAdmin={isAdmin}
@@ -1509,6 +1576,12 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+
+                  <DatePeriodFilterBar
+                    value={dateFilter}
+                    onChange={setDateFilter}
+                    availableYears={availableUpdateYears}
+                  />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1583,6 +1656,7 @@ export default function App() {
                 onSelectProject={setActiveProjectId}
                 searchQuery={searchQuery}
                 categoryFilter={categoryFilter}
+                hasDateFilter={isDateFilterActive(dateFilter)}
                 sortField={sortField}
                 sortDirection={sortDirection}
                 onToggleSort={handleToggleSort}
@@ -1604,6 +1678,7 @@ export default function App() {
                   setActiveProjectId('all');
                   setSearchQuery('');
                   setCategoryFilter('all');
+                  setDateFilter((prev) => ({ ...prev, mode: 'all' }));
                 }}
               />
             </section>
@@ -1734,6 +1809,7 @@ export default function App() {
           projects={projects}
           updates={updates}
           defaultProjectId={activeProjectId}
+          defaultDateFilter={dateFilter}
           onClose={() => setPdfModalOpen(false)}
         />
       )}

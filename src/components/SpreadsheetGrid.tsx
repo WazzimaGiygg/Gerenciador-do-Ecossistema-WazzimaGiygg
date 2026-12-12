@@ -34,6 +34,7 @@ interface SpreadsheetGridProps {
   onSelectProject: (projectId: string) => void;
   searchQuery: string;
   categoryFilter: string;
+  hasDateFilter?: boolean;
   sortField: SortField;
   sortDirection: SortDirection;
   onToggleSort: (field: SortField) => void;
@@ -87,6 +88,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   onSelectProject,
   searchQuery,
   categoryFilter,
+  hasDateFilter = false,
   sortField,
   sortDirection,
   onToggleSort,
@@ -305,7 +307,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     });
   };
 
-  const hasActiveFilters = activeProjectId !== 'all' || searchQuery.trim().length > 0 || categoryFilter !== 'all';
+  const hasActiveFilters =
+    activeProjectId !== 'all' ||
+    searchQuery.trim().length > 0 ||
+    categoryFilter !== 'all' ||
+    hasDateFilter;
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

@@ -30,6 +30,16 @@ import {
 } from '../services/externalRepoService';
 import { FIRESTORE_SPARK_QUOTAS } from '../types';
 import { computeJsonBytes, formatBytes } from '../utils/firebaseTelemetry';
+import { DatePeriodFilterBar } from './DatePeriodFilterBar';
+import {
+  collectAvailableYears,
+  createDefaultDateFilter,
+  DateFilterValue,
+  extractDocumentDate,
+  formatDateShortPt,
+  isDateFilterActive,
+  matchesDateFilter,
+} from '../utils/dateFilter';
 
 interface MultiRepoDatabaseManagerProps {
   isAdmin: boolean;
@@ -60,6 +70,7 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
   const [customCollection, setCustomCollection] = useState('');
   const [customQueryLoading, setCustomQueryLoading] = useState(false);
   const [docSearch, setDocSearch] = useState('');
+  const [docDateFilter, setDocDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
   const [selectedDocKey, setSelectedDocKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
@@ -258,11 +269,23 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
     URL.revokeObjectURL(url);
   };
 
+  const availableDocYears = useMemo(() => {
+    if (!activeScan) return collectAvailableYears([]);
+    return collectAvailableYears(activeScan.docs.map((d) => extractDocumentDate(d.rawObject)));
+  }, [activeScan]);
+
   const filteredDocs = useMemo(() => {
     if (!activeScan) return [];
     const q = docSearch.trim().toLowerCase();
+    const dateActive = isDateFilterActive(docDateFilter);
     return activeScan.docs
       .filter((d) => {
+        if (dateActive) {
+          const docDate = extractDocumentDate(d.rawObject);
+          if (!matchesDateFilter(docDate, docDateFilter)) {
+            return false;
+          }
+        }
         if (!q) return true;
         return (
           d.key.toLowerCase().includes(q) ||
@@ -271,7 +294,7 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
         );
       })
       .sort((a, b) => b.sizeBytes - a.sizeBytes);
-  }, [activeScan, docSearch]);
+  }, [activeScan, docSearch, docDateFilter]);
 
   const selectedDoc = useMemo(() => {
     if (!filteredDocs.length) return null;
@@ -624,31 +647,56 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
           </div>
         )}
 
-        {/* Tab 2: Live Firestore Documents JSON Inspector */}
+        {/* Tab 2: Live Firestore Documents / Articles Inspector */}
         {inspectorTab === 'firestore_docs' && (
           <div>
-            <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/50 flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-slate-400" />
-              <input
-                type="search"
-                value={docSearch}
-                onChange={(e) => setDocSearch(e.target.value)}
-                placeholder="Filtrar documentos lidos por coleção, ID ou conteúdo..."
-                className="flex-1 text-xs bg-transparent focus:outline-none"
+            <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="relative flex-1 min-w-[200px] flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="search"
+                  value={docSearch}
+                  onChange={(e) => setDocSearch(e.target.value)}
+                  placeholder="Buscar artigos/documentos por título, coleção, ID ou conteúdo..."
+                  className="flex-1 text-xs bg-transparent focus:outline-none"
+                />
+              </div>
+              <DatePeriodFilterBar
+                value={docDateFilter}
+                onChange={setDocDateFilter}
+                availableYears={availableDocYears}
+                compact
               />
             </div>
 
             {filteredDocs.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                {activeScan
-                  ? 'Nenhum documento retornado pelas coleções acessíveis.'
-                  : 'Execute o scan do banco para carregar os documentos JSON.'}
+              <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+                <p>
+                  {activeScan
+                    ? docSearch.trim() || isDateFilterActive(docDateFilter)
+                      ? 'Nenhum artigo ou documento corresponde aos filtros de busca e data selecionados.'
+                      : 'Nenhum documento retornado pelas coleções acessíveis.'
+                    : 'Execute o scan do banco para carregar os artigos e documentos JSON.'}
+                </p>
+                {activeScan && (docSearch.trim() || isDateFilterActive(docDateFilter)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocSearch('');
+                      setDocDateFilter((prev) => ({ ...prev, mode: 'all' }));
+                    }}
+                    className="px-3 py-1.5 font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12">
                 <div className="lg:col-span-6 border-b lg:border-b-0 lg:border-r border-slate-200 max-h-[420px] overflow-y-auto divide-y divide-slate-200">
                   {filteredDocs.map((d) => {
                     const isSel = selectedDoc?.key === d.key;
+                    const docDate = extractDocumentDate(d.rawObject);
                     return (
                       <div
                         key={d.key}
@@ -659,7 +707,10 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                       >
                         <div className="min-w-0">
                           <p className="font-mono font-medium text-slate-900 truncate">{d.label}</p>
-                          <p className="font-mono text-[11px] text-slate-500 truncate">/{d.key}</p>
+                          <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
+                            /{d.key}
+                            {docDate ? ` · ${formatDateShortPt(docDate)}` : ''}
+                          </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="font-mono tabular-nums text-slate-700">{formatBytes(d.sizeBytes)}</span>

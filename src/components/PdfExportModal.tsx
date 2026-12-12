@@ -12,10 +12,13 @@ import {
   toLocalIsoDate,
 } from '../utils/pdfReport';
 
+import { DateFilterValue } from '../utils/dateFilter';
+
 interface PdfExportModalProps {
   projects: ProjectRecord[];
   updates: UpdateRecord[];
   defaultProjectId: string;
+  defaultDateFilter?: DateFilterValue;
   onClose: () => void;
 }
 
@@ -23,13 +26,29 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   projects,
   updates,
   defaultProjectId,
+  defaultDateFilter,
   onClose,
 }) => {
   const now = useMemo(() => new Date(), []);
-  const [periodMode, setPeriodMode] = useState<PdfReportPeriodMode>('day');
-  const [selectedDay, setSelectedDay] = useState<string>(() => toLocalIsoDate(now));
-  const [selectedMonth, setSelectedMonth] = useState<number>(() => now.getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState<number>(() => now.getFullYear());
+  const [periodMode, setPeriodMode] = useState<PdfReportPeriodMode>(() => {
+    if (defaultDateFilter?.mode === 'exact') return 'day';
+    if (defaultDateFilter?.mode === 'month') return 'month';
+    if (defaultDateFilter?.mode === 'year') return 'year';
+    return 'day';
+  });
+  const [selectedDay, setSelectedDay] = useState<string>(
+    () => defaultDateFilter?.exactDate || toLocalIsoDate(now)
+  );
+  const [selectedMonth, setSelectedMonth] = useState<number>(() =>
+    defaultDateFilter && defaultDateFilter.month !== 'all'
+      ? defaultDateFilter.month
+      : now.getMonth() + 1
+  );
+  const [selectedYear, setSelectedYear] = useState<number>(() =>
+    defaultDateFilter && defaultDateFilter.year !== 'all'
+      ? defaultDateFilter.year
+      : now.getFullYear()
+  );
   const [projectId, setProjectId] = useState<string>(defaultProjectId || 'all');
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);

@@ -29,6 +29,15 @@ import {
   SessionTelemetry,
 } from '../utils/firebaseTelemetry';
 import { MultiRepoDatabaseManager } from './MultiRepoDatabaseManager';
+import { DatePeriodFilterBar } from './DatePeriodFilterBar';
+import {
+  collectAvailableYears,
+  createDefaultDateFilter,
+  DateFilterValue,
+  extractDocumentDate,
+  isDateFilterActive,
+  matchesDateFilter,
+} from '../utils/dateFilter';
 
 export type ManagedCollectionName =
   | 'projects'
@@ -129,6 +138,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
   const [scopeTab, setScopeTab] = useState<'local' | 'repos'>('local');
   const [collectionFilter, setCollectionFilter] = useState<'all' | ManagedCollectionName>('all');
   const [jsonSearch, setJsonSearch] = useState('');
+  const [docDateFilter, setDocDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
   const [sortBy, setSortBy] = useState<'sizeDesc' | 'collection' | 'label'>('sizeDesc');
   const [selectedDocKey, setSelectedDocKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -306,10 +316,21 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
     [unifiedDocs]
   );
 
+  const availableDocYears = useMemo(() => {
+    return collectAvailableYears(unifiedDocs.map((d) => extractDocumentDate(d.rawObject)));
+  }, [unifiedDocs]);
+
   const filteredDocs = useMemo(() => {
     const q = jsonSearch.trim().toLowerCase();
+    const dateActive = isDateFilterActive(docDateFilter);
     const list = unifiedDocs.filter((docItem) => {
       if (collectionFilter !== 'all' && docItem.collection !== collectionFilter) return false;
+      if (dateActive) {
+        const docDate = extractDocumentDate(docItem.rawObject);
+        if (!matchesDateFilter(docDate, docDateFilter)) {
+          return false;
+        }
+      }
       if (q) {
         const serialized = JSON.stringify(docItem.rawObject).toLowerCase();
         if (
@@ -330,7 +351,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
     });
 
     return list;
-  }, [unifiedDocs, collectionFilter, jsonSearch, sortBy]);
+  }, [unifiedDocs, collectionFilter, jsonSearch, docDateFilter, sortBy]);
 
   const selectedDoc = useMemo(() => {
     if (!selectedDocKey) return filteredDocs[0] || null;
@@ -755,6 +776,13 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
               <option value="collection">Por coleção</option>
               <option value="label">Por nome / ID</option>
             </select>
+
+            <DatePeriodFilterBar
+              value={docDateFilter}
+              onChange={setDocDateFilter}
+              availableYears={availableDocYears}
+              compact
+            />
 
             {isAdmin && (
               <button
