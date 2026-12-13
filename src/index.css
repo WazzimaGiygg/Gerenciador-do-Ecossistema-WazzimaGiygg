@@ -11,6 +11,7 @@
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    overflow-x: hidden;
   }
 
   h1, h2, h3, .font-display {
@@ -44,4 +45,231 @@
   .animate-row-arrive {
     animation: none;
   }
+}
+
+/* =========================================================================
+   Classic Windows Themes Extension (Windows 3.1, 95, 98, Me)
+   Activated and synchronized in real time from Firebase (/site_extensions)
+   ========================================================================= */
+
+html[data-site-theme="win31"],
+html[data-site-theme="win95"],
+html[data-site-theme="win98"],
+html[data-site-theme="winme"] {
+  --win-chrome: #c0c0c0;
+  --win-surface: #ffffff;
+  --win-ink: #000000;
+  --win-muted: #333333;
+  --win-accent: #000080;
+  --win-title-bg: #000080;
+  --win-desktop: #008080;
+}
+
+html[data-site-theme="win31"] {
+  --win-desktop: #c0c0c0;
+  --win-chrome: #c0c0c0;
+  --win-title-bg: #000080;
+  --win-accent: #000080;
+  --win-font: 'Tahoma', 'MS Sans Serif', 'Segoe UI', Arial, sans-serif;
+}
+
+html[data-site-theme="win95"] {
+  --win-desktop: #008080;
+  --win-chrome: #c0c0c0;
+  --win-title-bg: #000080;
+  --win-accent: #000080;
+  --win-font: 'Tahoma', 'MS Sans Serif', 'Segoe UI', Arial, sans-serif;
+}
+
+html[data-site-theme="win98"] {
+  --win-desktop: #008080;
+  --win-chrome: #d4d0c8;
+  --win-title-bg: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+  --win-accent: #1084d0;
+  --win-font: 'Tahoma', 'MS Sans Serif', 'Segoe UI', Arial, sans-serif;
+}
+
+html[data-site-theme="winme"] {
+  --win-desktop: #3a6ea5;
+  --win-chrome: #d4d0c8;
+  --win-surface: #ffffff;
+  --win-title-bg: linear-gradient(90deg, #0a246a 0%, #2f5b99 65%, #5b8bc4 100%);
+  --win-accent: #0a246a;
+  --win-font: 'Tahoma', 'Verdana', 'Segoe UI', Arial, sans-serif;
+}
+
+html[data-site-theme="win31"] body,
+html[data-site-theme="win95"] body,
+html[data-site-theme="win98"] body,
+html[data-site-theme="winme"] body {
+  background-color: var(--win-desktop);
+  color: var(--win-ink);
+  font-family: var(--win-font);
+}
+
+/* Sharp classic Windows corners (2px subtle radius on WinMe) */
+html[data-site-theme="win31"] *,
+html[data-site-theme="win95"] *,
+html[data-site-theme="win98"] * {
+  border-radius: 0 !important;
+}
+
+html[data-site-theme="winme"] * {
+  border-radius: 2px !important;
+}
+
+html[data-site-theme="win31"] .min-h-screen,
+html[data-site-theme="win95"] .min-h-screen,
+html[data-site-theme="win98"] .min-h-screen,
+html[data-site-theme="winme"] .min-h-screen {
+  background-color: var(--win-desktop);
+}
+
+/* Classic Titlebar Header */
+html[data-site-theme="win31"] header,
+html[data-site-theme="win95"] header,
+html[data-site-theme="win98"] header,
+html[data-site-theme="winme"] header {
+  background: var(--win-title-bg) !important;
+  border-bottom: 2px solid #000000 !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html[data-site-theme="win31"] header a,
+html[data-site-theme="win95"] header a,
+html[data-site-theme="win98"] header a,
+html[data-site-theme="winme"] header a,
+html[data-site-theme="win31"] header nav button,
+html[data-site-theme="win95"] header nav button,
+html[data-site-theme="win98"] header nav button,
+html[data-site-theme="winme"] header nav button {
+  color: #ffffff !important;
+}
+
+html[data-site-theme="win31"] header .bg-emerald-700,
+html[data-site-theme="win95"] header .bg-emerald-700,
+html[data-site-theme="win98"] header .bg-emerald-700,
+html[data-site-theme="winme"] header .bg-emerald-700,
+html[data-site-theme="win31"] header .bg-slate-900,
+html[data-site-theme="win95"] header .bg-slate-900,
+html[data-site-theme="win98"] header .bg-slate-900,
+html[data-site-theme="winme"] header .bg-slate-900 {
+  background: var(--win-chrome) !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080;
+}
+
+/* Classic Raised Main Window Frame */
+html[data-site-theme="win31"] main,
+html[data-site-theme="win95"] main,
+html[data-site-theme="win98"] main,
+html[data-site-theme="winme"] main {
+  background-color: var(--win-chrome);
+  color: var(--win-ink);
+  margin-top: 12px;
+  margin-bottom: 12px;
+  border: 2px solid #000000;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080, 3px 3px 0 rgba(0, 0, 0, 0.25);
+}
+
+html[data-site-theme="win31"] main {
+  border: 2px solid #000000;
+  box-shadow: none;
+}
+
+/* Cards, Toolbars & Spreadsheet Surfaces */
+html[data-site-theme="win31"] main .bg-white,
+html[data-site-theme="win95"] main .bg-white,
+html[data-site-theme="win98"] main .bg-white,
+html[data-site-theme="winme"] main .bg-white {
+  background-color: #ffffff;
+  border-color: #808080;
+}
+
+html[data-site-theme="win31"] main .bg-slate-50,
+html[data-site-theme="win95"] main .bg-slate-50,
+html[data-site-theme="win98"] main .bg-slate-50,
+html[data-site-theme="winme"] main .bg-slate-50,
+html[data-site-theme="win31"] main .bg-slate-100,
+html[data-site-theme="win95"] main .bg-slate-100,
+html[data-site-theme="win98"] main .bg-slate-100,
+html[data-site-theme="winme"] main .bg-slate-100,
+html[data-site-theme="win31"] main .bg-slate-200\/70,
+html[data-site-theme="win95"] main .bg-slate-200\/70,
+html[data-site-theme="win98"] main .bg-slate-200\/70,
+html[data-site-theme="winme"] main .bg-slate-200\/70 {
+  background-color: var(--win-chrome);
+}
+
+/* Classic 3D Outset Buttons & Inset Inputs inside Main and Modals */
+html[data-site-theme="win95"] main button,
+html[data-site-theme="win98"] main button,
+html[data-site-theme="winme"] main button {
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.8), inset -1px -1px 0 rgba(64, 64, 64, 0.65);
+}
+
+html[data-site-theme="win31"] main input,
+html[data-site-theme="win31"] main select,
+html[data-site-theme="win31"] main textarea,
+html[data-site-theme="win95"] main input,
+html[data-site-theme="win95"] main select,
+html[data-site-theme="win95"] main textarea,
+html[data-site-theme="win98"] main input,
+html[data-site-theme="win98"] main select,
+html[data-site-theme="win98"] main textarea,
+html[data-site-theme="winme"] main input,
+html[data-site-theme="winme"] main select,
+html[data-site-theme="winme"] main textarea {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid #808080 !important;
+  box-shadow: inset 1px 1px 0 #404040, inset -1px -1px 0 #dfdfdf;
+}
+
+/* High-contrast Primary Accent Mapping */
+html[data-site-theme="win31"] .bg-emerald-700,
+html[data-site-theme="win95"] .bg-emerald-700,
+html[data-site-theme="win98"] .bg-emerald-700,
+html[data-site-theme="winme"] .bg-emerald-700 {
+  background-color: var(--win-accent) !important;
+  color: #ffffff !important;
+}
+
+html[data-site-theme="win31"] .text-emerald-800,
+html[data-site-theme="win95"] .text-emerald-800,
+html[data-site-theme="win98"] .text-emerald-800,
+html[data-site-theme="winme"] .text-emerald-800,
+html[data-site-theme="win31"] .text-emerald-700,
+html[data-site-theme="win95"] .text-emerald-700,
+html[data-site-theme="win98"] .text-emerald-700,
+html[data-site-theme="winme"] .text-emerald-700 {
+  color: #000080 !important;
+}
+
+/* Classic Taskbar-style Footer */
+html[data-site-theme="win31"] footer,
+html[data-site-theme="win95"] footer,
+html[data-site-theme="win98"] footer,
+html[data-site-theme="winme"] footer {
+  background-color: var(--win-chrome) !important;
+  border-top: 2px solid #ffffff !important;
+  color: #000000 !important;
+  box-shadow: inset 0 1px 0 #dfdfdf;
+}
+
+html[data-site-theme="win31"] h1,
+html[data-site-theme="win31"] h2,
+html[data-site-theme="win31"] h3,
+html[data-site-theme="win95"] h1,
+html[data-site-theme="win95"] h2,
+html[data-site-theme="win95"] h3,
+html[data-site-theme="win98"] h1,
+html[data-site-theme="win98"] h2,
+html[data-site-theme="win98"] h3,
+html[data-site-theme="winme"] h1,
+html[data-site-theme="winme"] h2,
+html[data-site-theme="winme"] h3 {
+  font-family: var(--win-font);
 }

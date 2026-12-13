@@ -52,7 +52,7 @@ service cloud.firestore {
     }
 
     // First/Bootstrapped administrator is exempt from Google Authenticator 2FA
-    // and holds exclusive permission to modify or delete existing projects
+    // and holds exclusive permission to modify/delete existing projects and manage extensions
     function isBootstrappedAdmin() {
       return isVerified() &&
         request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com';
@@ -204,6 +204,52 @@ service cloud.firestore {
         data.deletes is number && data.deletes >= 0 &&
         data.realtimePushes is number && data.realtimePushes >= 0 &&
         data.bytesWritten is number && data.bytesWritten >= 0 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteExtension(data) {
+      return data.keys().hasAll([
+          'extensionId', 'name', 'description', 'category',
+          'enabled', 'activeTheme', 'publicConfig',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'extensionId', 'name', 'description', 'category',
+          'enabled', 'activeTheme', 'publicConfig',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.extensionId is string && data.extensionId.size() >= 1 && data.extensionId.size() <= 64 &&
+        data.extensionId.matches('^[a-zA-Z0-9_-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.category in ['themes', 'security', 'mobile', 'system'] &&
+        data.enabled is bool &&
+        data.activeTheme in ['default', 'win31', 'win95', 'win98', 'winme'] &&
+        data.publicConfig == true &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'announcementEnabled', 'announcementText', 'readOnlyNoticeMode',
+          'defaultProjectScope', 'updatesQueryLimit', 'strictSecurityMode',
+          'publicConfig', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'announcementEnabled', 'announcementText', 'readOnlyNoticeMode',
+          'defaultProjectScope', 'updatesQueryLimit', 'strictSecurityMode',
+          'publicConfig', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.announcementEnabled is bool &&
+        data.announcementText is string && data.announcementText.size() <= 300 &&
+        data.readOnlyNoticeMode is bool &&
+        data.defaultProjectScope in ['today', 'month', 'year', 'all'] &&
+        data.updatesQueryLimit is number && data.updatesQueryLimit >= 50 && data.updatesQueryLimit <= 500 &&
+        data.strictSecurityMode is bool &&
+        data.publicConfig == true &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -433,6 +479,66 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isVerified() && isValidDateKey(dateKey) && isAdmin();
+    }
+
+    // Real-time site extensions: loaded before opening portal; managed strictly by the first administrator
+    match /site_extensions/{extensionId} {
+      allow get: if isValidId(extensionId) && (existing().publicConfig == true || isBootstrappedAdmin());
+      allow list: if existing().publicConfig == true || isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(extensionId) &&
+        isValidSiteExtension(incoming()) &&
+        incoming().extensionId == extensionId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isBootstrappedAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(extensionId) &&
+        isValidSiteExtension(incoming()) &&
+        incoming().extensionId == existing().extensionId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'category', 'enabled',
+          'activeTheme', 'publicConfig', 'updatedBy', 'updatedAt'
+        ]) &&
+        isBootstrappedAdmin();
+
+      allow delete: if isVerified() && isValidId(extensionId) && isBootstrappedAdmin();
+    }
+
+    // Global administrator portal settings
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId) && (existing().publicConfig == true || isAdmin());
+      allow list: if existing().publicConfig == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(settingId) &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isBootstrappedAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(settingId) &&
+        isValidSiteSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'announcementEnabled', 'announcementText', 'readOnlyNoticeMode',
+          'defaultProjectScope', 'updatesQueryLimit', 'strictSecurityMode',
+          'publicConfig', 'updatedBy', 'updatedAt'
+        ]) &&
+        (
+          isBootstrappedAdmin() ||
+          (isAdmin() && incoming().strictSecurityMode == existing().strictSecurityMode)
+        );
+
+      allow delete: if isVerified() && isValidId(settingId) && isBootstrappedAdmin();
     }
   }
 }

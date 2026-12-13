@@ -7,7 +7,7 @@
 export interface DirtyDozenCase {
   id: number;
   name: string;
-  collection: 'projects' | 'updates' | 'admin_invites';
+  collection: 'projects' | 'updates' | 'admin_invites' | 'site_extensions' | 'site_settings';
   operation: 'create' | 'update' | 'delete' | 'list' | 'get';
   actor: 'unauthenticated' | 'non_admin_verified' | 'unverified_spoofed_admin' | 'verified_admin';
   payload?: Record<string, unknown>;
@@ -119,6 +119,15 @@ export const DIRTY_DOZEN_TESTS: DirtyDozenCase[] = [
     operation: 'create',
     actor: 'non_admin_verified',
     payload: { email: 'attacker@example.com', label: 'Attacker' },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 13,
+    name: 'Secondary Admin Extension Toggle Escalation',
+    collection: 'site_extensions',
+    operation: 'update',
+    actor: 'verified_admin',
+    payload: { enabled: true, activeTheme: 'win95' },
     expectedResult: 'PERMISSION_DENIED',
   },
 ];

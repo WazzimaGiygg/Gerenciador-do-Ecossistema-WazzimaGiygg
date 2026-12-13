@@ -10,6 +10,8 @@
    - `updatedAt` must equal `request.time` on creation and every update.
 5. **PII Isolation**: Public `updates` and `projects` store no email addresses. The `admin_invites` collection containing admin email addresses is strictly restricted to admins (or self-check `get` by the verified owner of that email).
 6. **Strict Schema Enforcement**: Every write rejects unknown "ghost" fields via `hasAll()` + `hasOnly()` on creation and `affectedKeys().hasOnly()` on updates.
+7. **Extensions & Theme Governance**: `site_extensions` documents are readable publicly (`publicConfig == true`) so the portal loads synchronized extensions prior to rendering, while `create`, `update`, and `delete` are strictly restricted to the first/bootstrapped administrator (`pedrohenriquecardonaperes@gmail.com`).
+8. **Global Admin Settings Governance**: `site_settings` changes require verified admin + valid 2FA, and `strictSecurityMode` is immutable to non-bootstrapped admins.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Update Creation**: Anonymous visitor attempts `create` on `/updates/u1` with valid schema -> **PERMISSION_DENIED**.
@@ -23,4 +25,4 @@
 9. **Path ID Poisoning**: Admin attempts `create` on `/updates/invalid..id..with..dots..and..slashes` -> **PERMISSION_DENIED**.
 10. **Blanket Draft Scraping**: Non-admin user queries `/updates` without `where('published', '==', true)` -> **PERMISSION_DENIED**.
 11. **Admin Invite PII Scraping**: Non-admin user calls `list` on `/admin_invites` -> **PERMISSION_DENIED**.
-12. **Self-Privilege Escalation**: Non-admin user attempts `create` on `/admin_invites/attacker@example.com` -> **PERMISSION_DENIED**.
+12. **Self-Privilege Escalation & Extension Hijack**: Non-admin attempts `create` on `/admin_invites/attacker@example.com`, OR secondary invited admin attempts `update` on `/site_extensions/site-themes` -> **PERMISSION_DENIED**.

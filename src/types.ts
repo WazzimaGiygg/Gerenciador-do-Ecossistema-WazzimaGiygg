@@ -36,6 +36,10 @@ export const BLUEPRINT_LIMITS = {
   JSON_FOLDER_MAX: 64,
   JSON_DESC_MAX: 300,
   JSON_MAX_BYTES: 900000,
+  EXTENSION_ID_MAX: 64,
+  EXTENSION_NAME_MAX: 100,
+  EXTENSION_DESC_MAX: 300,
+  ANNOUNCEMENT_MAX: 300,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -112,6 +116,37 @@ export interface AdminTotpStatusRecord {
   enabled: boolean;
   enrolledAt: Timestamp | null;
   lastVerifiedAt: Timestamp | null;
+}
+
+export type SiteThemeId = 'default' | 'win31' | 'win95' | 'win98' | 'winme';
+
+export type SiteExtensionCategory = 'themes' | 'security' | 'mobile' | 'system';
+
+export interface SiteExtensionRecord {
+  id: string;
+  extensionId: string;
+  name: string;
+  description: string;
+  category: SiteExtensionCategory;
+  enabled: boolean;
+  activeTheme: SiteThemeId;
+  publicConfig: boolean;
+  updatedBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface SiteSettingsRecord {
+  id: string;
+  announcementEnabled: boolean;
+  announcementText: string;
+  readOnlyNoticeMode: boolean;
+  defaultProjectScope: 'today' | 'month' | 'year' | 'all';
+  updatesQueryLimit: number;
+  strictSecurityMode: boolean;
+  publicConfig: boolean;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
 }
 
 export type ActiveWorkspaceTab = 'sheet' | 'commits' | 'users' | 'firebase';

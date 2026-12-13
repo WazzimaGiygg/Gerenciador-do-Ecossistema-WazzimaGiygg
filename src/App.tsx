@@ -24,8 +24,11 @@ import {
   GitCommitHorizontal,
   LogOut,
   Plus,
+  Puzzle,
   RefreshCw,
   Search,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
   Table2,
   Users,
@@ -46,6 +49,9 @@ import {
   BLUEPRINT_LIMITS,
   JsonFileRecord,
   ProjectRecord,
+  SiteExtensionRecord,
+  SiteSettingsRecord,
+  SiteThemeId,
   UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
@@ -98,6 +104,23 @@ import {
   installAntiTrackingWatchers,
   TrackingProtectionResult,
 } from './utils/antiTracking';
+import {
+  applySiteThemeToDocument,
+  BUILTIN_EXTENSIONS_CATALOG,
+  DEFAULT_SITE_SETTINGS,
+  GLOBAL_SETTINGS_DOC_ID,
+  MOBILE_ADAPTIVE_EXTENSION_ID,
+  resolveActiveSiteTheme,
+  resolveExtensionEnabled,
+  SITE_THEMES_EXTENSION_ID,
+  VALID_SITE_THEME_IDS,
+  WIKI_SECURITY_EXTENSION_ID,
+} from './utils/siteExtensions';
+import {
+  installWikiSecurityHardening,
+  sanitizeTextForDisplay,
+} from './utils/securityHardening';
+import { AdminSettingsModal } from './components/AdminSettingsModal';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -159,6 +182,15 @@ export default function App() {
     open: boolean;
     tab: PrivacyModalTab;
   }>({ open: false, tab: 'anti-tracking' });
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [siteExtensions, setSiteExtensions] = useState<SiteExtensionRecord[]>([]);
+  const [extensionsGateStatus, setExtensionsGateStatus] = useState<'loading' | 'ready' | 'error'>(
+    'loading'
+  );
+  const [extensionsError, setExtensionsError] = useState<string | null>(null);
+  const [extensionsRetryTick, setExtensionsRetryTick] = useState(0);
+  const [siteSettings, setSiteSettings] = useState<SiteSettingsRecord | null>(null);
+  const userSelectedProjectScopeRef = useRef(false);
   const [trackingProtection, setTrackingProtection] = useState<TrackingProtectionResult>(() =>
     evaluateTrackingProtection()
   );
@@ -181,6 +213,156 @@ export default function App() {
       document.removeEventListener('visibilitychange', syncToday);
     };
   }, []);
+
+  // Mandatory Real-Time Firebase Extensions Gate (must load before opening site)
+  useEffect(() => {
+    let settled = false;
+    setExtensionsGateStatus('loading');
+    setExtensionsError(null);
+
+    const extQuery = query(
+      collection(db, 'site_extensions'),
+      where('publicConfig', '==', true),
+      limit(50)
+    );
+
+    const watchdogTimer = window.setTimeout(() => {
+      if (!settled) {
+        setExtensionsGateStatus('error');
+        setExtensionsError(
+          'Tempo esgotado ao carregar as extensões obrigatórias do Firebase. Verifique sua conexão para abrir o portal.'
+        );
+      }
+    }, 12_000);
+
+    const unsubscribe = onSnapshot(
+      extQuery,
+      (snapshot) => {
+        if (snapshot.metadata.fromCache && typeof navigator !== 'undefined' && !navigator.onLine) {
+          settled = true;
+          window.clearTimeout(watchdogTimer);
+          setExtensionsGateStatus('error');
+          setExtensionsError(
+            'Sem conexão ativa com o Firebase para validar e carregar as extensões em tempo real.'
+          );
+          return;
+        }
+
+        const next: SiteExtensionRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const rawTheme = String(data.activeTheme || 'default') as SiteThemeId;
+          return {
+            id: d.id,
+            extensionId: String(data.extensionId || d.id),
+            name: String(data.name || d.id),
+            description: String(data.description || ''),
+            category: (data.category || 'system') as SiteExtensionRecord['category'],
+            enabled: Boolean(data.enabled),
+            activeTheme: VALID_SITE_THEME_IDS.has(rawTheme) ? rawTheme : 'default',
+            publicConfig: Boolean(data.publicConfig),
+            updatedBy: String(data.updatedBy || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+
+        settled = true;
+        window.clearTimeout(watchdogTimer);
+        setSiteExtensions(next);
+        setExtensionsGateStatus('ready');
+        setExtensionsError(null);
+      },
+      (err) => {
+        settled = true;
+        window.clearTimeout(watchdogTimer);
+        setExtensionsGateStatus('error');
+        setExtensionsError(
+          err instanceof Error
+            ? err.message
+            : 'Falha ao sincronizar extensões no Firebase.'
+        );
+      }
+    );
+
+    return () => {
+      window.clearTimeout(watchdogTimer);
+      unsubscribe();
+    };
+  }, [extensionsRetryTick]);
+
+  // Real-time Global Site Settings listener
+  useEffect(() => {
+    const settingsQuery = query(
+      collection(db, 'site_settings'),
+      where('publicConfig', '==', true),
+      limit(10)
+    );
+    const unsubscribe = onSnapshot(
+      settingsQuery,
+      (snapshot) => {
+        const globalDoc =
+          snapshot.docs.find((d) => d.id === GLOBAL_SETTINGS_DOC_ID) || snapshot.docs[0];
+        if (!globalDoc) {
+          setSiteSettings(null);
+          return;
+        }
+        const data = globalDoc.data();
+        const scope = String(data.defaultProjectScope || 'today');
+        const validScope: ProjectDateScope =
+          scope === 'today' || scope === 'month' || scope === 'year' || scope === 'all'
+            ? scope
+            : 'today';
+        const rawLimit = Number(data.updatesQueryLimit || 200);
+        const clampedLimit = Math.min(500, Math.max(50, Number.isFinite(rawLimit) ? rawLimit : 200));
+
+        const parsed: SiteSettingsRecord = {
+          id: globalDoc.id,
+          announcementEnabled: Boolean(data.announcementEnabled),
+          announcementText: sanitizeTextForDisplay(
+            String(data.announcementText || ''),
+            BLUEPRINT_LIMITS.ANNOUNCEMENT_MAX
+          ),
+          readOnlyNoticeMode: Boolean(data.readOnlyNoticeMode),
+          defaultProjectScope: validScope,
+          updatesQueryLimit: clampedLimit,
+          strictSecurityMode: data.strictSecurityMode !== false,
+          publicConfig: Boolean(data.publicConfig),
+          updatedBy: String(data.updatedBy || ''),
+          updatedAt: data.updatedAt || null,
+        };
+        setSiteSettings(parsed);
+        if (!userSelectedProjectScopeRef.current) {
+          setProjectDateScope(parsed.defaultProjectScope);
+        }
+      },
+      () => {
+        // Ignore settings read errors gracefully; defaults apply
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  const activeSiteTheme = useMemo(() => resolveActiveSiteTheme(siteExtensions), [siteExtensions]);
+  const securityExtensionEnabled = useMemo(
+    () => resolveExtensionEnabled(siteExtensions, WIKI_SECURITY_EXTENSION_ID, true),
+    [siteExtensions]
+  );
+  const mobileExtensionEnabled = useMemo(
+    () => resolveExtensionEnabled(siteExtensions, MOBILE_ADAPTIVE_EXTENSION_ID, true),
+    [siteExtensions]
+  );
+
+  useEffect(() => {
+    applySiteThemeToDocument(activeSiteTheme);
+  }, [activeSiteTheme]);
+
+  useEffect(() => {
+    const strictActive =
+      (siteSettings ? siteSettings.strictSecurityMode : DEFAULT_SITE_SETTINGS.strictSecurityMode) &&
+      securityExtensionEnabled;
+    return installWikiSecurityHardening(strictActive);
+  }, [siteSettings, securityExtensionEnabled]);
 
   // Highlight newly arrived real-time rows
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
@@ -347,13 +529,14 @@ export default function App() {
   }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
 
   // 3. Real-time Updates listener
+  const effectiveUpdatesLimit = siteSettings?.updatesQueryLimit || 200;
   useEffect(() => {
     if (!authReady) return;
 
     setDataLoading(true);
     const updatesQuery = isAdmin
-      ? query(collection(db, 'updates'), limit(200))
-      : query(collection(db, 'updates'), where('published', '==', true), limit(200));
+      ? query(collection(db, 'updates'), limit(effectiveUpdatesLimit))
+      : query(collection(db, 'updates'), where('published', '==', true), limit(effectiveUpdatesLimit));
 
     let firstBatch = true;
     const unsubscribe = onSnapshot(
@@ -409,7 +592,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
+  }, [authReady, isAdmin, effectiveUpdatesLimit, captureFirestoreError, bumpTelemetry]);
 
   // 4. Real-time JSON Files listener
   useEffect(() => {
@@ -1007,6 +1190,127 @@ export default function App() {
     }
   };
 
+  const handleToggleExtension = async (extensionId: string, nextEnabled: boolean) => {
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode ativar ou desativar extensões.');
+    }
+
+    const existing = siteExtensions.find(
+      (ext) => ext.extensionId === extensionId || ext.id === extensionId
+    );
+    const seed = BUILTIN_EXTENSIONS_CATALOG.find((item) => item.extensionId === extensionId);
+    const extRef = doc(db, 'site_extensions', extensionId);
+
+    try {
+      if (existing) {
+        const patch = {
+          enabled: nextEnabled,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        };
+        await updateDoc(extRef, patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+      } else {
+        const payload = {
+          extensionId,
+          name: (seed?.name || extensionId).slice(0, BLUEPRINT_LIMITS.EXTENSION_NAME_MAX),
+          description: (seed?.description || '').slice(0, BLUEPRINT_LIMITS.EXTENSION_DESC_MAX),
+          category: seed?.category || 'system',
+          enabled: nextEnabled,
+          activeTheme: seed?.defaultTheme || 'default',
+          publicConfig: true,
+          updatedBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(extRef, payload);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `site_extensions/${extensionId}`);
+    }
+  };
+
+  const handleSelectSiteTheme = async (themeId: SiteThemeId) => {
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode alterar o tema nas extensões.');
+    }
+
+    const existing = siteExtensions.find(
+      (ext) => ext.extensionId === SITE_THEMES_EXTENSION_ID || ext.id === SITE_THEMES_EXTENSION_ID
+    );
+    const seed = BUILTIN_EXTENSIONS_CATALOG.find(
+      (item) => item.extensionId === SITE_THEMES_EXTENSION_ID
+    );
+    const extRef = doc(db, 'site_extensions', SITE_THEMES_EXTENSION_ID);
+
+    try {
+      if (existing) {
+        const patch = {
+          activeTheme: themeId,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        };
+        await updateDoc(extRef, patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+      } else {
+        const payload = {
+          extensionId: SITE_THEMES_EXTENSION_ID,
+          name: seed?.name || 'Temas Clássicos do Site',
+          description: seed?.description || '',
+          category: 'themes' as const,
+          enabled: themeId !== 'default',
+          activeTheme: themeId,
+          publicConfig: true,
+          updatedBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(extRef, payload);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `site_extensions/${SITE_THEMES_EXTENSION_ID}`);
+    }
+  };
+
+  const handleSaveSiteSettings = async (
+    nextSettings: Omit<SiteSettingsRecord, 'id' | 'updatedBy' | 'updatedAt'>
+  ) => {
+    if (!user || !isAdmin) return;
+    if (!siteSettings && !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode inicializar as configurações globais.');
+    }
+    const settingsRef = doc(db, 'site_settings', GLOBAL_SETTINGS_DOC_ID);
+    const payload = {
+      announcementEnabled: nextSettings.announcementEnabled,
+      announcementText: sanitizeTextForDisplay(
+        nextSettings.announcementText,
+        BLUEPRINT_LIMITS.ANNOUNCEMENT_MAX
+      ),
+      readOnlyNoticeMode: nextSettings.readOnlyNoticeMode,
+      defaultProjectScope: nextSettings.defaultProjectScope,
+      updatesQueryLimit: nextSettings.updatesQueryLimit,
+      strictSecurityMode: isPrimaryAdmin
+        ? nextSettings.strictSecurityMode
+        : siteSettings?.strictSecurityMode ?? true,
+      publicConfig: true,
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      if (siteSettings) {
+        await updateDoc(settingsRef, payload);
+      } else {
+        await setDoc(settingsRef, payload);
+      }
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `site_settings/${GLOBAL_SETTINGS_DOC_ID}`);
+    }
+  };
+
   const handleCompleteTotpEnrollment = async (secret: string) => {
     if (!user || !totpGate) return;
     const emailLower = totpGate.email;
@@ -1378,11 +1682,62 @@ export default function App() {
     );
   }
 
+  if (extensionsGateStatus !== 'ready') {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
+        <section
+          role={extensionsGateStatus === 'error' ? 'alert' : 'status'}
+          className="max-w-lg w-full bg-slate-900 border border-slate-700 rounded-xl p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center gap-3 text-emerald-400">
+            {extensionsGateStatus === 'error' ? (
+              <ShieldAlert className="w-6 h-6 text-rose-400 shrink-0" />
+            ) : (
+              <Puzzle className="w-6 h-6 shrink-0 animate-pulse" />
+            )}
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
+              {extensionsGateStatus === 'error'
+                ? 'Acesso Bloqueado · Extensões não carregadas'
+                : 'Carregando extensões do Firebase...'}
+            </h1>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            {extensionsGateStatus === 'error'
+              ? 'O portal não pode abrir sem carregar as extensões sincronizadas em tempo real no Firebase.'
+              : 'Sincronizando extensões e tema ativo no Firebase antes de abrir o portal.'}
+          </p>
+          {extensionsError && (
+            <p className="text-xs font-mono text-rose-200 bg-rose-950/60 border border-rose-500/30 rounded-lg px-3.5 py-2.5 break-words">
+              {extensionsError}
+            </p>
+          )}
+          {extensionsGateStatus === 'error' && (
+            <button
+              type="button"
+              onClick={() => setExtensionsRetryTick((t) => t + 1)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Tentar carregar novamente
+            </button>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col overflow-x-hidden">
+      {/* Global Admin Announcement Bar (if enabled in site_settings) */}
+      {siteSettings?.announcementEnabled && siteSettings.announcementText && (
+        <div className="bg-emerald-900 text-emerald-50 text-xs px-3 sm:px-6 py-2 text-center border-b border-emerald-800">
+          <span>{siteSettings.announcementText}</span>
+        </div>
+      )}
+
       {/* 3-Zone Top Bar Contract */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1380px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#planilha"
@@ -1492,7 +1847,16 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-6">
+      <main className="flex-1 max-w-[1380px] w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+        {siteSettings?.readOnlyNoticeMode && (
+          <div className="bg-blue-50 border border-blue-200 rounded-lg px-3.5 py-2 text-xs text-blue-950 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>
+              Modo de auditoria e acompanhamento institucional ativo · Registros publicados são
+              somente leitura para visitantes.
+            </span>
+          </div>
+        )}
         {/* Intro & Workspace Mode Switcher */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
@@ -1516,25 +1880,25 @@ export default function App() {
             </p>
           </div>
 
-          <div className="flex flex-col sm:items-end gap-2">
+          <div className="flex flex-col sm:items-end gap-2 max-w-full">
             {/* Clean Segmented Workspace Switcher (Mobile & Desktop quick switch) */}
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end max-w-full">
               <button
                 type="button"
                 onClick={() => setActiveTab('sheet')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === 'sheet'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Table2 className="w-3.5 h-3.5" />
-                Planilha de Updates
+                Planilha
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('commits')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === 'commits'
                     ? 'bg-white text-emerald-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1546,7 +1910,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('users')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === 'users'
                     ? 'bg-white text-emerald-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1558,16 +1922,37 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('firebase')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === 'firebase'
                     ? 'bg-white text-emerald-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Database className="w-3.5 h-3.5" />
-                Gestão Firebase &amp; JSON
+                Banco &amp; JSON
               </button>
             </div>
+
+            {isAdmin && activeTab !== 'sheet' && (
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
+                <button
+                  type="button"
+                  onClick={() => setAdminModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Admins
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  Extensões &amp; Config
+                </button>
+              </div>
+            )}
 
             {/* Clean Unboxed Metadata */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
@@ -1657,7 +2042,7 @@ export default function App() {
               {/* Workspace Toolbar */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
                 <div className="flex flex-1 flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <div className="relative flex-1 min-w-[160px] w-full sm:w-auto max-w-md">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="search"
@@ -1738,6 +2123,14 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => setSettingsModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                        Extensões &amp; Config
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleSignOut()}
                         title={`Conectado como ${user?.email || ''}`}
                         className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -1761,6 +2154,7 @@ export default function App() {
                 onSelectProject={setActiveProjectId}
                 currentDateProjectIds={currentDateProjectIds}
                 currentDateLabel={currentDayMonthPt}
+                mobileOptimized={mobileExtensionEnabled}
                 searchQuery={searchQuery}
                 categoryFilter={categoryFilter}
                 hasDateFilter={isDateFilterActive(dateFilter)}
@@ -1813,11 +2207,14 @@ export default function App() {
                   <div
                     role="group"
                     aria-label="Período de exibição dos projetos"
-                    className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg"
+                    className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg max-w-full overflow-x-auto"
                   >
                     <button
                       type="button"
-                      onClick={() => setProjectDateScope('today')}
+                      onClick={() => {
+                        userSelectedProjectScopeRef.current = true;
+                        setProjectDateScope('today');
+                      }}
                       className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         projectDateScope === 'today'
                           ? 'bg-white text-emerald-900 shadow-xs'
@@ -1828,7 +2225,10 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setProjectDateScope('month')}
+                      onClick={() => {
+                        userSelectedProjectScopeRef.current = true;
+                        setProjectDateScope('month');
+                      }}
                       className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         projectDateScope === 'month'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -1839,7 +2239,10 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setProjectDateScope('year')}
+                      onClick={() => {
+                        userSelectedProjectScopeRef.current = true;
+                        setProjectDateScope('year');
+                      }}
                       className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         projectDateScope === 'year'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -1850,7 +2253,10 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setProjectDateScope('all')}
+                      onClick={() => {
+                        userSelectedProjectScopeRef.current = true;
+                        setProjectDateScope('all');
+                      }}
                       className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
                         projectDateScope === 'all'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -1998,6 +2404,19 @@ export default function App() {
           onAddAdmin={handleAddAdmin}
           onRemoveAdmin={handleRemoveAdmin}
           onResetAdminTotp={handleResetAdminTotp}
+        />
+      )}
+
+      {isAdmin && settingsModalOpen && (
+        <AdminSettingsModal
+          isPrimaryAdmin={isPrimaryAdmin}
+          extensions={siteExtensions}
+          extensionsLoaded={extensionsGateStatus === 'ready'}
+          siteSettings={siteSettings}
+          onToggleExtension={handleToggleExtension}
+          onSelectSiteTheme={handleSelectSiteTheme}
+          onSaveSiteSettings={handleSaveSiteSettings}
+          onClose={() => setSettingsModalOpen(false)}
         />
       )}
 

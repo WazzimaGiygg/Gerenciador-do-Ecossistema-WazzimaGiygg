@@ -403,6 +403,138 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "SiteExtension": {
+      "title": "SiteExtension",
+      "description": "Real-time Firebase extension module synchronized on entry (controls site themes and security/mobile modules; managed strictly by the first administrator).",
+      "type": "object",
+      "properties": {
+        "extensionId": {
+          "type": "string",
+          "description": "Extension identifier matching document ID (e.g., site-themes).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title of the extension.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Summary of what the extension provides.",
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "description": "Extension category.",
+          "enum": ["themes", "security", "mobile", "system"]
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether this extension is active across the site."
+        },
+        "activeTheme": {
+          "type": "string",
+          "description": "Selected theme key when the themes extension is active.",
+          "enum": ["default", "win31", "win95", "win98", "winme"]
+        },
+        "publicConfig": {
+          "type": "boolean",
+          "description": "Marks non-PII site configuration readable on entry so extensions load before rendering."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the first administrator who modified this extension.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "extensionId",
+        "name",
+        "description",
+        "category",
+        "enabled",
+        "activeTheme",
+        "publicConfig",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global administrator portal configuration synchronized in real time.",
+      "type": "object",
+      "properties": {
+        "announcementEnabled": {
+          "type": "boolean",
+          "description": "Whether the top institutional announcement bar is visible."
+        },
+        "announcementText": {
+          "type": "string",
+          "description": "Short announcement message displayed to visitors.",
+          "maxLength": 300
+        },
+        "readOnlyNoticeMode": {
+          "type": "boolean",
+          "description": "Whether maintenance / audit banner mode is highlighted."
+        },
+        "defaultProjectScope": {
+          "type": "string",
+          "description": "Default date scope for project listing.",
+          "enum": ["today", "month", "year", "all"]
+        },
+        "updatesQueryLimit": {
+          "type": "number",
+          "description": "Maximum updates loaded per real-time snapshot query (50-500)."
+        },
+        "strictSecurityMode": {
+          "type": "boolean",
+          "description": "Enables enhanced Wiki security hardening checks (managed by first administrator)."
+        },
+        "publicConfig": {
+          "type": "boolean",
+          "description": "Marks non-PII global settings readable across the portal."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the administrator who last updated settings.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "announcementEnabled",
+        "announcementText",
+        "readOnlyNoticeMode",
+        "defaultProjectScope",
+        "updatesQueryLimit",
+        "strictSecurityMode",
+        "publicConfig",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -437,6 +569,14 @@
     "/usage_logs/{dateKey}": {
       "schema": { "$ref": "#/entities/UsageLog" },
       "description": "Daily read/write/realtime usage ledger. Accessible strictly to verified admins."
+    },
+    "/site_extensions/{extensionId}": {
+      "schema": { "$ref": "#/entities/SiteExtension" },
+      "description": "Real-time site extensions loaded before opening the portal. Readable publicly (non-PII); activated, deactivated, and configured exclusively by the first administrator."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Global site and administrator management settings synchronized in real time."
     }
   }
 }
