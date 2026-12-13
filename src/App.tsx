@@ -84,8 +84,13 @@ import {
   collectAvailableYears,
   createDefaultDateFilter,
   DateFilterValue,
+  formatDateShortPt,
+  formatIsoDatePt,
   isDateFilterActive,
+  matchesCurrentDateScope,
   matchesDateFilter,
+  ProjectDateScope,
+  toLocalIsoDate,
 } from './utils/dateFilter';
 import { CHRONUS_DENIED_MESSAGE } from './lib/trackingNetworkRules';
 import {
@@ -132,6 +137,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
+  const [currentDateKey, setCurrentDateKey] = useState<string>(() => toLocalIsoDate(new Date()));
+  const [projectDateScope, setProjectDateScope] = useState<ProjectDateScope>('today');
   const [sortField, setSortField] = useState<SortField>('createdAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
@@ -160,6 +167,19 @@ export default function App() {
     return installAntiTrackingWatchers((blockedResult) => {
       setTrackingProtection(blockedResult);
     });
+  }, []);
+
+  useEffect(() => {
+    const syncToday = () => {
+      const nextKey = toLocalIsoDate(new Date());
+      setCurrentDateKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const timer = window.setInterval(syncToday, 60_000);
+    document.addEventListener('visibilitychange', syncToday);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncToday);
+    };
   }, []);
 
   // Highlight newly arrived real-time rows
@@ -1277,14 +1297,49 @@ export default function App() {
     return projects.map((p) => {
       const projUpdates = updates.filter((u) => u.projectId === p.id);
       const latest = projUpdates[0];
+      const activityDates: (Date | null)[] = [
+        p.createdAt ? p.createdAt.toDate() : null,
+        p.updatedAt ? p.updatedAt.toDate() : null,
+        ...projUpdates.flatMap((u) => [
+          u.createdAt ? u.createdAt.toDate() : null,
+          u.updatedAt ? u.updatedAt.toDate() : null,
+        ]),
+      ];
+      let lastActivityDate: Date | null = null;
+      for (const d of activityDates) {
+        if (d && (!lastActivityDate || d.getTime() > lastActivityDate.getTime())) {
+          lastActivityDate = d;
+        }
+      }
       return {
         project: p,
         count: projUpdates.length,
         latestCode: latest?.updateCode || '—',
         latestDesc: latest?.description || 'Sem registros publicados ainda.',
+        activityDates,
+        lastActivityDate,
       };
     });
   }, [projects, updates]);
+
+  const currentDateProjectIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of projectSummaryRows) {
+      if (matchesCurrentDateScope(row.activityDates, 'today', currentDateKey)) {
+        ids.add(row.project.id);
+      }
+    }
+    return ids;
+  }, [projectSummaryRows, currentDateKey]);
+
+  const visibleProjectSummaryRows = useMemo(() => {
+    return projectSummaryRows.filter((row) =>
+      matchesCurrentDateScope(row.activityDates, projectDateScope, currentDateKey)
+    );
+  }, [projectSummaryRows, projectDateScope, currentDateKey]);
+
+  const currentDatePt = formatIsoDatePt(currentDateKey);
+  const currentDayMonthPt = currentDatePt.slice(0, 5);
 
   const syncedTimeLabel = liveSyncedAt
     ? new Intl.DateTimeFormat('pt-BR', {
@@ -1704,6 +1759,8 @@ export default function App() {
                 isPrimaryAdmin={isPrimaryAdmin}
                 activeProjectId={activeProjectId}
                 onSelectProject={setActiveProjectId}
+                currentDateProjectIds={currentDateProjectIds}
+                currentDateLabel={currentDayMonthPt}
                 searchQuery={searchQuery}
                 categoryFilter={categoryFilter}
                 hasDateFilter={isDateFilterActive(dateFilter)}
@@ -1735,60 +1792,163 @@ export default function App() {
 
             {/* Projects Directory Summary */}
             <section ref={projectsSectionRef} id="projetos" className="space-y-4 pt-2">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-slate-900">Abas e Projetos Registrados</h2>
-                  <p className="text-xs text-slate-500">
-                    Selecione um projeto para filtrar a planilha ou visualizar o último ID cadastrado.
+                  <p className="text-xs text-slate-500 font-sans">
+                    {projectDateScope === 'today'
+                      ? `Auto-exibindo projetos da data atual (${currentDatePt}) · `
+                      : projectDateScope === 'month'
+                      ? `Exibindo projetos do mês atual (${currentDatePt.slice(3)}) · `
+                      : projectDateScope === 'year'
+                      ? `Exibindo projetos de ${currentDateKey.slice(0, 4)} · `
+                      : 'Exibindo todos os projetos registrados · '}
+                    <span className="font-mono tabular-nums text-slate-700">
+                      {visibleProjectSummaryRows.length} de {projects.length} projeto(s)
+                    </span>
                   </p>
                 </div>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setProjectModalState({ open: true, project: null })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="Período de exibição dos projetos"
+                    className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    Adicionar Projeto
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      onClick={() => setProjectDateScope('today')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        projectDateScope === 'today'
+                          ? 'bg-white text-emerald-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Hoje ({currentDayMonthPt})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProjectDateScope('month')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        projectDateScope === 'month'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Este Mês
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProjectDateScope('year')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        projectDateScope === 'year'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {currentDateKey.slice(0, 4)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProjectDateScope('all')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                        projectDateScope === 'all'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Todos ({projects.length})
+                    </button>
+                  </div>
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setProjectModalState({ open: true, project: null })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Adicionar Projeto
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {projectSummaryRows.length === 0 ? (
+              {projects.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
                   Nenhuma aba de projeto cadastrada ainda.
                 </div>
+              ) : visibleProjectSummaryRows.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+                  <span>
+                    Nenhum projeto criado ou atualizado em{' '}
+                    <span className="font-mono font-medium text-slate-800">
+                      {projectDateScope === 'today'
+                        ? currentDatePt
+                        : projectDateScope === 'month'
+                        ? currentDatePt.slice(3)
+                        : currentDateKey.slice(0, 4)}
+                    </span>
+                    .
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {projectDateScope === 'today' && (
+                      <button
+                        type="button"
+                        onClick={() => setProjectDateScope('month')}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                      >
+                        Ver mês atual
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setProjectDateScope('all')}
+                      className="px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                    >
+                      Mostrar todos ({projects.length})
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {projectSummaryRows.map(({ project, count, latestCode, latestDesc }) => {
-                    const isSelected = activeProjectId === project.id;
-                    return (
-                      <button
-                        key={project.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveProjectId(isSelected ? 'all' : project.id);
-                          scrollToSection(sheetSectionRef);
-                        }}
-                        className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
-                          isSelected
-                            ? 'border-emerald-600 ring-1 ring-emerald-600'
-                            : 'border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                          <span className="font-semibold text-emerald-800">{project.prefix}</span>
-                          <span>{count} update(s)</span>
-                        </div>
-                        <h3 className="text-sm font-semibold text-slate-900 truncate">{project.name}</h3>
-                        <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
-                        <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                          <span>Último ID:</span>
-                          <span className="font-mono font-medium text-slate-800">{latestCode}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {visibleProjectSummaryRows.map(
+                    ({ project, count, latestCode, latestDesc, lastActivityDate }) => {
+                      const isSelected = activeProjectId === project.id;
+                      return (
+                        <button
+                          key={project.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveProjectId(isSelected ? 'all' : project.id);
+                            scrollToSection(sheetSectionRef);
+                          }}
+                          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
+                            isSelected
+                              ? 'border-emerald-600 ring-1 ring-emerald-600'
+                              : 'border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
+                            <span className="font-semibold text-emerald-800">{project.prefix}</span>
+                            <span>
+                              {count} update(s) · {formatDateShortPt(lastActivityDate)}
+                            </span>
+                          </div>
+                          <h3 className="text-sm font-semibold text-slate-900 truncate">
+                            {project.name}
+                          </h3>
+                          <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
+                          <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                            <span>Último ID:</span>
+                            <span className="font-mono font-medium text-slate-800">
+                              {latestCode}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    }
+                  )}
                 </div>
               )}
             </section>

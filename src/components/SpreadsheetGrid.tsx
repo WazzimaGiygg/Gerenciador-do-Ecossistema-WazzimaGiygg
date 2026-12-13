@@ -32,6 +32,8 @@ interface SpreadsheetGridProps {
   isPrimaryAdmin: boolean;
   activeProjectId: string; // 'all' or projectId
   onSelectProject: (projectId: string) => void;
+  currentDateProjectIds?: Set<string>;
+  currentDateLabel?: string;
   searchQuery: string;
   categoryFilter: string;
   hasDateFilter?: boolean;
@@ -86,6 +88,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   isPrimaryAdmin,
   activeProjectId,
   onSelectProject,
+  currentDateProjectIds,
+  currentDateLabel,
   searchQuery,
   categoryFilter,
   hasDateFilter = false,
@@ -136,6 +140,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showAllProjectTabs, setShowAllProjectTabs] = useState(false);
+
+  const visibleTabProjects = useMemo(() => {
+    if (showAllProjectTabs || !currentDateProjectIds) {
+      return projects;
+    }
+    return projects.filter(
+      (proj) => currentDateProjectIds.has(proj.id) || proj.id === activeProjectId
+    );
+  }, [projects, showAllProjectTabs, currentDateProjectIds, activeProjectId]);
+
+  const hiddenProjectTabsCount = projects.length - visibleTabProjects.length;
 
   const effectiveNewProjectId = newProjectId || defaultProject?.id || '';
 
@@ -900,7 +916,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
             Todas as Abas <span className="font-mono text-slate-400 ml-1 tabular-nums">{updates.length}</span>
           </button>
 
-          {projects.map((proj) => {
+          {visibleTabProjects.map((proj) => {
             const isActive = activeProjectId === proj.id;
             const count = countsByProject.get(proj.id) || 0;
             return (
@@ -934,6 +950,23 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               </div>
             );
           })}
+
+          {currentDateProjectIds && (hiddenProjectTabsCount > 0 || showAllProjectTabs) && (
+            <button
+              type="button"
+              onClick={() => setShowAllProjectTabs((prev) => !prev)}
+              title={
+                showAllProjectTabs
+                  ? `Mostrar apenas projetos da data atual (${currentDateLabel || 'hoje'})`
+                  : `Exibir mais ${hiddenProjectTabsCount} projeto(s) de datas anteriores`
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {showAllProjectTabs
+                ? `Só data atual (${currentDateLabel || 'hoje'})`
+                : `+${hiddenProjectTabsCount} anterior(es)`}
+            </button>
+          )}
 
           {isAdmin && (
             <button

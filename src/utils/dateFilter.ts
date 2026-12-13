@@ -215,3 +215,35 @@ export function formatDateShortPt(date: Date | null): string {
     year: 'numeric',
   }).format(date);
 }
+
+export type ProjectDateScope = 'today' | 'month' | 'year' | 'all';
+
+export function formatIsoDatePt(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function matchesCurrentDateScope(
+  dates: (Date | null | undefined)[],
+  scope: ProjectDateScope,
+  referenceIsoDate: string
+): boolean {
+  if (scope === 'all') return true;
+  const refPrefix =
+    scope === 'today'
+      ? referenceIsoDate
+      : scope === 'month'
+      ? referenceIsoDate.slice(0, 7)
+      : referenceIsoDate.slice(0, 4);
+
+  for (const d of dates) {
+    if (!d || Number.isNaN(d.getTime())) continue;
+    const iso = toLocalIsoDate(d);
+    if (scope === 'today' && iso === refPrefix) return true;
+    if (scope === 'month' && iso.startsWith(refPrefix)) return true;
+    if (scope === 'year' && iso.startsWith(refPrefix)) return true;
+  }
+  return false;
+}
+
