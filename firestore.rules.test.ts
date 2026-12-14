@@ -14,7 +14,8 @@ export interface DirtyDozenCase {
     | 'site_extensions'
     | 'site_settings'
     | 'report_presets'
-    | 'categories';
+    | 'categories'
+    | 'update_presets';
   operation: 'create' | 'update' | 'delete' | 'list' | 'get';
   actor: 'unauthenticated' | 'non_admin_verified' | 'unverified_spoofed_admin' | 'verified_admin';
   payload?: Record<string, unknown>;
@@ -153,6 +154,15 @@ export const DIRTY_DOZEN_TESTS: DirtyDozenCase[] = [
     operation: 'create',
     actor: 'non_admin_verified',
     payload: { name: 'Injected Cat', slug: 'injected', color: 'emerald' },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'Non-Admin Update Preset Creation',
+    collection: 'update_presets',
+    operation: 'create',
+    actor: 'non_admin_verified',
+    payload: { name: 'Injected Update Preset', descriptionTemplate: 'Fake', category: 'Sistema' },
     expectedResult: 'PERMISSION_DENIED',
   },
 ];

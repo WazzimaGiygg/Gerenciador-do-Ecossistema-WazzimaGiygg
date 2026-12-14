@@ -49,6 +49,7 @@ export const BLUEPRINT_LIMITS = {
   CATEGORY_NAME_MAX: 40,
   CATEGORY_SLUG_PATTERN: /^[a-z0-9_-]+$/,
   CATEGORY_DESC_MAX: 200,
+  UPDATE_PRESET_NAME_MAX: 80,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -78,9 +79,22 @@ export interface UpdateRecord {
   projectName: string;
   description: string;
   category: UpdateCategory;
+  preset?: string;
   published: boolean;
   authorId: string;
   authorName: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface UpdatePresetRecord {
+  id: string;
+  name: string;
+  descriptionTemplate: string;
+  category: UpdateCategory;
+  projectId: string; // '' = qualquer projeto ou projectId específico
+  published: boolean;
+  createdBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -158,7 +172,14 @@ export interface SiteSettingsRecord {
   updatedAt: Timestamp | null;
 }
 
-export type ReportPeriodMode = 'day' | 'last7days' | 'last30days' | 'month' | 'year' | 'all';
+export type ReportPeriodMode =
+  | 'day'
+  | 'last7days'
+  | 'last30days'
+  | 'last90days'
+  | 'month'
+  | 'year'
+  | 'all';
 export type ReportPublishScope = 'all' | 'published' | 'drafts';
 export type ReportSortOrder = 'newest' | 'oldest' | 'project' | 'code';
 export type ReportOrientation = 'landscape' | 'portrait';

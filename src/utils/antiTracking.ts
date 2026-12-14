@@ -1121,15 +1121,26 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
     // Ignore non-configurable browser properties
   }
 
-  // 3. Clear leaked cross-site window.name payload
+  // 3. Clear leaked cross-site window.name payload (preserve AI Studio iframe host frame name if embedded)
   const OWN_WINDOW_MARKER = 'wazzima_clean_session';
   try {
-    if (window.name && window.name !== OWN_WINDOW_MARKER) {
-      window.name = OWN_WINDOW_MARKER;
-      state.windowNameCleared = true;
-      recordBlockedEvent('Isolamento window.name', 'Payload anterior de window.name descartado');
-    } else if (!window.name) {
-      window.name = OWN_WINDOW_MARKER;
+    const ancestors = window.location?.ancestorOrigins;
+    const isAiStudioFrame =
+      window.self !== window.top &&
+      ((ancestors &&
+        Array.from(ancestors).some((origin) =>
+          /aistudio\.google\.com|makersuite\.google\.com|usercontent\.goog/i.test(origin)
+        )) ||
+        /aistudio\.google\.com|makersuite\.google\.com/i.test(document.referrer || ''));
+
+    if (!isAiStudioFrame) {
+      if (window.name && window.name !== OWN_WINDOW_MARKER) {
+        window.name = OWN_WINDOW_MARKER;
+        state.windowNameCleared = true;
+        recordBlockedEvent('Isolamento window.name', 'Payload anterior de window.name descartado');
+      } else if (!window.name) {
+        window.name = OWN_WINDOW_MARKER;
+      }
     }
   } catch {
     // Ignore sandboxed window.name restrictions

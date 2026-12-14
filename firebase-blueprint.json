@@ -131,6 +131,11 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "preset": {
+          "type": "string",
+          "description": "Optional name of the update preset applied or assigned to this update.",
+          "maxLength": 80
+        },
         "published": {
           "type": "boolean",
           "description": "Whether the update row is visible to public visitors."
@@ -562,7 +567,7 @@
         "periodMode": {
           "type": "string",
           "description": "Date window mode used to filter updates.",
-          "enum": ["day", "last7days", "last30days", "month", "year", "all"]
+          "enum": ["day", "last7days", "last30days", "last90days", "month", "year", "all"]
         },
         "selectedDay": {
           "type": "string",
@@ -720,6 +725,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UpdatePreset": {
+      "title": "UpdatePreset",
+      "description": "Reusable update insertion template storing default description, category, optional project, and publish visibility.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Short label of the update preset.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "descriptionTemplate": {
+          "type": "string",
+          "description": "Template text pre-filled into the update description field.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "description": "Default category selected when applying this preset.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Optional target project ID or empty string to apply to any project.",
+          "maxLength": 128
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Default publish visibility when applying this preset."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the administrator who created this update preset.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "name",
+        "descriptionTemplate",
+        "category",
+        "projectId",
+        "published",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -770,6 +836,10 @@
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/SiteCategory" },
       "description": "Dynamic and default update categories. Publicly readable when published == true; created, edited, and deleted by verified admins."
+    },
+    "/update_presets/{presetId}": {
+      "schema": { "$ref": "#/entities/UpdatePreset" },
+      "description": "Saved update templates/presets for quick insertion and editing in the spreadsheet. Accessible and writable strictly by verified admins."
     }
   }
 }

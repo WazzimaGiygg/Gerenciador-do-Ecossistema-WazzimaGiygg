@@ -188,8 +188,10 @@ export function checkRestrictedUrl(rawUrl: string): {
       return { restricted: false, category: null };
     }
 
-    // Always allow core Firebase, Google Auth, Google Fonts, and WazzimaGiygg / GitHub ecosystem endpoints
+    // Always allow localhost, core Firebase, Google Auth, Google Fonts, AI Studio, and WazzimaGiygg / GitHub endpoints
     if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
       (isGoogleServiceHostname(host) && !AD_AND_ANALYTICS_TRACKER_DOMAIN_REGEX.test(host) && !PERSONAL_COMM_DOMAIN_REGEX.test(host)) ||
       host === 'wazzimagiygg.com' ||
       host.endsWith('.wazzimagiygg.com') ||

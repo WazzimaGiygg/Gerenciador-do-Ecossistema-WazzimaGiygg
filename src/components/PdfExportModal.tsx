@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   Layers,
+  Search,
   Sparkles,
   Trash2,
   X,
@@ -24,6 +25,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   BLUEPRINT_LIMITS,
+  DEFAULT_UPDATE_CATEGORIES,
   ProjectRecord,
   ReportOrientation,
   ReportPeriodMode,
@@ -36,6 +38,7 @@ import {
 } from '../types';
 import {
   BUILTIN_REPORT_PRESETS,
+  BuiltinReportPreset,
   DEFAULT_REPORT_TITLE,
   filterUpdatesForReport,
   formatReportPeriodLabel,
@@ -43,6 +46,7 @@ import {
   getUpdateDate,
   MONTH_NAMES_PT,
   PdfReportFilterOptions,
+  ReportPresetGroup,
   resolveSavedPresetOptions,
   toLocalIsoDate,
 } from '../utils/pdfReport';
@@ -106,6 +110,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const [includeSummaryBanner, setIncludeSummaryBanner] = useState<boolean>(true);
   const [reportTitle, setReportTitle] = useState<string>(DEFAULT_REPORT_TITLE);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [presetGroupFilter, setPresetGroupFilter] = useState<'all' | ReportPresetGroup>('all');
+  const [presetSearch, setPresetSearch] = useState<string>('');
 
   // Firebase custom presets state
   const [savedPresets, setSavedPresets] = useState<ReportPresetRecord[]>([]);
@@ -195,10 +201,47 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     [todayIso, now, defaultProjectId]
   );
 
-  const visibleBuiltinPresets = useMemo(
-    () => BUILTIN_REPORT_PRESETS.filter((p) => isAdmin || !p.adminOnly),
-    [isAdmin]
-  );
+  const allAvailablePresets = useMemo<BuiltinReportPreset[]>(() => {
+    const base = BUILTIN_REPORT_PRESETS.filter((p) => isAdmin || !p.adminOnly);
+    const defaultSet = new Set(DEFAULT_UPDATE_CATEGORIES.map((c) => c.toLowerCase()));
+    const dynamicCategoryPresets: BuiltinReportPreset[] = categoryOptions
+      .filter((catName) => !defaultSet.has(catName.trim().toLowerCase()))
+      .map((catName) => ({
+        id: `builtin_cat_${makeSafeDocId(catName)}`,
+        name: `Categoria: ${catName}`,
+        description: `Todos os registros publicados classificados em "${catName}".`,
+        group: 'category' as const,
+        resolveOptions: (ctx) => ({
+          periodMode: 'all',
+          selectedDay: ctx.todayIso,
+          selectedMonth: ctx.currentMonth,
+          selectedYear: ctx.currentYear,
+          projectId: 'all',
+          categories: [catName],
+          publishScope: 'published',
+          sortOrder: 'newest',
+          orientation: 'landscape',
+          includeSummaryBanner: true,
+          reportTitle: `Relatório da Categoria: ${catName}`,
+        }),
+      }));
+
+    return [...base, ...dynamicCategoryPresets];
+  }, [isAdmin, categoryOptions]);
+
+  const visibleBuiltinPresets = useMemo(() => {
+    const q = presetSearch.trim().toLowerCase();
+    return allAvailablePresets.filter((p) => {
+      if (presetGroupFilter !== 'all' && p.group !== presetGroupFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${p.name} ${p.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allAvailablePresets, presetGroupFilter, presetSearch]);
 
   const filterOptions: PdfReportFilterOptions = useMemo(
     () => ({
@@ -466,64 +509,107 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               </form>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-              {visibleBuiltinPresets.map((preset) => {
-                const resolved = preset.resolveOptions(presetContext);
-                const count = filterUpdatesForReport(updates, resolved).length;
-                const isSelected = activePresetId === preset.id;
-
-                return (
-                  <div
-                    key={preset.id}
-                    className={`border rounded-lg p-2.5 flex flex-col justify-between gap-2 transition-colors ${
-                      isSelected
-                        ? 'border-emerald-600 bg-emerald-50/50 ring-1 ring-emerald-600'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    { id: 'all', label: `Todas (${allAvailablePresets.length})` },
+                    { id: 'period', label: 'Periódicos' },
+                    { id: 'category', label: 'Por Categoria' },
+                    { id: 'audit', label: 'Auditoria & Formato' },
+                  ] as { id: 'all' | ReportPresetGroup; label: string }[]
+                ).map((grp) => (
+                  <button
+                    key={grp.id}
+                    type="button"
+                    onClick={() => setPresetGroupFilter(grp.id)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      presetGroupFilter === grp.id
+                        ? 'bg-white text-emerald-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => applyFilterOptions(resolved, preset.id, preset.name)}
-                      className="text-left space-y-1 cursor-pointer"
-                    >
-                      <div className="flex items-start justify-between gap-1.5">
-                        <span className="text-xs font-semibold text-slate-900 leading-snug">
-                          {preset.name}
-                        </span>
-                        <span className="text-[11px] font-mono tabular-nums text-emerald-800 shrink-0">
-                          {count}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 leading-snug line-clamp-2">
-                        {preset.description}
-                      </p>
-                    </button>
+                    {grp.label}
+                  </button>
+                ))}
+              </div>
 
-                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+              <div className="relative w-full sm:w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={presetSearch}
+                  onChange={(e) => setPresetSearch(e.target.value)}
+                  placeholder="Buscar pré-definição..."
+                  className="w-full h-8 pl-8 pr-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+            </div>
+
+            {visibleBuiltinPresets.length === 0 ? (
+              <div className="border border-dashed border-slate-200 rounded-lg p-4 text-center text-xs text-slate-500">
+                Nenhuma pré-definição encontrada para &ldquo;{presetSearch}&rdquo;.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-h-64 overflow-y-auto pr-0.5">
+                {visibleBuiltinPresets.map((preset) => {
+                  const resolved = preset.resolveOptions(presetContext);
+                  const count = filterUpdatesForReport(updates, resolved).length;
+                  const isSelected = activePresetId === preset.id;
+
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`border rounded-lg p-2.5 flex flex-col justify-between gap-2 transition-colors ${
+                        isSelected
+                          ? 'border-emerald-600 bg-emerald-50/50 ring-1 ring-emerald-600'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => applyFilterOptions(resolved, preset.id, preset.name)}
-                        className="font-medium text-slate-700 hover:text-emerald-800 cursor-pointer"
+                        className="text-left space-y-1 cursor-pointer"
                       >
-                        {isSelected ? 'Selecionada' : 'Aplicar'}
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="text-xs font-semibold text-slate-900 leading-snug">
+                            {preset.name}
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums text-emerald-800 shrink-0">
+                            {count}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 leading-snug line-clamp-2">
+                          {preset.description}
+                        </p>
                       </button>
-                      <button
-                        type="button"
-                        disabled={count === 0 || exporting}
-                        onClick={() => {
-                          applyFilterOptions(resolved, preset.id, preset.name);
-                          handleDownloadPdf(resolved);
-                        }}
-                        className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline disabled:opacity-40 cursor-pointer"
-                      >
-                        <Download className="w-3 h-3" />
-                        PDF
-                      </button>
+
+                      <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => applyFilterOptions(resolved, preset.id, preset.name)}
+                          className="font-medium text-slate-700 hover:text-emerald-800 cursor-pointer"
+                        >
+                          {isSelected ? 'Selecionada' : 'Aplicar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={count === 0 || exporting}
+                          onClick={() => {
+                            applyFilterOptions(resolved, preset.id, preset.name);
+                            handleDownloadPdf(resolved);
+                          }}
+                          className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline disabled:opacity-40 cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          PDF
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Saved Custom Presets from Firebase */}
@@ -632,6 +718,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     { id: 'day', label: 'Por Dia' },
                     { id: 'last7days', label: 'Últimos 7 Dias' },
                     { id: 'last30days', label: 'Últimos 30 Dias' },
+                    { id: 'last90days', label: 'Últimos 90 Dias' },
                     { id: 'month', label: 'Por Mês' },
                     { id: 'year', label: 'Por Ano' },
                     { id: 'all', label: 'Todo o Período' },
@@ -743,13 +830,18 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 </div>
               )}
 
-              {(periodMode === 'last7days' || periodMode === 'last30days' || periodMode === 'all') && (
+              {(periodMode === 'last7days' ||
+                periodMode === 'last30days' ||
+                periodMode === 'last90days' ||
+                periodMode === 'all') && (
                 <div className="flex items-end">
                   <div className="w-full h-9 px-3 flex items-center text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg">
                     {periodMode === 'last7days'
                       ? 'Janela móvel dos últimos 7 dias'
                       : periodMode === 'last30days'
                       ? 'Janela móvel dos últimos 30 dias'
+                      : periodMode === 'last90days'
+                      ? 'Janela móvel trimestral dos últimos 90 dias'
                       : 'Inclui todos os registros desde o início'}
                   </div>
                 </div>

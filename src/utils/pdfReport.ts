@@ -35,10 +35,13 @@ export interface ReportPresetResolutionContext {
   activeProjectId: string;
 }
 
+export type ReportPresetGroup = 'period' | 'category' | 'audit';
+
 export interface BuiltinReportPreset {
   id: string;
   name: string;
   description: string;
+  group: ReportPresetGroup;
   adminOnly?: boolean;
   resolveOptions: (ctx: ReportPresetResolutionContext) => PdfReportFilterOptions;
 }
@@ -60,11 +63,25 @@ export const MONTH_NAMES_PT = [
   'Dezembro',
 ];
 
+function getOffsetIsoDate(baseIso: string, deltaDays: number): string {
+  const parts = baseIso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + deltaDays);
+    return toLocalIsoDate(dt);
+  }
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  dt.setDate(dt.getDate() + deltaDays);
+  return toLocalIsoDate(dt);
+}
+
 export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
+  // --- Periódicos ---
   {
     id: 'builtin_daily_bulletin',
     name: 'Boletim Diário (Hoje)',
     description: 'Updates publicados hoje em todos os projetos, ordenados do mais recente ao mais antigo.',
+    group: 'period',
     resolveOptions: (ctx) => ({
       periodMode: 'day',
       selectedDay: ctx.todayIso,
@@ -80,9 +97,32 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     }),
   },
   {
+    id: 'builtin_yesterday_closing',
+    name: 'Fechamento de Ontem',
+    description: 'Consolidação dos registros publicados no dia anterior para conferência matinal.',
+    group: 'period',
+    resolveOptions: (ctx) => {
+      const yesterdayIso = getOffsetIsoDate(ctx.todayIso, -1);
+      return {
+        periodMode: 'day',
+        selectedDay: yesterdayIso,
+        selectedMonth: ctx.currentMonth,
+        selectedYear: ctx.currentYear,
+        projectId: 'all',
+        categories: [],
+        publishScope: 'published',
+        sortOrder: 'newest',
+        orientation: 'landscape',
+        includeSummaryBanner: true,
+        reportTitle: 'Fechamento do Dia Anterior — Central de Updates',
+      };
+    },
+  },
+  {
     id: 'builtin_weekly_digest',
     name: 'Resumo Semanal (7 dias)',
     description: 'Consolidado dos últimos 7 dias para acompanhamento semanal de entregas.',
+    group: 'period',
     resolveOptions: (ctx) => ({
       periodMode: 'last7days',
       selectedDay: ctx.todayIso,
@@ -101,6 +141,7 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     id: 'builtin_monthly_closing',
     name: 'Fechamento Mensal (Mês Atual)',
     description: 'Balanço do mês corrente agrupado por projeto para prestação de contas e arquivo.',
+    group: 'period',
     resolveOptions: (ctx) => ({
       periodMode: 'month',
       selectedDay: ctx.todayIso,
@@ -116,9 +157,88 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     }),
   },
   {
+    id: 'builtin_quarterly_90d',
+    name: 'Relatório Trimestral (90 dias)',
+    description: 'Visão consolidada dos últimos 90 dias agrupada por projeto para revisão trimestral.',
+    group: 'period',
+    resolveOptions: (ctx) => ({
+      periodMode: 'last90days',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'project',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Relatório Trimestral de Evolução (Últimos 90 Dias)',
+    }),
+  },
+  {
+    id: 'builtin_annual_balance',
+    name: 'Balancete Anual (Ano Atual)',
+    description: 'Todas as entregas publicadas no ano corrente agrupadas por projeto.',
+    group: 'period',
+    resolveOptions: (ctx) => ({
+      periodMode: 'year',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'project',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: `Balancete Anual ${ctx.currentYear} — Ecossistema WazzimaGiygg`,
+    }),
+  },
+  {
+    id: 'builtin_active_project',
+    name: 'Projeto em Foco (30 dias)',
+    description: 'Updates dos últimos 30 dias para o projeto selecionado atualmente na planilha.',
+    group: 'period',
+    resolveOptions: (ctx) => ({
+      periodMode: 'last30days',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: ctx.activeProjectId || 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'newest',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Relatório Dedicado de Projeto (Últimos 30 Dias)',
+    }),
+  },
+  {
+    id: 'builtin_full_archive',
+    name: 'Histórico Completo (Changelog)',
+    description: 'Arquivo mestre com todo o histórico publicado, organizado por projeto.',
+    group: 'period',
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'project',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Changelog Completo — Ecossistema WazzimaGiygg',
+    }),
+  },
+
+  // --- Por Categoria ---
+  {
     id: 'builtin_system_security',
     name: 'Auditoria: Sistema & Estrutura',
     description: 'Mudanças estruturais, regras e sistema nos últimos 30 dias para auditoria técnica.',
+    group: 'category',
     resolveOptions: (ctx) => ({
       periodMode: 'last30days',
       selectedDay: ctx.todayIso,
@@ -126,7 +246,7 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
       selectedYear: ctx.currentYear,
       projectId: 'all',
       categories: ['Sistema', 'Estrutura'],
-      publishScope: 'all',
+      publishScope: 'published',
       sortOrder: 'newest',
       orientation: 'landscape',
       includeSummaryBanner: true,
@@ -134,9 +254,29 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     }),
   },
   {
+    id: 'builtin_system_core',
+    name: 'Núcleo do Sistema & Extensões',
+    description: 'Todo o histórico da categoria Sistema ordenado do mais recente ao mais antigo.',
+    group: 'category',
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: ['Sistema'],
+      publishScope: 'published',
+      sortOrder: 'newest',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Registro de Atualizações de Sistema & Segurança',
+    }),
+  },
+  {
     id: 'builtin_bugfixes_30d',
-    name: 'Relatório de Correções (Fixes)',
+    name: 'Relatório de Correções (30d)',
     description: 'Lista dedicada de correções aplicadas nos últimos 30 dias em todo o ecossistema.',
+    group: 'category',
     resolveOptions: (ctx) => ({
       periodMode: 'last30days',
       selectedDay: ctx.todayIso,
@@ -144,7 +284,7 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
       selectedYear: ctx.currentYear,
       projectId: 'all',
       categories: ['Correção'],
-      publishScope: 'all',
+      publishScope: 'published',
       sortOrder: 'newest',
       orientation: 'landscape',
       includeSummaryBanner: true,
@@ -152,9 +292,29 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     }),
   },
   {
+    id: 'builtin_bugfixes_all',
+    name: 'Histórico Geral de Correções',
+    description: 'Todas as correções registradas em todo o histórico, ordenadas por ID Update.',
+    group: 'category',
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: ['Correção'],
+      publishScope: 'published',
+      sortOrder: 'code',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Histórico Geral de Correções — Central de Updates',
+    }),
+  },
+  {
     id: 'builtin_content_editorial',
     name: 'Conteúdo & Publicações Wiki',
     description: 'Atualizações editoriais e de conteúdo publicadas nos últimos 30 dias (A4 retrato).',
+    group: 'category',
     resolveOptions: (ctx) => ({
       periodMode: 'last30days',
       selectedDay: ctx.todayIso,
@@ -170,9 +330,69 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
     }),
   },
   {
-    id: 'builtin_full_archive',
-    name: 'Histórico Completo (Changelog)',
-    description: 'Arquivo mestre com todo o histórico publicado, organizado por projeto e código.',
+    id: 'builtin_structure_ids',
+    name: 'Estrutura & Padronização',
+    description: 'Mudanças estruturais de abas, prefixos e arquitetura ordenadas por código.',
+    group: 'category',
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: ['Estrutura'],
+      publishScope: 'published',
+      sortOrder: 'code',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Mapeamento Estrutural & Padronização de IDs',
+    }),
+  },
+  {
+    id: 'builtin_other_notices',
+    name: 'Comunicados & Outros',
+    description: 'Registros gerais da categoria Outro formatados em A4 retrato para leitura.',
+    group: 'category',
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: ['Outro'],
+      publishScope: 'published',
+      sortOrder: 'newest',
+      orientation: 'portrait',
+      includeSummaryBanner: true,
+      reportTitle: 'Comunicados & Registros Complementares',
+    }),
+  },
+
+  // --- Auditoria & Formato ---
+  {
+    id: 'builtin_compact_executive',
+    name: 'Executivo Compacto (Retrato)',
+    description: 'Resumo enxuto dos últimos 7 dias em A4 vertical sem cabeçalho de distribuição.',
+    group: 'audit',
+    resolveOptions: (ctx) => ({
+      periodMode: 'last7days',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'newest',
+      orientation: 'portrait',
+      includeSummaryBanner: false,
+      reportTitle: 'Resumo Executivo Semanal (Edição Compacta)',
+    }),
+  },
+  {
+    id: 'builtin_chronological_audit',
+    name: 'Linha do Tempo Cronológica',
+    description: 'Todo o histórico publicado do registro mais antigo ao mais novo para rastreabilidade.',
+    group: 'audit',
     resolveOptions: (ctx) => ({
       periodMode: 'all',
       selectedDay: ctx.todayIso,
@@ -181,16 +401,37 @@ export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
       projectId: 'all',
       categories: [],
       publishScope: 'published',
+      sortOrder: 'oldest',
+      orientation: 'landscape',
+      includeSummaryBanner: true,
+      reportTitle: 'Linha do Tempo Cronológica — Central de Updates',
+    }),
+  },
+  {
+    id: 'builtin_admin_full_ledger',
+    name: 'Auditoria Integral (Admin)',
+    description: 'Inclui registros publicados e rascunhos agrupados por projeto para conferência total.',
+    group: 'audit',
+    adminOnly: true,
+    resolveOptions: (ctx) => ({
+      periodMode: 'all',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'all',
       sortOrder: 'project',
       orientation: 'landscape',
       includeSummaryBanner: true,
-      reportTitle: 'Changelog Completo — Ecossistema WazzimaGiygg',
+      reportTitle: 'Auditoria Integral (Publicados + Rascunhos)',
     }),
   },
   {
     id: 'builtin_drafts_review',
     name: 'Revisão de Rascunhos (Admin)',
     description: 'Pendências não publicadas em todo o histórico para revisão administrativa.',
+    group: 'audit',
     adminOnly: true,
     resolveOptions: (ctx) => ({
       periodMode: 'all',
@@ -246,6 +487,7 @@ export function filterUpdatesForReport(
   const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
   const startOfLast7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
   const startOfLast30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29, 0, 0, 0, 0);
+  const startOfLast90 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 89, 0, 0, 0, 0);
 
   const matched = updates.filter((entry) => {
     if (options.projectId !== 'all' && entry.projectId !== options.projectId) {
@@ -272,6 +514,9 @@ export function filterUpdatesForReport(
     }
     if (options.periodMode === 'last30days') {
       return dt.getTime() >= startOfLast30.getTime() && dt.getTime() <= endOfToday.getTime();
+    }
+    if (options.periodMode === 'last90days') {
+      return dt.getTime() >= startOfLast90.getTime() && dt.getTime() <= endOfToday.getTime();
     }
     if (options.periodMode === 'month') {
       return dt.getMonth() + 1 === options.selectedMonth && dt.getFullYear() === options.selectedYear;
@@ -314,6 +559,9 @@ export function formatReportPeriodLabel(options: PdfReportFilterOptions): string
   if (options.periodMode === 'last30days') {
     return 'Últimos 30 dias';
   }
+  if (options.periodMode === 'last90days') {
+    return 'Últimos 90 dias (Trimestre)';
+  }
   if (options.periodMode === 'month') {
     const monthName = MONTH_NAMES_PT[options.selectedMonth - 1] || `Mês ${options.selectedMonth}`;
     return `${monthName} de ${options.selectedYear}`;
@@ -337,6 +585,9 @@ function buildReportFileName(options: PdfReportFilterOptions): string {
   }
   if (options.periodMode === 'last30days') {
     return `relatorio-updates-30dias${catSlug}.pdf`;
+  }
+  if (options.periodMode === 'last90days') {
+    return `relatorio-updates-90dias${catSlug}.pdf`;
   }
   if (options.periodMode === 'month') {
     const mm = String(options.selectedMonth).padStart(2, '0');

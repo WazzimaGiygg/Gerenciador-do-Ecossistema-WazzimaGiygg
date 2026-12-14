@@ -1,26 +1,35 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   Copy,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Layers,
   Pencil,
   Plus,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   BLUEPRINT_LIMITS,
+  CategoryColorToken,
   ProjectRecord,
   UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
 } from '../types';
 import { buildAutoUpdateIdParts, generateAutoUpdateId } from '../utils/updateIdGenerator';
-import { getCategoryThemeForName, ResolvedCategoryItem } from '../utils/siteCategories';
+import {
+  CATEGORY_COLOR_PALETTE,
+  getCategoryThemeForName,
+  ResolvedCategoryItem,
+} from '../utils/siteCategories';
+import { ResolvedUpdatePreset, resolvePresetDescription } from '../utils/updatePresets';
 
 export type SortField = 'createdAt' | 'updateCode' | 'projectName';
 export type SortDirection = 'asc' | 'desc';
@@ -29,6 +38,7 @@ interface SpreadsheetGridProps {
   projects: ProjectRecord[];
   updates: UpdateRecord[];
   categories?: ResolvedCategoryItem[];
+  updatePresets?: ResolvedUpdatePreset[];
   loading: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
@@ -50,6 +60,7 @@ interface SpreadsheetGridProps {
     projectId: string;
     description: string;
     category: UpdateCategory;
+    preset?: string;
     published: boolean;
   }) => Promise<void>;
   onUpdateEntry: (
@@ -59,10 +70,25 @@ interface SpreadsheetGridProps {
       projectId: string;
       description: string;
       category: UpdateCategory;
+      preset?: string;
       published: boolean;
     }
   ) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
+  onSaveUpdatePreset?: (payload: {
+    name: string;
+    descriptionTemplate: string;
+    category: UpdateCategory;
+    projectId: string;
+    published: boolean;
+  }) => Promise<void>;
+  onDeleteUpdatePreset?: (id: string) => Promise<void>;
+  onQuickCreateCategory?: (payload: {
+    name: string;
+    color: CategoryColorToken;
+    description?: string;
+    published?: boolean;
+  }) => Promise<void>;
   onOpenNewProject: () => void;
   onEditProject: (project: ProjectRecord) => void;
   onSeedInitialData: () => Promise<void>;
@@ -87,6 +113,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   projects,
   updates,
   categories,
+  updatePresets = [],
   loading,
   isAdmin,
   isPrimaryAdmin,
@@ -106,6 +133,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   onCreateUpdate,
   onUpdateEntry,
   onDeleteEntry,
+  onSaveUpdatePreset,
+  onDeleteUpdatePreset,
+  onQuickCreateCategory,
   onOpenNewProject,
   onEditProject,
   onSeedInitialData,
@@ -130,9 +160,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [newProjectId, setNewProjectId] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newCategory, setNewCategory] = useState<UpdateCategory>('Sistema');
+  const [newPresetId, setNewPresetId] = useState('');
+  const [newPresetName, setNewPresetName] = useState('');
   const [newPublished, setNewPublished] = useState(true);
   const [insertError, setInsertError] = useState<string | null>(null);
   const [inserting, setInserting] = useState(false);
+
+  // Inline preset creator state (inside quick-insert drawer)
+  const [showPresetCreator, setShowPresetCreator] = useState(false);
+  const [presetDraftName, setPresetDraftName] = useState('');
+  const [presetDraftTemplate, setPresetDraftTemplate] = useState('');
+  const [presetDraftCategory, setPresetDraftCategory] = useState<UpdateCategory>('Sistema');
+  const [presetDraftProjectId, setPresetDraftProjectId] = useState('');
+  const [presetDraftPublished, setPresetDraftPublished] = useState(true);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetCreatorError, setPresetCreatorError] = useState<string | null>(null);
+
+  // Inline category creator state (shared cleanly by insert & edit)
+  const [inlineCategoryTarget, setInlineCategoryTarget] = useState<'insert' | 'edit' | null>(null);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [quickCatColor, setQuickCatColor] = useState<CategoryColorToken>('emerald');
+  const [quickCatDesc, setQuickCatDesc] = useState('');
+  const [quickCatPublished, setQuickCatPublished] = useState(true);
+  const [savingQuickCat, setSavingQuickCat] = useState(false);
+  const [quickCatError, setQuickCatError] = useState<string | null>(null);
 
   // Inline row edit state
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -140,6 +191,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [editProjectId, setEditProjectId] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editCategory, setEditCategory] = useState<UpdateCategory>('Sistema');
+  const [editPresetName, setEditPresetName] = useState('');
   const [editPublished, setEditPublished] = useState(true);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -159,11 +211,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const hiddenProjectTabsCount = projects.length - visibleTabProjects.length;
 
   const availableCategoryNames = useMemo(() => {
-    if (categories && categories.length > 0) {
-      return categories.map((c) => c.name);
-    }
-    return UPDATE_CATEGORIES;
-  }, [categories]);
+    const base =
+      categories && categories.length > 0
+        ? categories.map((c) => c.name)
+        : [...UPDATE_CATEGORIES];
+    const extras = [newCategory, editCategory].filter(
+      (val) => val && !base.some((b) => b.toLowerCase() === val.toLowerCase())
+    );
+    return [...base, ...extras];
+  }, [categories, newCategory, editCategory]);
+
+  const savedCustomPresets = useMemo(
+    () => updatePresets.filter((p) => !p.isBuiltin),
+    [updatePresets]
+  );
+
+  const builtinPresets = useMemo(
+    () => updatePresets.filter((p) => p.isBuiltin),
+    [updatePresets]
+  );
+
+  const selectedPresetObj = useMemo(
+    () => updatePresets.find((p) => p.id === newPresetId) || null,
+    [updatePresets, newPresetId]
+  );
 
   const effectiveNewProjectId = newProjectId || defaultProject?.id || '';
 
@@ -229,6 +300,127 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     return generateAutoUpdateId(proj.prefix, clockNow, existingCodesSet);
   };
 
+  const handleSelectQuickInsertPreset = (presetId: string) => {
+    setNewPresetId(presetId);
+    if (!presetId) {
+      setNewPresetName('');
+      return;
+    }
+    const found = updatePresets.find((p) => p.id === presetId);
+    if (!found) return;
+
+    const targetProjId =
+      found.projectId && projects.some((p) => p.id === found.projectId)
+        ? found.projectId
+        : effectiveNewProjectId;
+    if (found.projectId && projects.some((p) => p.id === found.projectId)) {
+      setNewProjectId(found.projectId);
+      setClockNow(new Date());
+    }
+    const targetProjName =
+      projects.find((p) => p.id === targetProjId)?.name || selectedInsertProject?.name || 'Projeto';
+
+    setNewPresetName(found.name);
+    setNewDescription(resolvePresetDescription(found.descriptionTemplate, targetProjName));
+    setNewCategory(found.category);
+    setNewPublished(found.published);
+  };
+
+  const handleOpenPresetCreator = () => {
+    setPresetCreatorError(null);
+    setPresetDraftName(newPresetName || '');
+    setPresetDraftTemplate(newDescription.trim() || 'Atualização em {projeto}');
+    setPresetDraftCategory(newCategory || 'Sistema');
+    setPresetDraftProjectId('');
+    setPresetDraftPublished(newPublished);
+    setShowPresetCreator((prev) => !prev);
+  };
+
+  const handleCreateUpdatePreset = async () => {
+    if (!onSaveUpdatePreset) return;
+    setPresetCreatorError(null);
+    const cleanName = presetDraftName.trim();
+    const cleanTemplate = presetDraftTemplate.trim();
+
+    if (!cleanName || cleanName.length > BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX) {
+      setPresetCreatorError('Informe um nome entre 1 e 80 caracteres para a pré-definição.');
+      return;
+    }
+    if (!cleanTemplate || cleanTemplate.length > BLUEPRINT_LIMITS.UPDATE_DESC_MAX) {
+      setPresetCreatorError('Informe o modelo de descrição (1 a 1000 caracteres).');
+      return;
+    }
+
+    setSavingPreset(true);
+    try {
+      await onSaveUpdatePreset({
+        name: cleanName,
+        descriptionTemplate: cleanTemplate,
+        category: presetDraftCategory || 'Sistema',
+        projectId: presetDraftProjectId,
+        published: presetDraftPublished,
+      });
+      setNewPresetName(cleanName);
+      setNewDescription(
+        resolvePresetDescription(cleanTemplate, selectedInsertProject?.name || 'Projeto')
+      );
+      setNewCategory(presetDraftCategory || 'Sistema');
+      setNewPublished(presetDraftPublished);
+      setShowPresetCreator(false);
+      setPresetDraftName('');
+    } catch (err) {
+      setPresetCreatorError(
+        err instanceof Error ? err.message : 'Não foi possível salvar a pré-definição.'
+      );
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleOpenQuickCategory = (target: 'insert' | 'edit') => {
+    setQuickCatError(null);
+    setQuickCatName('');
+    setQuickCatDesc('');
+    setQuickCatColor('blue');
+    setQuickCatPublished(true);
+    setInlineCategoryTarget((prev) => (prev === target ? null : target));
+  };
+
+  const handleCreateQuickCategory = async () => {
+    if (!onQuickCreateCategory || !inlineCategoryTarget) return;
+    setQuickCatError(null);
+    const cleanName = quickCatName.trim();
+    if (
+      cleanName.length < BLUEPRINT_LIMITS.CATEGORY_NAME_MIN ||
+      cleanName.length > BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+    ) {
+      setQuickCatError('O nome da categoria deve ter entre 1 e 40 caracteres.');
+      return;
+    }
+
+    setSavingQuickCat(true);
+    try {
+      await onQuickCreateCategory({
+        name: cleanName,
+        color: quickCatColor,
+        description: quickCatDesc.trim(),
+        published: quickCatPublished,
+      });
+      if (inlineCategoryTarget === 'insert') {
+        setNewCategory(cleanName);
+      } else {
+        setEditCategory(cleanName);
+      }
+      setInlineCategoryTarget(null);
+      setQuickCatName('');
+      setQuickCatDesc('');
+    } catch (err) {
+      setQuickCatError(err instanceof Error ? err.message : 'Não foi possível criar a categoria.');
+    } finally {
+      setSavingQuickCat(false);
+    }
+  };
+
   const handleQuickInsertSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setInsertError(null);
@@ -266,11 +458,16 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         projectId: targetProjId,
         description: trimmedDesc,
         category: newCategory,
+        preset: newPresetName.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX),
         published: newPublished,
       });
       setNewCode('');
       setAutoCodeMode(true);
       setNewDescription('');
+      setNewPresetId('');
+      setNewPresetName('');
+      setShowPresetCreator(false);
+      setInlineCategoryTarget(null);
       onToggleQuickInsert(false);
     } catch (err) {
       setInsertError(err instanceof Error ? err.message : 'Não foi possível salvar a linha.');
@@ -285,9 +482,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     setEditProjectId(item.projectId);
     setEditDescription(item.description);
     setEditCategory(item.category);
+    setEditPresetName(item.preset || '');
     setEditPublished(item.published);
     setEditError(null);
     setConfirmDeleteId(null);
+    setInlineCategoryTarget(null);
   };
 
   const handleSaveEdit = async (id: string) => {
@@ -315,9 +514,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         projectId: editProjectId,
         description: trimmedDesc,
         category: editCategory,
+        preset: editPresetName.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX),
         published: editPublished,
       });
       setEditingRowId(null);
+      setInlineCategoryTarget(null);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Erro ao atualizar linha.');
     } finally {
@@ -331,6 +532,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       projectId: item.projectId,
       description: item.description,
       category: item.category,
+      preset: item.preset || '',
       published: !item.published,
     });
   };
@@ -414,97 +616,351 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-              <div className="md:col-span-3">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Projeto / Aba</label>
-                <select
-                  value={effectiveNewProjectId}
-                  onChange={(e) => {
-                    setNewProjectId(e.target.value);
-                    setClockNow(new Date());
-                  }}
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.prefix})
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-3">
+              {/* Preset Selector & Inline Preset Creator */}
+              <div className="bg-white border border-emerald-200/80 rounded-lg p-3 space-y-2.5">
+                <div className="flex flex-col lg:flex-row lg:items-end gap-2.5">
+                  <div className="flex-1 min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1">
+                      <Layers className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Pré-definição de Update (inserir modelo ou tag)</span>
+                    </label>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <select
+                        value={newPresetId}
+                        onChange={(e) => handleSelectQuickInsertPreset(e.target.value)}
+                        className="flex-1 min-w-[200px] h-9 px-2.5 text-xs bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      >
+                        <option value="">— Nenhuma (digitar manualmente) —</option>
+                        {savedCustomPresets.length > 0 && (
+                          <optgroup label="Pré-definições Salvas">
+                            {savedCustomPresets.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.name} · [{preset.category}]
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {builtinPresets.length > 0 && (
+                          <optgroup label="Pré-definições Integradas">
+                            {builtinPresets.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.name} · [{preset.category}]
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+
+                      <input
+                        type="text"
+                        value={newPresetName}
+                        onChange={(e) => setNewPresetName(e.target.value)}
+                        placeholder="Etiqueta de pré-definição (opcional)"
+                        maxLength={BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX}
+                        className="w-full sm:w-56 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+
+                      {onSaveUpdatePreset && (
+                        <button
+                          type="button"
+                          onClick={handleOpenPresetCreator}
+                          className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                          <span>{showPresetCreator ? 'Fechar' : '+ Nova pré-definição'}</span>
+                        </button>
+                      )}
+
+                      {onDeleteUpdatePreset && selectedPresetObj && !selectedPresetObj.isBuiltin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onDeleteUpdatePreset(selectedPresetObj.id);
+                            setNewPresetId('');
+                          }}
+                          title={`Excluir pré-definição "${selectedPresetObj.name}"`}
+                          className="inline-flex items-center justify-center h-9 px-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {showPresetCreator && onSaveUpdatePreset && (
+                  <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-emerald-900">
+                        Inserir nova pré-definição reutilizável no Firebase
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Use <code className="font-mono bg-slate-100 px-1 rounded">{'{projeto}'}</code> para preencher o nome da aba
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                      <div className="md:col-span-3">
+                        <input
+                          type="text"
+                          value={presetDraftName}
+                          onChange={(e) => setPresetDraftName(e.target.value)}
+                          placeholder="Nome (ex: Hotfix Wiki)"
+                          maxLength={BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX}
+                          className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+                      <div className="md:col-span-4">
+                        <input
+                          type="text"
+                          value={presetDraftTemplate}
+                          onChange={(e) => setPresetDraftTemplate(e.target.value)}
+                          placeholder="Modelo da descrição (ex: Correção rápida em {projeto})"
+                          maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                          className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <select
+                          value={presetDraftCategory}
+                          onChange={(e) => setPresetDraftCategory(e.target.value)}
+                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        >
+                          {availableCategoryNames.map((cat) => (
+                            <option key={`pcat-${cat}`} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <select
+                          value={presetDraftProjectId}
+                          onChange={(e) => setPresetDraftProjectId(e.target.value)}
+                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        >
+                          <option value="">Qualquer projeto</option>
+                          {projects.map((p) => (
+                            <option key={`pproj-${p.id}`} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-1 flex items-center justify-end">
+                        <button
+                          type="button"
+                          disabled={savingPreset}
+                          onClick={() => void handleCreateUpdatePreset()}
+                          className="w-full h-8 px-2.5 text-xs font-semibold text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                        >
+                          {savingPreset ? '...' : 'Salvar'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={presetDraftPublished}
+                          onChange={(e) => setPresetDraftPublished(e.target.checked)}
+                          className="rounded border-slate-300 text-emerald-700"
+                        />
+                        Publicar updates gerados por padrão
+                      </label>
+                      {presetCreatorError && (
+                        <span className="text-red-700 font-medium">{presetCreatorError}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="md:col-span-3">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-700">ID Update</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (autoCodeMode) {
-                        setNewCode(autoIdParts.fullId);
-                        setAutoCodeMode(false);
-                      } else {
-                        setAutoCodeMode(true);
-                        setClockNow(new Date());
-                      }
+              {/* Main Update Fields */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Projeto / Aba</label>
+                  <select
+                    value={effectiveNewProjectId}
+                    onChange={(e) => {
+                      setNewProjectId(e.target.value);
+                      setClockNow(new Date());
                     }}
-                    className="text-[11px] font-medium text-emerald-800 hover:underline underline-offset-2 cursor-pointer"
+                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   >
-                    {autoCodeMode ? 'Personalizar' : 'Usar automático'}
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.prefix})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-slate-700">ID Update</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (autoCodeMode) {
+                          setNewCode(autoIdParts.fullId);
+                          setAutoCodeMode(false);
+                        } else {
+                          setAutoCodeMode(true);
+                          setClockNow(new Date());
+                        }
+                      }}
+                      className="text-[11px] font-medium text-emerald-800 hover:underline underline-offset-2 cursor-pointer"
+                    >
+                      {autoCodeMode ? 'Manual' : 'Automático'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={displayedNewCode}
+                    readOnly={autoCodeMode}
+                    onChange={(e) => setNewCode(e.target.value)}
+                    placeholder={suggestNextCode(effectiveNewProjectId) || 'SMT.B.C.0506.7EA'}
+                    maxLength={BLUEPRINT_LIMITS.UPDATE_CODE_MAX}
+                    className={`w-full h-9 px-2.5 font-mono text-xs border rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
+                      autoCodeMode
+                        ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 font-semibold'
+                        : 'bg-white border-slate-300 text-slate-900'
+                    }`}
+                    required
+                  />
+                </div>
+
+                <div className="md:col-span-4">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Descrição</label>
+                  <input
+                    type="text"
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    placeholder='Ex: Definição de novos ID de updates "Super Mario TypeScript"'
+                    maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                    className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    required
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-xs font-medium text-slate-700">Categoria</label>
+                    {onQuickCreateCategory && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenQuickCategory('insert')}
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-800 hover:underline underline-offset-2 cursor-pointer"
+                      >
+                        <Tag className="w-3 h-3" />
+                        <span>{inlineCategoryTarget === 'insert' ? 'Fechar' : '+ Nova'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value as UpdateCategory)}
+                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  >
+                    {availableCategoryNames.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-1 flex md:flex-col justify-end md:items-end pt-0 md:pt-5">
+                  <button
+                    type="submit"
+                    disabled={inserting}
+                    className="w-full h-9 px-3 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {inserting ? 'Salvando...' : 'Registrar'}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={displayedNewCode}
-                  readOnly={autoCodeMode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  placeholder={suggestNextCode(effectiveNewProjectId) || 'SMT.B.C.0506.7EA'}
-                  maxLength={BLUEPRINT_LIMITS.UPDATE_CODE_MAX}
-                  className={`w-full h-9 px-2.5 font-mono text-xs border rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
-                    autoCodeMode
-                      ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 font-semibold'
-                      : 'bg-white border-slate-300 text-slate-900'
-                  }`}
-                  required
-                />
               </div>
 
-              <div className="md:col-span-3">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Descrição</label>
-                <input
-                  type="text"
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder='Ex: Definição de novos ID de updates "Super Mario TypeScript"'
-                  maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
-                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  required
-                />
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Categoria</label>
-                <select
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value as UpdateCategory)}
-                  className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                >
-                  {availableCategoryNames.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="md:col-span-1 flex md:flex-col justify-end md:items-end pt-0 md:pt-5">
-                <button
-                  type="submit"
-                  disabled={inserting}
-                  className="w-full h-9 px-3 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  {inserting ? 'Salvando...' : 'Registrar'}
-                </button>
-              </div>
+              {/* Inline Category Creator (when toggled from Categoria field) */}
+              {inlineCategoryTarget === 'insert' && onQuickCreateCategory && (
+                <div className="bg-white border border-emerald-200 rounded-lg p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-950 inline-flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-emerald-700" />
+                      Inserir nova categoria e selecionar neste update
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInlineCategoryTarget(null)}
+                      className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <div className="sm:col-span-4">
+                      <input
+                        type="text"
+                        value={quickCatName}
+                        onChange={(e) => setQuickCatName(e.target.value)}
+                        placeholder="Nome da categoria (ex: Segurança)"
+                        maxLength={BLUEPRINT_LIMITS.CATEGORY_NAME_MAX}
+                        className="w-full h-8 px-2.5 text-xs bg-slate-50 border border-slate-300 rounded focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <input
+                        type="text"
+                        value={quickCatDesc}
+                        onChange={(e) => setQuickCatDesc(e.target.value)}
+                        placeholder="Descrição curta (opcional)"
+                        maxLength={BLUEPRINT_LIMITS.CATEGORY_DESC_MAX}
+                        className="w-full h-8 px-2.5 text-xs bg-slate-50 border border-slate-300 rounded focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-center gap-1 flex-wrap">
+                      {CATEGORY_COLOR_PALETTE.map((c) => (
+                        <button
+                          key={`qcat-c-${c.id}`}
+                          type="button"
+                          title={c.label}
+                          onClick={() => setQuickCatColor(c.id)}
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center cursor-pointer ${
+                            quickCatColor === c.id
+                              ? 'border-slate-900 ring-2 ring-emerald-500/40'
+                              : 'border-slate-200'
+                          }`}
+                        >
+                          <span className={`w-3 h-3 rounded-full ${c.dotClass}`} />
+                        </button>
+                      ))}
+                    </div>
+                    <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        disabled={savingQuickCat}
+                        onClick={() => void handleCreateQuickCategory()}
+                        className="w-full h-8 px-3 text-xs font-semibold text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {savingQuickCat ? '...' : 'Criar categoria'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={quickCatPublished}
+                        onChange={(e) => setQuickCatPublished(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-700"
+                      />
+                      Visível para visitantes públicos
+                    </label>
+                    {quickCatError && <span className="text-red-700 font-medium">{quickCatError}</span>}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -629,18 +1085,61 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       onChange={(e) => setEditDescription(e.target.value)}
                       className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded"
                     />
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <select
-                        value={editCategory}
-                        onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
-                        className="h-9 px-2 text-xs bg-white border border-slate-300 rounded"
+                        value=""
+                        onChange={(e) => {
+                          const p = updatePresets.find((item) => item.id === e.target.value);
+                          if (!p) return;
+                          const projName =
+                            projects.find((pr) => pr.id === editProjectId)?.name || 'Projeto';
+                          setEditPresetName(p.name);
+                          setEditCategory(p.category);
+                          setEditDescription(
+                            resolvePresetDescription(p.descriptionTemplate, projName)
+                          );
+                        }}
+                        className="w-full h-9 px-2 text-xs bg-white border border-slate-300 rounded"
                       >
-                        {availableCategoryNames.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
+                        <option value="">Aplicar pré-definição...</option>
+                        {updatePresets.map((p) => (
+                          <option key={`med-p-${p.id}`} value={p.id}>
+                            {p.name} ({p.category})
                           </option>
                         ))}
                       </select>
+                      <input
+                        type="text"
+                        value={editPresetName}
+                        onChange={(e) => setEditPresetName(e.target.value)}
+                        placeholder="Pré-definição / etiqueta"
+                        maxLength={BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX}
+                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={editCategory}
+                          onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
+                          className="h-9 px-2 text-xs bg-white border border-slate-300 rounded"
+                        >
+                          {availableCategoryNames.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                        {onQuickCreateCategory && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuickCategory('edit')}
+                            className="h-9 px-2 text-[11px] font-medium text-emerald-800 bg-white border border-emerald-200 rounded"
+                          >
+                            + Nova
+                          </button>
+                        )}
+                      </div>
                       <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                         <input
                           type="checkbox"
@@ -650,6 +1149,43 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         Publicado
                       </label>
                     </div>
+                    {inlineCategoryTarget === 'edit' && onQuickCreateCategory && (
+                      <div className="bg-white border border-emerald-200 rounded p-2.5 space-y-2">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={quickCatName}
+                            onChange={(e) => setQuickCatName(e.target.value)}
+                            placeholder="Nova categoria..."
+                            maxLength={BLUEPRINT_LIMITS.CATEGORY_NAME_MAX}
+                            className="flex-1 h-8 px-2 text-xs border border-slate-300 rounded"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingQuickCat}
+                            onClick={() => void handleCreateQuickCategory()}
+                            className="h-8 px-2.5 text-xs font-semibold text-white bg-emerald-700 rounded"
+                          >
+                            {savingQuickCat ? '...' : 'Criar'}
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {CATEGORY_COLOR_PALETTE.map((c) => (
+                            <button
+                              key={`mqcat-${c.id}`}
+                              type="button"
+                              onClick={() => setQuickCatColor(c.id)}
+                              className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+                                quickCatColor === c.id ? 'border-slate-900' : 'border-slate-200'
+                              }`}
+                            >
+                              <span className={`w-3 h-3 rounded-full ${c.dotClass}`} />
+                            </button>
+                          ))}
+                        </div>
+                        {quickCatError && <p className="text-[11px] text-red-700">{quickCatError}</p>}
+                      </div>
+                    )}
                     {editError && <p className="text-xs text-red-700">{editError}</p>}
                     <div className="flex items-center justify-end gap-2">
                       <button
@@ -731,6 +1267,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           </span>
                         );
                       })()}
+                      {item.preset && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 border border-slate-200 rounded truncate max-w-[160px]">
+                          <Layers className="w-2.5 h-2.5 shrink-0" />
+                          {item.preset}
+                        </span>
+                      )}
                     </div>
                     <span className="font-mono tabular-nums">{formatDateTime(item.createdAt)}</span>
                   </div>
@@ -964,31 +1506,113 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           ))}
                         </select>
                       </td>
-                      <td className="px-2 py-2 border-r border-slate-200">
-                        <input
-                          type="text"
-                          value={editDescription}
-                          onChange={(e) => setEditDescription(e.target.value)}
-                          maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
-                          className="w-full h-8 px-2 text-xs bg-white border border-emerald-500 rounded focus:outline-none"
-                        />
-                        {editError && <p className="text-[11px] text-red-700 mt-1">{editError}</p>}
+                      <td className="px-2 py-2 border-r border-slate-200 align-top">
+                        <div className="space-y-1.5">
+                          <input
+                            type="text"
+                            value={editDescription}
+                            onChange={(e) => setEditDescription(e.target.value)}
+                            maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                            className="w-full h-8 px-2 text-xs bg-white border border-emerald-500 rounded focus:outline-none"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                const p = updatePresets.find((item) => item.id === e.target.value);
+                                if (!p) return;
+                                const projName =
+                                  projects.find((pr) => pr.id === editProjectId)?.name || 'Projeto';
+                                setEditPresetName(p.name);
+                                setEditCategory(p.category);
+                                setEditDescription(
+                                  resolvePresetDescription(p.descriptionTemplate, projName)
+                                );
+                              }}
+                              className="h-7 px-1.5 text-[11px] bg-white border border-slate-300 rounded focus:outline-none max-w-[170px]"
+                            >
+                              <option value="">Pré-definição...</option>
+                              {updatePresets.map((p) => (
+                                <option key={`ed-p-${p.id}`} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={editPresetName}
+                              onChange={(e) => setEditPresetName(e.target.value)}
+                              placeholder="Etiqueta de pré-definição"
+                              maxLength={BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX}
+                              className="flex-1 h-7 px-2 text-[11px] bg-white border border-slate-300 rounded focus:outline-none"
+                            />
+                          </div>
+                          {editError && <p className="text-[11px] text-red-700">{editError}</p>}
+                        </div>
                       </td>
-                      <td className="px-2 py-2 border-r border-slate-200">
-                        <select
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
-                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none"
-                        >
-                          {availableCategoryNames.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
+                      <td className="px-2 py-2 border-r border-slate-200 align-top">
+                        <div className="space-y-1.5">
+                          <select
+                            value={editCategory}
+                            onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
+                            className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none"
+                          >
+                            {availableCategoryNames.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                          {onQuickCreateCategory && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenQuickCategory('edit')}
+                              className="text-[11px] font-medium text-emerald-800 hover:underline cursor-pointer"
+                            >
+                              {inlineCategoryTarget === 'edit' ? 'Fechar' : '+ Nova categoria'}
+                            </button>
+                          )}
+                          {inlineCategoryTarget === 'edit' && onQuickCreateCategory && (
+                            <div className="bg-white border border-emerald-200 rounded p-2 space-y-1.5 min-w-[180px]">
+                              <input
+                                type="text"
+                                value={quickCatName}
+                                onChange={(e) => setQuickCatName(e.target.value)}
+                                placeholder="Nome..."
+                                maxLength={BLUEPRINT_LIMITS.CATEGORY_NAME_MAX}
+                                className="w-full h-7 px-2 text-[11px] border border-slate-300 rounded"
+                              />
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {CATEGORY_COLOR_PALETTE.map((c) => (
+                                  <button
+                                    key={`dqcat-${c.id}`}
+                                    type="button"
+                                    onClick={() => setQuickCatColor(c.id)}
+                                    className={`w-4 h-4 rounded-full border flex items-center justify-center cursor-pointer ${
+                                      quickCatColor === c.id ? 'border-slate-900' : 'border-slate-200'
+                                    }`}
+                                  >
+                                    <span className={`w-2.5 h-2.5 rounded-full ${c.dotClass}`} />
+                                  </button>
+                                ))}
+                              </div>
+                              {quickCatError && (
+                                <p className="text-[10px] text-red-700">{quickCatError}</p>
+                              )}
+                              <button
+                                type="button"
+                                disabled={savingQuickCat}
+                                onClick={() => void handleCreateQuickCategory()}
+                                className="w-full h-7 px-2 text-[11px] font-semibold text-white bg-emerald-700 rounded cursor-pointer"
+                              >
+                                {savingQuickCat ? '...' : 'Criar'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </td>
-                      <td className="px-2 py-2 border-r border-slate-200">
-                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                      <td className="px-2 py-2 border-r border-slate-200 align-top">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer pt-1.5">
                           <input
                             type="checkbox"
                             checked={editPublished}
@@ -998,7 +1622,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           <span>{editPublished ? 'Publicado' : 'Rascunho'}</span>
                         </label>
                       </td>
-                      <td className="px-3 py-2 border-r border-slate-200 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                      <td className="px-3 py-2 border-r border-slate-200 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap align-top pt-3">
                         {formatDateTime(item.createdAt)}
                       </td>
                       <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -1084,7 +1708,15 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         2
                       )}`}
                     >
-                      {item.description}
+                      <div className="space-y-1">
+                        <div>{item.description}</div>
+                        {item.preset && (
+                          <div className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 bg-slate-100 border border-slate-200 rounded">
+                            <Layers className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                            <span>{item.preset}</span>
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     <td

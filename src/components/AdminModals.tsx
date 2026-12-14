@@ -1,12 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import { FileUp, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
-import { AdminInviteRecord, AdminTotpStatusRecord, BLUEPRINT_LIMITS, ProjectRecord } from '../types';
+import {
+  AdminInviteRecord,
+  AdminTotpStatusRecord,
+  BLUEPRINT_LIMITS,
+  ProjectRecord,
+  UPDATE_CATEGORIES,
+  UpdateCategory,
+} from '../types';
 import { DEFAULT_SEED_CSV, ParsedCsvRow, parseUpdatesCsv } from '../utils/csvParser';
 import { buildAutoUpdateIdParts } from '../utils/updateIdGenerator';
+import { ResolvedCategoryItem } from '../utils/siteCategories';
+import { ResolvedUpdatePreset, resolvePresetDescription } from '../utils/updatePresets';
 
 interface ProjectModalProps {
   project: ProjectRecord | null;
   existingProjects: ProjectRecord[];
+  categories?: ResolvedCategoryItem[];
+  updatePresets?: ResolvedUpdatePreset[];
   isPrimaryAdmin: boolean;
   nextSortOrder: number;
   onClose: () => void;
@@ -19,12 +30,16 @@ interface ProjectModalProps {
     sortOrder: number;
     autoRegisterInitialUpdate?: boolean;
     initialUpdateDescription?: string;
+    initialUpdateCategory?: UpdateCategory;
+    initialUpdatePreset?: string;
   }) => Promise<void>;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   project,
   existingProjects,
+  categories = [],
+  updatePresets = [],
   isPrimaryAdmin,
   nextSortOrder,
   onClose,
@@ -38,8 +53,15 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [sortOrder, setSortOrder] = useState(project ? project.sortOrder : nextSortOrder);
   const [autoRegisterInitial, setAutoRegisterInitial] = useState(!project);
   const [initialUpdateDesc, setInitialUpdateDesc] = useState('');
+  const [initialUpdateCategory, setInitialUpdateCategory] = useState<UpdateCategory>('Estrutura');
+  const [initialUpdatePreset, setInitialUpdatePreset] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const categoryNames = useMemo(() => {
+    if (categories.length > 0) return categories.map((c) => c.name);
+    return [...UPDATE_CATEGORIES];
+  }, [categories]);
 
   const upperPrefix = prefix.trim().toUpperCase();
 
@@ -105,6 +127,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         initialUpdateDescription: (initialUpdateDesc.trim() || defaultInitialDesc).slice(
           0,
           BLUEPRINT_LIMITS.UPDATE_DESC_MAX
+        ),
+        initialUpdateCategory,
+        initialUpdatePreset: initialUpdatePreset.trim().slice(
+          0,
+          BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
         ),
       });
       onClose();
@@ -233,14 +260,49 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </p>
 
               {autoRegisterInitial && (
-                <input
-                  type="text"
-                  value={initialUpdateDesc}
-                  onChange={(e) => setInitialUpdateDesc(e.target.value)}
-                  placeholder={`Definição de novos ID de updates "${name.trim() || 'Projeto'}"`}
-                  maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
-                  className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const found = updatePresets.find((p) => p.id === e.target.value);
+                        if (!found) return;
+                        setInitialUpdatePreset(found.name);
+                        setInitialUpdateCategory(found.category);
+                        setInitialUpdateDesc(
+                          resolvePresetDescription(found.descriptionTemplate, name.trim() || 'Projeto')
+                        );
+                      }}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      <option value="">Pré-definição (opcional)...</option>
+                      {updatePresets.map((p) => (
+                        <option key={`pm-p-${p.id}`} value={p.id}>
+                          {p.name} · [{p.category}]
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={initialUpdateCategory}
+                      onChange={(e) => setInitialUpdateCategory(e.target.value)}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      {categoryNames.map((cat) => (
+                        <option key={`pm-c-${cat}`} value={cat}>
+                          Categoria: {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    value={initialUpdateDesc}
+                    onChange={(e) => setInitialUpdateDesc(e.target.value)}
+                    placeholder={`Definição de novos ID de updates "${name.trim() || 'Projeto'}"`}
+                    maxLength={BLUEPRINT_LIMITS.UPDATE_DESC_MAX}
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
               )}
             </div>
           )}

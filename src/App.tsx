@@ -56,6 +56,7 @@ import {
   SiteSettingsRecord,
   SiteThemeId,
   UpdateCategory,
+  UpdatePresetRecord,
   UpdateRecord,
   UsageLogRecord,
 } from './types';
@@ -132,6 +133,7 @@ import {
   resolveMergedCategories,
   VALID_CATEGORY_COLORS,
 } from './utils/siteCategories';
+import { mergeUpdatePresets } from './utils/updatePresets';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -196,6 +198,7 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [firestoreCategories, setFirestoreCategories] = useState<SiteCategoryRecord[]>([]);
+  const [savedUpdatePresets, setSavedUpdatePresets] = useState<UpdatePresetRecord[]>([]);
   const [siteExtensions, setSiteExtensions] = useState<SiteExtensionRecord[]>([]);
   const [extensionsGateStatus, setExtensionsGateStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
@@ -567,6 +570,7 @@ export default function App() {
               String(data.category || 'Sistema')
                 .trim()
                 .slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema',
+            preset: data.preset ? String(data.preset).slice(0, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX) : '',
             published: Boolean(data.published),
             authorId: String(data.authorId || ''),
             authorName: String(data.authorName || ''),
@@ -780,6 +784,44 @@ export default function App() {
     return unsubscribe;
   }, [authReady, isAdmin, captureFirestoreError]);
 
+  // 7. Real-time Update Presets listener (Admin only)
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setSavedUpdatePresets([]);
+      return;
+    }
+
+    const presetsQuery = query(collection(db, 'update_presets'), limit(60));
+    const unsubscribe = onSnapshot(
+      presetsQuery,
+      (snapshot) => {
+        const next: UpdatePresetRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || d.id),
+            descriptionTemplate: String(data.descriptionTemplate || ''),
+            category:
+              String(data.category || 'Sistema')
+                .trim()
+                .slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema',
+            projectId: String(data.projectId || ''),
+            published: data.published !== false,
+            createdBy: String(data.createdBy || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setSavedUpdatePresets(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'update_presets');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError]);
+
   // Auth actions
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -832,7 +874,7 @@ export default function App() {
         }
       }
       if (q) {
-        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category}`.toLowerCase();
+        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category} ${item.preset || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -875,11 +917,17 @@ export default function App() {
     projectId: string;
     description: string;
     category: UpdateCategory;
+    preset?: string;
     published: boolean;
   }) => {
     if (!user || !isAdmin) return;
     const proj = projects.find((p) => p.id === payload.projectId);
     if (!proj) throw new Error('Projeto selecionado não encontrado.');
+
+    const cleanPreset = sanitizeTextForDisplay(
+      payload.preset || '',
+      BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
+    );
 
     const docPayload = {
       updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
@@ -887,6 +935,7 @@ export default function App() {
       projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
       description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
       category: payload.category,
+      ...(cleanPreset ? { preset: cleanPreset } : {}),
       published: payload.published,
       authorId: user.uid,
       authorName: getAuthorDisplayName(),
@@ -909,6 +958,7 @@ export default function App() {
       projectId: string;
       description: string;
       category: UpdateCategory;
+      preset?: string;
       published: boolean;
     }
   ) => {
@@ -916,12 +966,18 @@ export default function App() {
     const proj = projects.find((p) => p.id === payload.projectId);
     if (!proj) throw new Error('Projeto selecionado não encontrado.');
 
+    const cleanPreset = sanitizeTextForDisplay(
+      payload.preset || '',
+      BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
+    );
+
     const patch = {
       updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
       projectId: proj.id,
       projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
       description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
       category: payload.category,
+      preset: cleanPreset,
       published: payload.published,
       updatedAt: serverTimestamp(),
     };
@@ -953,6 +1009,8 @@ export default function App() {
     sortOrder: number;
     autoRegisterInitialUpdate?: boolean;
     initialUpdateDescription?: string;
+    initialUpdateCategory?: UpdateCategory;
+    initialUpdatePreset?: string;
   }) => {
     if (!user || !isAdmin) return;
 
@@ -1065,12 +1123,20 @@ export default function App() {
           .trim()
           .slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX);
 
+        const cleanInitialPreset = sanitizeTextForDisplay(
+          data.initialUpdatePreset || '',
+          BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
+        );
         const initialUpdatePayload = {
           updateCode: autoCode,
           projectId: finalId,
           projectName: data.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
           description: initialDesc,
-          category: 'Estrutura' as UpdateCategory,
+          category: (data.initialUpdateCategory || 'Estrutura').slice(
+            0,
+            BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+          ),
+          ...(cleanInitialPreset ? { preset: cleanInitialPreset } : {}),
           published: data.published,
           authorId: user.uid,
           authorName: getAuthorDisplayName(),
@@ -1370,6 +1436,11 @@ export default function App() {
     [firestoreCategories, updates]
   );
 
+  const resolvedUpdatePresets = useMemo(
+    () => mergeUpdatePresets(savedUpdatePresets),
+    [savedUpdatePresets]
+  );
+
   const visibleCategories = useMemo(
     () => resolvedCategories.filter((cat) => isAdmin || cat.published),
     [resolvedCategories, isAdmin]
@@ -1480,6 +1551,76 @@ export default function App() {
       bumpTelemetry({ writes: count });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'categories/seed');
+    }
+  };
+
+  const handleQuickCreateCategory = async (payload: {
+    name: string;
+    color: CategoryColorToken;
+    description?: string;
+    published?: boolean;
+  }) => {
+    const cleanName = sanitizeTextForDisplay(payload.name, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX);
+    const safeSlug = normalizeCategorySlug(cleanName);
+    await handleSaveCategory({
+      name: cleanName,
+      slug: safeSlug,
+      description: sanitizeTextForDisplay(
+        payload.description || 'Categoria criada diretamente no registro de atualizações.',
+        BLUEPRINT_LIMITS.CATEGORY_DESC_MAX
+      ),
+      color: payload.color,
+      sortOrder: resolvedCategories.length,
+      published: payload.published !== false,
+      isSystemDefault: false,
+    });
+  };
+
+  const handleSaveUpdatePreset = async (payload: {
+    name: string;
+    descriptionTemplate: string;
+    category: UpdateCategory;
+    projectId: string;
+    published: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    const cleanName = sanitizeTextForDisplay(payload.name, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX);
+    const cleanTemplate = sanitizeTextForDisplay(
+      payload.descriptionTemplate,
+      BLUEPRINT_LIMITS.UPDATE_DESC_MAX
+    );
+    const cleanCat =
+      sanitizeTextForDisplay(payload.category, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema';
+    const safeProjectId =
+      payload.projectId && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(payload.projectId)
+        ? payload.projectId
+        : '';
+    const presetId = `${makeSafeDocId(cleanName)}-${Date.now().toString(36)}`;
+    const record = {
+      name: cleanName,
+      descriptionTemplate: cleanTemplate,
+      category: cleanCat,
+      projectId: safeProjectId,
+      published: payload.published,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'update_presets', presetId), record);
+      bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(record) });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `update_presets/${presetId}`);
+    }
+  };
+
+  const handleDeleteUpdatePreset = async (id: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'update_presets', id));
+      bumpTelemetry({ deletes: 1 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `update_presets/${id}`);
     }
   };
 
@@ -2379,6 +2520,7 @@ export default function App() {
                 projects={projects}
                 updates={filteredUpdates}
                 categories={visibleCategories}
+                updatePresets={resolvedUpdatePresets}
                 loading={dataLoading}
                 isAdmin={isAdmin}
                 isPrimaryAdmin={isPrimaryAdmin}
@@ -2398,6 +2540,9 @@ export default function App() {
                 onCreateUpdate={handleCreateUpdate}
                 onUpdateEntry={handleUpdateEntry}
                 onDeleteEntry={handleDeleteEntry}
+                onSaveUpdatePreset={handleSaveUpdatePreset}
+                onDeleteUpdatePreset={handleDeleteUpdatePreset}
+                onQuickCreateCategory={handleQuickCreateCategory}
                 onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
                 onEditProject={(proj) => {
                   if (isPrimaryAdmin) {
@@ -2682,6 +2827,8 @@ export default function App() {
         <ProjectModal
           project={projectModalState.project}
           existingProjects={projects}
+          categories={visibleCategories}
+          updatePresets={resolvedUpdatePresets}
           isPrimaryAdmin={isPrimaryAdmin}
           nextSortOrder={projects.length}
           onClose={() => setProjectModalState({ open: false, project: null })}

@@ -23,8 +23,7 @@ export default defineConfig(() => {
             );
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-            res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
-            res.setHeader('Origin-Agent-Cluster', '?1');
+            res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
             res.setHeader('X-DNS-Prefetch-Control', 'off');
             res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
             res.setHeader('X-Privacy-Compliance', 'LGPD-13709-2018; MarcoCivil-12965-2014');
@@ -43,8 +42,7 @@ export default defineConfig(() => {
             );
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-            res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
-            res.setHeader('Origin-Agent-Cluster', '?1');
+            res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
             res.setHeader('X-DNS-Prefetch-Control', 'off');
             res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
             res.setHeader('X-Privacy-Compliance', 'LGPD-13709-2018; MarcoCivil-12965-2014');
@@ -77,11 +75,17 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: true,
+      cors: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      allowedHosts: true,
+      cors: true,
     },
   };
 });
