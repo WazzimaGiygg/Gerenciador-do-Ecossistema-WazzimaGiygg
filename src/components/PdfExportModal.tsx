@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookmarkPlus,
+  BookOpen,
   Calendar,
   Check,
+  CheckCircle2,
   Download,
   FileText,
+  Info,
   Layers,
   Pencil,
+  Plus,
   Search,
+  ShieldAlert,
   Sparkles,
   Tag,
   Trash2,
@@ -31,6 +37,7 @@ import {
   CategoryColorToken,
   DEFAULT_UPDATE_CATEGORIES,
   ProjectRecord,
+  ReportInfoBox,
   ReportOrientation,
   ReportPeriodMode,
   ReportPresetRecord,
@@ -39,6 +46,7 @@ import {
   UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
+  WikiInfoBoxTone,
 } from '../types';
 import {
   BUILTIN_REPORT_PRESETS,
@@ -63,6 +71,12 @@ import {
   ResolvedCategoryItem,
 } from '../utils/siteCategories';
 import { ResolvedUpdatePreset } from '../utils/updatePresets';
+import {
+  BUILTIN_REPORT_INFOBOXES,
+  buildUpdateLinkedInfoBoxes,
+  WIKI_INFOBOX_TONES,
+  WIKI_TONE_LIST,
+} from '../utils/wikiInfoBoxes';
 
 interface PdfExportModalProps {
   projects: ProjectRecord[];
@@ -125,7 +139,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     defaultCategoryFilter && defaultCategoryFilter !== 'all' ? [defaultCategoryFilter] : []
   );
   const [selectedUpdatePresets, setSelectedUpdatePresets] = useState<string[]>([]);
-  const [includePresetColumn, setIncludePresetColumn] = useState<boolean>(true);
+  const [includePresetColumn, setIncludePresetColumn] = useState<boolean>(false);
+  const [includeUpdateInfoBoxes, setIncludeUpdateInfoBoxes] = useState<boolean>(true);
+  const [infoBoxes, setInfoBoxes] = useState<ReportInfoBox[]>([]);
   const [publishScope, setPublishScope] = useState<ReportPublishScope>(
     isAdmin ? 'all' : 'published'
   );
@@ -136,6 +152,17 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetGroupFilter, setPresetGroupFilter] = useState<'all' | ReportPresetGroup>('all');
   const [presetSearch, setPresetSearch] = useState<string>('');
+
+  // Wikipedia-style report InfoBox creator/editor (rendered exclusively in PDF)
+  const [showInfoBoxForm, setShowInfoBoxForm] = useState(false);
+  const [editingBoxId, setEditingBoxId] = useState<string | null>(null);
+  const [boxDraftName, setBoxDraftName] = useState('');
+  const [boxDraftTone, setBoxDraftTone] = useState<WikiInfoBoxTone>('info');
+  const [boxDraftTitle, setBoxDraftTitle] = useState('');
+  const [boxDraftBody, setBoxDraftBody] = useState('');
+  const [boxDraftMeta, setBoxDraftMeta] = useState('');
+  const [boxDraftPlacement, setBoxDraftPlacement] = useState<'top' | 'bottom'>('top');
+  const [boxError, setBoxError] = useState<string | null>(null);
 
   // Inline quick category creator state
   const [showQuickCatForm, setShowQuickCatForm] = useState(false);
@@ -177,6 +204,24 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           const validPresets = rawPresets
             .map((p) => String(p || '').trim())
             .filter((p) => p.length > 0);
+          const rawInfoBoxes = Array.isArray(data.infoBoxes) ? data.infoBoxes : [];
+          const validInfoBoxes: ReportInfoBox[] = rawInfoBoxes
+            .slice(0, BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT)
+            .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+            .map((b, idx) => ({
+              id: String(b.id || `box_${idx}`).slice(0, 64),
+              name: String(b.name || 'Informação').slice(0, BLUEPRINT_LIMITS.PRESET_NAME_MAX),
+              tone: (['info', 'warning', 'alert', 'success', 'note'].includes(String(b.tone))
+                ? String(b.tone)
+                : 'info') as WikiInfoBoxTone,
+              title: String(b.title || 'Informação').slice(0, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX),
+              body: String(b.body || '').slice(0, BLUEPRINT_LIMITS.INFOBOX_BODY_MAX),
+              ...(b.metaLabel
+                ? { metaLabel: String(b.metaLabel).slice(0, BLUEPRINT_LIMITS.INFOBOX_META_MAX) }
+                : {}),
+              placement: b.placement === 'bottom' ? ('bottom' as const) : ('top' as const),
+            }))
+            .filter((b) => b.body.length > 0);
           return {
             id: d.id,
             name: String(data.name || d.id),
@@ -189,7 +234,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             projectId: String(data.projectId || 'all'),
             categories: validCats,
             presets: validPresets,
-            includePresetColumn: data.includePresetColumn !== false,
+            includePresetColumn: Boolean(data.includePresetColumn),
+            includeUpdateInfoBoxes: data.includeUpdateInfoBoxes !== false,
+            infoBoxes: validInfoBoxes,
             publishScope: (data.publishScope || 'published') as ReportPublishScope,
             sortOrder: (data.sortOrder || 'newest') as ReportSortOrder,
             orientation: (data.orientation || 'landscape') as ReportOrientation,
@@ -330,6 +377,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       categories,
       presets: selectedUpdatePresets,
       includePresetColumn,
+      includeUpdateInfoBoxes,
+      infoBoxes,
       publishScope,
       sortOrder,
       orientation,
@@ -345,6 +394,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       categories,
       selectedUpdatePresets,
       includePresetColumn,
+      includeUpdateInfoBoxes,
+      infoBoxes,
       publishScope,
       sortOrder,
       orientation,
@@ -396,6 +447,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [matchingUpdates]);
 
+  const autoUpdateInfoBoxes = useMemo(
+    () => buildUpdateLinkedInfoBoxes(matchingUpdates, availableUpdatePresets),
+    [matchingUpdates, availableUpdatePresets]
+  );
+
   const periodLabel = useMemo(() => formatReportPeriodLabel(filterOptions), [filterOptions]);
 
   const applyFilterOptions = (opts: PdfReportFilterOptions, presetId: string, presetLabel: string) => {
@@ -410,7 +466,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setProjectId(validProject);
     setCategories(opts.categories);
     setSelectedUpdatePresets(opts.presets || []);
-    setIncludePresetColumn(opts.includePresetColumn !== false);
+    setIncludePresetColumn(Boolean(opts.includePresetColumn));
+    setIncludeUpdateInfoBoxes(opts.includeUpdateInfoBoxes !== false);
+    if (Array.isArray(opts.infoBoxes)) {
+      setInfoBoxes(opts.infoBoxes);
+    }
     setPublishScope(!isAdmin && opts.publishScope === 'drafts' ? 'published' : opts.publishScope);
     setSortOrder(opts.sortOrder);
     setOrientation(opts.orientation);
@@ -419,6 +479,98 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setActivePresetId(presetId);
     setStatusMessage(`Pré-definição "${presetLabel}" aplicada ao relatório.`);
     setPresetError(null);
+  };
+
+  const handleToggleBuiltinInfoBox = (builtinBox: ReportInfoBox) => {
+    setActivePresetId(null);
+    setStatusMessage(null);
+    setInfoBoxes((prev) => {
+      const exists = prev.some((b) => b.id === builtinBox.id);
+      if (exists) {
+        return prev.filter((b) => b.id !== builtinBox.id);
+      }
+      if (prev.length >= BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT) {
+        setBoxError(`Máximo de ${BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT} caixas de informação por relatório.`);
+        return prev;
+      }
+      setBoxError(null);
+      return [...prev, { ...builtinBox }];
+    });
+  };
+
+  const handleOpenNewInfoBox = () => {
+    setEditingBoxId(null);
+    setBoxDraftName('');
+    setBoxDraftTone('info');
+    setBoxDraftTitle('');
+    setBoxDraftBody('');
+    setBoxDraftMeta('');
+    setBoxDraftPlacement('top');
+    setBoxError(null);
+    setShowInfoBoxForm((prev) => !prev);
+  };
+
+  const handleStartEditInfoBox = (box: ReportInfoBox) => {
+    setEditingBoxId(box.id);
+    setBoxDraftName(box.name);
+    setBoxDraftTone(box.tone);
+    setBoxDraftTitle(box.title);
+    setBoxDraftBody(box.body);
+    setBoxDraftMeta(box.metaLabel || '');
+    setBoxDraftPlacement(box.placement === 'bottom' ? 'bottom' : 'top');
+    setBoxError(null);
+    setShowInfoBoxForm(true);
+  };
+
+  const handleSaveInfoBox = () => {
+    setBoxError(null);
+    const cleanTitle = sanitizeTextForDisplay(boxDraftTitle, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX);
+    const cleanBody = sanitizeTextForDisplay(boxDraftBody, BLUEPRINT_LIMITS.INFOBOX_BODY_MAX);
+    const cleanName =
+      sanitizeTextForDisplay(boxDraftName || cleanTitle, BLUEPRINT_LIMITS.PRESET_NAME_MAX) ||
+      cleanTitle;
+    const cleanMeta = sanitizeTextForDisplay(boxDraftMeta, BLUEPRINT_LIMITS.INFOBOX_META_MAX);
+
+    if (!cleanTitle) {
+      setBoxError('Informe o título da caixa de informação.');
+      return;
+    }
+    if (!cleanBody) {
+      setBoxError('Informe o conteúdo da caixa de informação que aparecerá no PDF.');
+      return;
+    }
+
+    if (!editingBoxId && infoBoxes.length >= BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT) {
+      setBoxError(`Limite máximo de ${BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT} caixas personalizadas atingido.`);
+      return;
+    }
+
+    const nextBox: ReportInfoBox = {
+      id: editingBoxId || `wiki_${Date.now().toString(36)}`,
+      name: cleanName,
+      tone: boxDraftTone,
+      title: cleanTitle,
+      body: cleanBody,
+      ...(cleanMeta ? { metaLabel: cleanMeta } : {}),
+      placement: boxDraftPlacement,
+    };
+
+    setInfoBoxes((prev) =>
+      editingBoxId ? prev.map((b) => (b.id === editingBoxId ? nextBox : b)) : [...prev, nextBox]
+    );
+    setActivePresetId(null);
+    setEditingBoxId(null);
+    setShowInfoBoxForm(false);
+    setStatusMessage(`Caixa "${cleanTitle}" adicionada para exibição exclusiva no PDF.`);
+  };
+
+  const handleRemoveInfoBox = (id: string) => {
+    setInfoBoxes((prev) => prev.filter((b) => b.id !== id));
+    setActivePresetId(null);
+    if (editingBoxId === id) {
+      setEditingBoxId(null);
+      setShowInfoBoxForm(false);
+    }
   };
 
   const handleToggleCategory = (cat: UpdateCategory) => {
@@ -500,6 +652,23 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         ? projectId
         : 'all';
 
+    const sanitizedInfoBoxes = infoBoxes
+      .slice(0, BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT)
+      .map((box) => {
+        const cleanMeta = box.metaLabel
+          ? sanitizeTextForDisplay(box.metaLabel, BLUEPRINT_LIMITS.INFOBOX_META_MAX)
+          : '';
+        return {
+          id: box.id.slice(0, 64),
+          name: sanitizeTextForDisplay(box.name, BLUEPRINT_LIMITS.PRESET_NAME_MAX) || 'Informação',
+          tone: box.tone,
+          title: sanitizeTextForDisplay(box.title, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX) || 'Informação',
+          body: sanitizeTextForDisplay(box.body, BLUEPRINT_LIMITS.INFOBOX_BODY_MAX) || '—',
+          ...(cleanMeta ? { metaLabel: cleanMeta } : {}),
+          placement: box.placement === 'bottom' ? ('bottom' as const) : ('top' as const),
+        };
+      });
+
     const sharedFields = {
       name: cleanName,
       description: cleanDesc,
@@ -512,6 +681,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       categories: categories.slice(0, 12),
       presets: selectedUpdatePresets.slice(0, 12),
       includePresetColumn,
+      includeUpdateInfoBoxes,
+      infoBoxes: sanitizedInfoBoxes,
       publishScope,
       sortOrder,
       orientation,
@@ -585,7 +756,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         projects,
         targetOptions,
         categoryOptions,
-        availableCategories
+        availableCategories,
+        availableUpdatePresets
       );
       setStatusMessage(`PDF "${result.fileName}" gerado com ${result.count} registro(s).`);
     } catch (err) {
@@ -1346,10 +1518,311 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     }}
                     className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
                   />
-                  Coluna de pré-definição no PDF
+                  Coluna na tabela (opcional)
                 </label>
               </div>
             </div>
+          </section>
+
+          {/* Wikipedia-style Caixas de Informação (exclusivas do relatório PDF) */}
+          <section className="border-t border-slate-200 pt-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-[#3366cc]" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-800">
+                    Caixas de Informação do Relatório (Estilo Wikipédia · Apenas no PDF)
+                  </h3>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Pré-definições exibidas como caixas informativas estilo Wikipédia exclusivamente dentro do relatório PDF (não aparecem na planilha do site).
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleOpenNewInfoBox}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1e40af] bg-[#eff6ff] border border-[#bfdbfe] rounded-lg hover:bg-[#dbeafe] cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showInfoBoxForm ? 'Fechar editor' : 'Nova caixa de informação'}</span>
+              </button>
+            </div>
+
+            {/* Built-in Wikipedia Report InfoBoxes Chips + Update-linked InfoBoxes Toggle */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {BUILTIN_REPORT_INFOBOXES.map((builtin) => {
+                const active = infoBoxes.some((b) => b.id === builtin.id);
+                const toneTheme = WIKI_INFOBOX_TONES[builtin.tone];
+                return (
+                  <button
+                    key={builtin.id}
+                    type="button"
+                    onClick={() => handleToggleBuiltinInfoBox(builtin)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? `${toneTheme.badgeClass} font-semibold ring-1 ring-inset ring-current/30`
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${toneTheme.stripeClass}`}
+                    />
+                    <span>{builtin.name}</span>
+                    <span className="font-mono text-[10px] opacity-75">{toneTheme.wikiTag}</span>
+                  </button>
+                );
+              })}
+
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-md cursor-pointer ml-auto">
+                <input
+                  type="checkbox"
+                  checked={includeUpdateInfoBoxes}
+                  onChange={(e) => {
+                    setIncludeUpdateInfoBoxes(e.target.checked);
+                    setActivePresetId(null);
+                  }}
+                  className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                />
+                <span>
+                  Caixas automáticas dos updates ({autoUpdateInfoBoxes.length})
+                </span>
+              </label>
+            </div>
+
+            {/* Inline Custom Wikipedia InfoBox Builder */}
+            {showInfoBoxForm && (
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900">
+                    {editingBoxId
+                      ? 'Editar caixa de informação do PDF'
+                      : 'Criar caixa de informação estilo Wikipédia para este PDF'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowInfoBoxForm(false);
+                      setEditingBoxId(null);
+                    }}
+                    className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {WIKI_TONE_LIST.map((t) => (
+                    <button
+                      key={`tone-pick-${t.id}`}
+                      type="button"
+                      onClick={() => setBoxDraftTone(t.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] rounded border cursor-pointer ${
+                        boxDraftTone === t.id
+                          ? `${t.badgeClass} font-semibold ring-1 ring-current/30`
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${t.stripeClass}`} />
+                      <span>{t.label}</span>
+                      <span className="font-mono text-[10px] opacity-75">{t.wikiTag}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Título da caixa no PDF
+                    </label>
+                    <input
+                      type="text"
+                      value={boxDraftTitle}
+                      onChange={(e) => setBoxDraftTitle(e.target.value)}
+                      maxLength={BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX}
+                      placeholder="Ex: Informação sobre a Migração"
+                      className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Nome identificador (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={boxDraftName}
+                      onChange={(e) => setBoxDraftName(e.target.value)}
+                      maxLength={BLUEPRINT_LIMITS.PRESET_NAME_MAX}
+                      placeholder="Ex: Predefinição:Migração"
+                      className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Posição no PDF
+                    </label>
+                    <select
+                      value={boxDraftPlacement}
+                      onChange={(e) => setBoxDraftPlacement(e.target.value as 'top' | 'bottom')}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      <option value="top">Topo (antes da tabela)</option>
+                      <option value="bottom">Rodapé (após a tabela)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Texto da caixa de informação (exibido apenas no PDF)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={boxDraftBody}
+                    onChange={(e) => setBoxDraftBody(e.target.value)}
+                    maxLength={BLUEPRINT_LIMITS.INFOBOX_BODY_MAX}
+                    placeholder="Escreva a nota, aviso ou informação pertinente que deve aparecer destacada no relatório PDF..."
+                    className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+                  <div className="flex-1">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                      Barra de ficha / metadados (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={boxDraftMeta}
+                      onChange={(e) => setBoxDraftMeta(e.target.value)}
+                      maxLength={BLUEPRINT_LIMITS.INFOBOX_META_MAX}
+                      placeholder="Ex: Escopo: Segurança Wiki · Responsável: Administração"
+                      className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveInfoBox}
+                    className="h-8 px-3.5 text-xs font-semibold text-white bg-emerald-700 rounded hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {editingBoxId ? 'Atualizar caixa' : 'Adicionar ao PDF'}
+                  </button>
+                </div>
+
+                {boxError && <p className="text-xs text-red-700 font-medium">{boxError}</p>}
+              </div>
+            )}
+
+            {/* Live Wikipedia-style Ambox/Infobox Preview List */}
+            {(infoBoxes.length > 0 || (includeUpdateInfoBoxes && autoUpdateInfoBoxes.length > 0)) && (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                {infoBoxes.map((box) => {
+                  const toneTheme = WIKI_INFOBOX_TONES[box.tone] || WIKI_INFOBOX_TONES.info;
+                  return (
+                    <div
+                      key={box.id}
+                      className={`border border-l-4 rounded-r-md overflow-hidden ${toneTheme.containerClass}`}
+                    >
+                      <div className="px-3 py-2 flex items-start gap-2.5">
+                        <span
+                          className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-white shrink-0 ${toneTheme.stripeClass}`}
+                        >
+                          {box.tone === 'info' && <Info className="w-3 h-3" />}
+                          {box.tone === 'warning' && <AlertTriangle className="w-3 h-3" />}
+                          {box.tone === 'alert' && <ShieldAlert className="w-3 h-3" />}
+                          {box.tone === 'success' && <CheckCircle2 className="w-3 h-3" />}
+                          {box.tone === 'note' && <BookOpen className="w-3 h-3" />}
+                        </span>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className={`text-xs font-bold ${toneTheme.titleClass}`}>
+                              {box.title}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] font-mono text-slate-500">
+                                {box.placement === 'bottom' ? 'Rodapé do PDF' : 'Topo do PDF'}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-mono border rounded ${toneTheme.badgeClass}`}
+                              >
+                                {toneTheme.wikiTag}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditInfoBox(box)}
+                                title="Editar caixa"
+                                className="p-0.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveInfoBox(box.id)}
+                                title="Remover do PDF"
+                                className="p-0.5 text-slate-500 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-slate-800 leading-relaxed">{box.body}</p>
+                        </div>
+                      </div>
+                      {box.metaLabel && (
+                        <div
+                          className={`px-3 py-1 border-t text-[10px] font-medium ${toneTheme.metaClass}`}
+                        >
+                          {box.metaLabel}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {includeUpdateInfoBoxes &&
+                  autoUpdateInfoBoxes.map((box) => {
+                    const toneTheme = WIKI_INFOBOX_TONES[box.tone] || WIKI_INFOBOX_TONES.info;
+                    return (
+                      <div
+                        key={box.id}
+                        className={`border border-l-4 rounded-r-md overflow-hidden ${toneTheme.containerClass}`}
+                      >
+                        <div className="px-3 py-2 flex items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center text-white shrink-0 ${toneTheme.stripeClass}`}
+                          >
+                            {box.tone === 'info' && <Info className="w-3 h-3" />}
+                            {box.tone === 'warning' && <AlertTriangle className="w-3 h-3" />}
+                            {box.tone === 'alert' && <ShieldAlert className="w-3 h-3" />}
+                            {box.tone === 'success' && <CheckCircle2 className="w-3 h-3" />}
+                            {box.tone === 'note' && <BookOpen className="w-3 h-3" />}
+                          </span>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className={`text-xs font-bold ${toneTheme.titleClass}`}>
+                                {box.title}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-mono border rounded ${toneTheme.badgeClass}`}
+                              >
+                                Automática dos updates · Rodapé do PDF
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-800 leading-relaxed">{box.body}</p>
+                          </div>
+                        </div>
+                        {box.metaLabel && (
+                          <div
+                            className={`px-3 py-1 border-t text-[10px] font-medium ${toneTheme.metaClass}`}
+                          >
+                            {box.metaLabel}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </section>
 
           {/* Preview Summary & Mini Table */}

@@ -603,6 +603,15 @@
           "type": "boolean",
           "description": "Whether the generated PDF table displays the Pré-definição column."
         },
+        "includeUpdateInfoBoxes": {
+          "type": "boolean",
+          "description": "Whether update-linked presets are rendered as Wikipedia-style info boxes inside the PDF."
+        },
+        "infoBoxes": {
+          "type": "array",
+          "description": "Wikipedia-style report information boxes rendered exclusively inside the generated PDF (max 8).",
+          "maxLength": 8
+        },
         "publishScope": {
           "type": "string",
           "description": "Publication status filter for report rows.",
@@ -762,6 +771,16 @@
           "type": "string",
           "description": "Optional target project ID or empty string to apply to any project.",
           "maxLength": 128
+        },
+        "boxTone": {
+          "type": "string",
+          "description": "Optional Wikipedia-style info box visual tone rendered in PDF reports.",
+          "enum": ["info", "warning", "alert", "success", "note"]
+        },
+        "boxTitle": {
+          "type": "string",
+          "description": "Optional Wikipedia-style info box header title for PDF reports.",
+          "maxLength": 120
         },
         "published": {
           "type": "boolean",

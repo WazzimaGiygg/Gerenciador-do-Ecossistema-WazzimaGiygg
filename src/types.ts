@@ -50,6 +50,10 @@ export const BLUEPRINT_LIMITS = {
   CATEGORY_SLUG_PATTERN: /^[a-z0-9_-]+$/,
   CATEGORY_DESC_MAX: 200,
   UPDATE_PRESET_NAME_MAX: 80,
+  INFOBOX_TITLE_MAX: 120,
+  INFOBOX_BODY_MAX: 600,
+  INFOBOX_META_MAX: 160,
+  INFOBOX_MAX_COUNT: 8,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -87,12 +91,26 @@ export interface UpdateRecord {
   updatedAt: Timestamp | null;
 }
 
+export type WikiInfoBoxTone = 'info' | 'warning' | 'alert' | 'success' | 'note';
+
+export interface ReportInfoBox {
+  id: string;
+  name: string;
+  tone: WikiInfoBoxTone;
+  title: string;
+  body: string;
+  metaLabel?: string;
+  placement?: 'top' | 'bottom';
+}
+
 export interface UpdatePresetRecord {
   id: string;
   name: string;
   descriptionTemplate: string;
   category: UpdateCategory;
   projectId: string; // '' = qualquer projeto ou projectId específico
+  boxTone?: WikiInfoBoxTone;
+  boxTitle?: string;
   published: boolean;
   createdBy: string;
   createdAt: Timestamp | null;
@@ -197,6 +215,8 @@ export interface ReportPresetRecord {
   categories: UpdateCategory[];
   presets?: string[];
   includePresetColumn?: boolean;
+  includeUpdateInfoBoxes?: boolean;
+  infoBoxes?: ReportInfoBox[];
   publishScope: ReportPublishScope;
   sortOrder: ReportSortOrder;
   orientation: ReportOrientation;

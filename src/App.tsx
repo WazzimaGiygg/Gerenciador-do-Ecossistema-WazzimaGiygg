@@ -806,6 +806,8 @@ export default function App() {
                 .trim()
                 .slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema',
             projectId: String(data.projectId || ''),
+            boxTone: data.boxTone ? (String(data.boxTone) as UpdatePresetRecord['boxTone']) : undefined,
+            boxTitle: data.boxTitle ? String(data.boxTitle) : undefined,
             published: data.published !== false,
             createdBy: String(data.createdBy || ''),
             createdAt: data.createdAt || null,
@@ -874,7 +876,9 @@ export default function App() {
         }
       }
       if (q) {
-        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category} ${item.preset || ''}`.toLowerCase();
+        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category} ${
+          isAdmin ? item.preset || '' : ''
+        }`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1581,6 +1585,8 @@ export default function App() {
     descriptionTemplate: string;
     category: UpdateCategory;
     projectId: string;
+    boxTone?: UpdatePresetRecord['boxTone'];
+    boxTitle?: string;
     published: boolean;
   }) => {
     if (!user || !isAdmin) return;
@@ -1595,12 +1601,17 @@ export default function App() {
       payload.projectId && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(payload.projectId)
         ? payload.projectId
         : '';
+    const cleanBoxTitle = payload.boxTitle
+      ? sanitizeTextForDisplay(payload.boxTitle, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX)
+      : '';
     const presetId = `${makeSafeDocId(cleanName)}-${Date.now().toString(36)}`;
     const record = {
       name: cleanName,
       descriptionTemplate: cleanTemplate,
       category: cleanCat,
       projectId: safeProjectId,
+      ...(payload.boxTone ? { boxTone: payload.boxTone } : {}),
+      ...(cleanBoxTitle ? { boxTitle: cleanBoxTitle } : {}),
       published: payload.published,
       createdBy: user.uid,
       createdAt: serverTimestamp(),

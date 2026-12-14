@@ -22,6 +22,7 @@ import {
   UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
+  WikiInfoBoxTone,
 } from '../types';
 import { buildAutoUpdateIdParts, generateAutoUpdateId } from '../utils/updateIdGenerator';
 import {
@@ -30,6 +31,7 @@ import {
   ResolvedCategoryItem,
 } from '../utils/siteCategories';
 import { ResolvedUpdatePreset, resolvePresetDescription } from '../utils/updatePresets';
+import { WIKI_TONE_LIST } from '../utils/wikiInfoBoxes';
 
 export type SortField = 'createdAt' | 'updateCode' | 'projectName';
 export type SortDirection = 'asc' | 'desc';
@@ -80,6 +82,8 @@ interface SpreadsheetGridProps {
     descriptionTemplate: string;
     category: UpdateCategory;
     projectId: string;
+    boxTone?: WikiInfoBoxTone;
+    boxTitle?: string;
     published: boolean;
   }) => Promise<void>;
   onDeleteUpdatePreset?: (id: string) => Promise<void>;
@@ -172,6 +176,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [presetDraftTemplate, setPresetDraftTemplate] = useState('');
   const [presetDraftCategory, setPresetDraftCategory] = useState<UpdateCategory>('Sistema');
   const [presetDraftProjectId, setPresetDraftProjectId] = useState('');
+  const [presetDraftBoxTone, setPresetDraftBoxTone] = useState<WikiInfoBoxTone>('info');
+  const [presetDraftBoxTitle, setPresetDraftBoxTitle] = useState('');
   const [presetDraftPublished, setPresetDraftPublished] = useState(true);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetCreatorError, setPresetCreatorError] = useState<string | null>(null);
@@ -332,7 +338,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     setPresetDraftTemplate(newDescription.trim() || 'Atualização em {projeto}');
     setPresetDraftCategory(newCategory || 'Sistema');
     setPresetDraftProjectId('');
-    setPresetDraftPublished(newPublished);
+    setPresetDraftBoxTone('info');
+    setPresetDraftBoxTitle('');
+    setPresetDraftPublished(true);
     setShowPresetCreator((prev) => !prev);
   };
 
@@ -358,6 +366,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         descriptionTemplate: cleanTemplate,
         category: presetDraftCategory || 'Sistema',
         projectId: presetDraftProjectId,
+        boxTone: presetDraftBoxTone,
+        boxTitle: presetDraftBoxTitle.trim().slice(0, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX),
         published: presetDraftPublished,
       });
       setNewPresetName(cleanName);
@@ -368,6 +378,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       setNewPublished(presetDraftPublished);
       setShowPresetCreator(false);
       setPresetDraftName('');
+      setPresetDraftBoxTitle('');
     } catch (err) {
       setPresetCreatorError(
         err instanceof Error ? err.message : 'Não foi possível salvar a pré-definição.'
@@ -623,7 +634,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   <div className="flex-1 min-w-0">
                     <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1">
                       <Layers className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Pré-definição de Update (inserir modelo ou tag)</span>
+                      <span>Pré-definição (Caixa de Informação Wikipédia — exibida apenas no PDF)</span>
                     </label>
                     <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                       <select
@@ -656,7 +667,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         type="text"
                         value={newPresetName}
                         onChange={(e) => setNewPresetName(e.target.value)}
-                        placeholder="Etiqueta de pré-definição (opcional)"
+                        placeholder="Caixa de informação para PDF (opcional)"
                         maxLength={BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX}
                         className="w-full sm:w-56 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
@@ -758,19 +769,44 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         </button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                      <div className="md:col-span-3">
+                        <select
+                          value={presetDraftBoxTone}
+                          onChange={(e) => setPresetDraftBoxTone(e.target.value as WikiInfoBoxTone)}
+                          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        >
+                          {WIKI_TONE_LIST.map((t) => (
+                            <option key={`ptone-${t.id}`} value={t.id}>
+                              Estilo Wikipédia: {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-5">
                         <input
-                          type="checkbox"
-                          checked={presetDraftPublished}
-                          onChange={(e) => setPresetDraftPublished(e.target.checked)}
-                          className="rounded border-slate-300 text-emerald-700"
+                          type="text"
+                          value={presetDraftBoxTitle}
+                          onChange={(e) => setPresetDraftBoxTitle(e.target.value)}
+                          placeholder="Título da caixa no PDF (opcional, usa o nome se vazio)"
+                          maxLength={BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX}
+                          className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
                         />
-                        Publicar updates gerados por padrão
-                      </label>
-                      {presetCreatorError && (
-                        <span className="text-red-700 font-medium">{presetCreatorError}</span>
-                      )}
+                      </div>
+                      <div className="md:col-span-4 flex items-center justify-between gap-2 text-[11px]">
+                        <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={presetDraftPublished}
+                            onChange={(e) => setPresetDraftPublished(e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-700"
+                          />
+                          Publicar updates por padrão
+                        </label>
+                        {presetCreatorError && (
+                          <span className="text-red-700 font-medium">{presetCreatorError}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1267,12 +1303,6 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           </span>
                         );
                       })()}
-                      {item.preset && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 text-slate-600 border border-slate-200 rounded truncate max-w-[160px]">
-                          <Layers className="w-2.5 h-2.5 shrink-0" />
-                          {item.preset}
-                        </span>
-                      )}
                     </div>
                     <span className="font-mono tabular-nums">{formatDateTime(item.createdAt)}</span>
                   </div>
@@ -1708,15 +1738,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         2
                       )}`}
                     >
-                      <div className="space-y-1">
-                        <div>{item.description}</div>
-                        {item.preset && (
-                          <div className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 bg-slate-100 border border-slate-200 rounded">
-                            <Layers className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                            <span>{item.preset}</span>
-                          </div>
-                        )}
-                      </div>
+                      {item.description}
                     </td>
 
                     <td

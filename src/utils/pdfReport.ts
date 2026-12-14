@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   ProjectRecord,
+  ReportInfoBox,
   ReportOrientation,
   ReportPeriodMode,
   ReportPresetRecord,
@@ -13,6 +14,8 @@ import {
 } from '../types';
 
 import { ResolvedCategoryItem } from './siteCategories';
+import { ResolvedUpdatePreset } from './updatePresets';
+import { buildUpdateLinkedInfoBoxes, WIKI_INFOBOX_TONES } from './wikiInfoBoxes';
 
 export type PdfReportPeriodMode = ReportPeriodMode;
 
@@ -25,6 +28,8 @@ export interface PdfReportFilterOptions {
   categories: UpdateCategory[]; // empty = all categories
   presets?: string[]; // empty = all presets
   includePresetColumn?: boolean;
+  includeUpdateInfoBoxes?: boolean;
+  infoBoxes?: ReportInfoBox[];
   publishScope: ReportPublishScope;
   sortOrder: ReportSortOrder;
   orientation: ReportOrientation;
@@ -465,7 +470,9 @@ export function resolveSavedPresetOptions(
     projectId: preset.projectId || 'all',
     categories: Array.isArray(preset.categories) ? preset.categories : [],
     presets: Array.isArray(preset.presets) ? preset.presets : [],
-    includePresetColumn: preset.includePresetColumn !== false,
+    includePresetColumn: Boolean(preset.includePresetColumn),
+    includeUpdateInfoBoxes: preset.includeUpdateInfoBoxes !== false,
+    infoBoxes: Array.isArray(preset.infoBoxes) ? preset.infoBoxes : [],
     publishScope: preset.publishScope || 'all',
     sortOrder: preset.sortOrder || 'newest',
     orientation: preset.orientation || 'landscape',
@@ -647,12 +654,150 @@ const PDF_CATEGORY_RGB: Record<string, [number, number, number]> = {
   slate: [51, 65, 85],
 };
 
+function drawWikiToneBadge(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  tone: ReportInfoBox['tone'],
+  accentRgb: [number, number, number]
+): void {
+  const r = 2.6;
+  doc.setFillColor(...accentRgb);
+  doc.circle(cx, cy, r, 'F');
+  doc.setDrawColor(255, 255, 255);
+  doc.setFillColor(255, 255, 255);
+  doc.setLineWidth(0.45);
+
+  if (tone === 'info') {
+    doc.circle(cx, cy - 1.05, 0.35, 'F');
+    doc.line(cx, cy - 0.3, cx, cy + 1.3);
+  } else if (tone === 'warning' || tone === 'alert') {
+    doc.line(cx, cy - 1.35, cx, cy + 0.35);
+    doc.circle(cx, cy + 1.15, 0.35, 'F');
+  } else if (tone === 'success') {
+    doc.line(cx - 1.15, cy + 0.05, cx - 0.25, cy + 0.95);
+    doc.line(cx - 0.25, cy + 0.95, cx + 1.25, cy - 0.85);
+  } else {
+    doc.line(cx - 1.1, cy - 0.85, cx + 1.1, cy - 0.85);
+    doc.line(cx - 1.1, cy, cx + 1.1, cy);
+    doc.line(cx - 1.1, cy + 0.85, cx + 0.65, cy + 0.85);
+  }
+}
+
+function drawWikiInfoBoxes(
+  doc: jsPDF,
+  boxes: ReportInfoBox[],
+  startY: number,
+  marginX: number,
+  pageWidth: number,
+  pageHeight: number,
+  isPortrait: boolean,
+  sectionHeading?: string
+): number {
+  if (boxes.length === 0) return startY;
+  const maxContentWidth = pageWidth - marginX * 2;
+  let cursorY = startY;
+
+  if (sectionHeading) {
+    if (cursorY + 18 > pageHeight - 16) {
+      doc.addPage();
+      cursorY = 14;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isPortrait ? 8.2 : 8.8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(sectionHeading, marginX, cursorY);
+    cursorY += 3.5;
+  }
+
+  for (const box of boxes) {
+    const theme = WIKI_INFOBOX_TONES[box.tone] || WIKI_INFOBOX_TONES.info;
+    const textX = marginX + 12.2;
+    const textWidth = maxContentWidth - 15.5;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isPortrait ? 8.2 : 8.8);
+    const titleLines = doc.splitTextToSize(box.title, Math.max(40, textWidth - 28)) as string[];
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(isPortrait ? 7.4 : 7.9);
+    const bodyLines = doc.splitTextToSize(box.body, textWidth) as string[];
+
+    const cleanMeta = (box.metaLabel || '').trim();
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(isPortrait ? 6.8 : 7.2);
+    const metaLines = cleanMeta ? (doc.splitTextToSize(cleanMeta, textWidth) as string[]) : [];
+
+    const titleHeight = Math.max(1, titleLines.length) * 3.9;
+    const bodyHeight = Math.max(1, bodyLines.length) * 3.7;
+    const metaBoxHeight = metaLines.length > 0 ? metaLines.length * 3.4 + 2.6 : 0;
+    const boxHeight = 3.2 + titleHeight + 1.0 + bodyHeight + (metaBoxHeight > 0 ? 2.0 + metaBoxHeight : 0) + 2.6;
+
+    if (cursorY + boxHeight > pageHeight - 15) {
+      doc.addPage();
+      cursorY = 14;
+    }
+
+    // Background & outer border
+    doc.setFillColor(...theme.bgRgb);
+    doc.rect(marginX, cursorY, maxContentWidth, boxHeight, 'F');
+    doc.setDrawColor(...theme.borderRgb);
+    doc.setLineWidth(0.25);
+    doc.rect(marginX, cursorY, maxContentWidth, boxHeight, 'S');
+
+    // Wikipedia ambox left accent stripe
+    doc.setFillColor(...theme.accentRgb);
+    doc.rect(marginX, cursorY, 3.0, boxHeight, 'F');
+
+    // Vector badge icon
+    drawWikiToneBadge(doc, marginX + 7.4, cursorY + 6.4, box.tone, theme.accentRgb);
+
+    // Header title + Wikipedia template tag
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isPortrait ? 8.2 : 8.8);
+    doc.setTextColor(...theme.titleRgb);
+    doc.text(titleLines, textX, cursorY + 5.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...theme.accentRgb);
+    doc.text(theme.wikiTag.toUpperCase(), pageWidth - marginX - 3.2, cursorY + 5.6, { align: 'right' });
+
+    // Body text
+    const bodyStartY = cursorY + 3.2 + titleHeight + 3.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(isPortrait ? 7.4 : 7.9);
+    doc.setTextColor(...theme.textRgb);
+    doc.text(bodyLines, textX, bodyStartY);
+
+    // Optional structured metadata bar (Infobox style)
+    if (metaLines.length > 0) {
+      const metaY = cursorY + boxHeight - metaBoxHeight;
+      doc.setFillColor(...theme.metaBgRgb);
+      doc.rect(marginX + 3.0, metaY, maxContentWidth - 3.02, metaBoxHeight - 0.1, 'F');
+      doc.setDrawColor(...theme.borderRgb);
+      doc.setLineWidth(0.2);
+      doc.line(marginX + 3.0, metaY, pageWidth - marginX, metaY);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(isPortrait ? 6.8 : 7.2);
+      doc.setTextColor(...theme.titleRgb);
+      doc.text(metaLines, textX, metaY + 3.8);
+    }
+
+    cursorY += boxHeight + 3.0;
+  }
+
+  return cursorY;
+}
+
 export function generateUpdatesPdfReport(
   updates: UpdateRecord[],
   projects: ProjectRecord[],
   options: PdfReportFilterOptions,
   knownCategories?: string[],
-  resolvedCategoryItems?: ResolvedCategoryItem[]
+  resolvedCategoryItems?: ResolvedCategoryItem[],
+  updatePresets?: ResolvedUpdatePreset[]
 ): { fileName: string; count: number } {
   const filtered = filterUpdatesForReport(updates, options);
   const periodLabel = formatReportPeriodLabel(options);
@@ -699,9 +844,19 @@ export function generateUpdatesPdfReport(
     .map(([name, count]) => `${name}: ${count}`)
     .join('  ·  ');
 
-  const showPresetColumn =
-    options.includePresetColumn !== false &&
-    (presetCounts.size > 0 || Boolean(options.presets && options.presets.length > 0));
+  const showPresetColumn = Boolean(options.includePresetColumn);
+
+  const customInfoBoxes = Array.isArray(options.infoBoxes) ? options.infoBoxes : [];
+  const updateLinkedInfoBoxes =
+    options.includeUpdateInfoBoxes !== false
+      ? buildUpdateLinkedInfoBoxes(filtered, updatePresets || [])
+      : [];
+
+  const topInfoBoxes = customInfoBoxes.filter((b) => (b.placement || 'top') === 'top');
+  const bottomInfoBoxes = [
+    ...customInfoBoxes.filter((b) => b.placement === 'bottom'),
+    ...updateLinkedInfoBoxes,
+  ];
 
   const categoryRgbMap = new Map<string, [number, number, number]>();
   if (resolvedCategoryItems) {
@@ -756,7 +911,7 @@ export function generateUpdatesPdfReport(
     { align: 'right' }
   );
 
-  let tableStartY = 36;
+  let cursorY = 36;
 
   if (options.includeSummaryBanner) {
     doc.setTextColor(51, 65, 85); // slate-700
@@ -768,7 +923,7 @@ export function generateUpdatesPdfReport(
     doc.text(wrappedBase, marginX, 36.5);
     let nextY = 36.5 + wrappedBase.length * 4.2;
 
-    if (presetSummary) {
+    if (presetSummary && showPresetColumn) {
       doc.setFontSize(7.8);
       doc.setTextColor(71, 85, 105);
       const wrappedPresets = doc.splitTextToSize(
@@ -778,8 +933,22 @@ export function generateUpdatesPdfReport(
       doc.text(wrappedPresets, marginX, nextY + 0.5);
       nextY += wrappedPresets.length * 4 + 1;
     }
-    tableStartY = nextY + 2;
+    cursorY = nextY + 2;
   }
+
+  if (topInfoBoxes.length > 0) {
+    cursorY = drawWikiInfoBoxes(
+      doc,
+      topInfoBoxes,
+      cursorY,
+      marginX,
+      pageWidth,
+      pageHeight,
+      isPortrait
+    );
+  }
+
+  const tableStartY = cursorY;
 
   const headRow = showPresetColumn
     ? [['#', 'ID Update', 'Projeto / Aba', 'Descrição', 'Categoria', 'Pré-definição', 'Status', 'Registrado em']]
@@ -889,19 +1058,34 @@ export function generateUpdatesPdfReport(
         }
       }
     },
-    didDrawPage: (data) => {
-      const totalPages = doc.getNumberOfPages();
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.text(`Central de Updates · ${periodLabel}`, marginX, pageHeight - 8);
-      doc.text(
-        `Página ${data.pageNumber} de ${totalPages}`,
-        pageWidth - marginX,
-        pageHeight - 8,
-        { align: 'right' }
-      );
-    },
   });
+
+  if (bottomInfoBoxes.length > 0) {
+    const lastTableY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY;
+    const afterTableY = typeof lastTableY === 'number' ? lastTableY + 6 : tableStartY + 12;
+    drawWikiInfoBoxes(
+      doc,
+      bottomInfoBoxes,
+      afterTableY,
+      marginX,
+      pageWidth,
+      pageHeight,
+      isPortrait,
+      'Informações e Notas Complementares do Relatório (Pré-definições)'
+    );
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+    doc.setPage(pageNum);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Central de Updates · ${periodLabel}`, marginX, pageHeight - 8);
+    doc.text(`Página ${pageNum} de ${totalPages}`, pageWidth - marginX, pageHeight - 8, {
+      align: 'right',
+    });
+  }
 
   const fileName = buildReportFileName(options);
   doc.save(fileName);

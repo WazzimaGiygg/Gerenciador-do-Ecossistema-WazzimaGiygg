@@ -255,6 +255,19 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidReportInfoBox(box) {
+      return box is map &&
+        box.keys().hasAll(['id', 'name', 'tone', 'title', 'body']) &&
+        box.keys().hasOnly(['id', 'name', 'tone', 'title', 'body', 'metaLabel', 'placement']) &&
+        box.id is string && box.id.size() >= 1 && box.id.size() <= 64 &&
+        box.name is string && box.name.size() >= 1 && box.name.size() <= 80 &&
+        box.tone in ['info', 'warning', 'alert', 'success', 'note'] &&
+        box.title is string && box.title.size() >= 1 && box.title.size() <= 120 &&
+        box.body is string && box.body.size() >= 1 && box.body.size() <= 600 &&
+        (!('metaLabel' in box) || (box.metaLabel is string && box.metaLabel.size() <= 160)) &&
+        (!('placement' in box) || box.placement in ['top', 'bottom']);
+    }
+
     function isValidReportPreset(data) {
       return data.keys().hasAll([
           'name', 'description', 'reportTitle', 'periodMode',
@@ -267,6 +280,7 @@ service cloud.firestore {
           'name', 'description', 'reportTitle', 'periodMode',
           'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
           'categories', 'presets', 'includePresetColumn',
+          'includeUpdateInfoBoxes', 'infoBoxes',
           'publishScope', 'sortOrder', 'orientation',
           'includeSummaryBanner', 'publicPreset', 'createdBy',
           'createdAt', 'updatedAt'
@@ -289,6 +303,12 @@ service cloud.firestore {
           (data.presets.size() == 0 || (data.presets[0] is string && data.presets[0].size() >= 1 && data.presets[0].size() <= 80))
         )) &&
         (!('includePresetColumn' in data) || data.includePresetColumn is bool) &&
+        (!('includeUpdateInfoBoxes' in data) || data.includeUpdateInfoBoxes is bool) &&
+        (!('infoBoxes' in data) || (
+          data.infoBoxes is list &&
+          data.infoBoxes.size() <= 8 &&
+          (data.infoBoxes.size() == 0 || isValidReportInfoBox(data.infoBoxes[0]))
+        )) &&
         data.publishScope in ['all', 'published', 'drafts'] &&
         data.sortOrder in ['newest', 'oldest', 'project', 'code'] &&
         data.orientation in ['landscape', 'portrait'] &&
@@ -330,12 +350,15 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'name', 'descriptionTemplate', 'category', 'projectId',
+          'boxTone', 'boxTitle',
           'published', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.descriptionTemplate is string && data.descriptionTemplate.size() >= 1 && data.descriptionTemplate.size() <= 1000 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
         data.projectId is string && (data.projectId == '' || isValidId(data.projectId)) &&
+        (!('boxTone' in data) || data.boxTone in ['info', 'warning', 'alert', 'success', 'note']) &&
+        (!('boxTitle' in data) || (data.boxTitle is string && data.boxTitle.size() <= 120)) &&
         data.published is bool &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
@@ -652,6 +675,7 @@ service cloud.firestore {
           'name', 'description', 'reportTitle', 'periodMode',
           'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
           'categories', 'presets', 'includePresetColumn',
+          'includeUpdateInfoBoxes', 'infoBoxes',
           'publishScope', 'sortOrder', 'orientation',
           'includeSummaryBanner', 'publicPreset', 'updatedAt'
         ]) &&
@@ -709,6 +733,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'descriptionTemplate', 'category', 'projectId',
+          'boxTone', 'boxTitle',
           'published', 'updatedAt'
         ]) &&
         isAdmin();
