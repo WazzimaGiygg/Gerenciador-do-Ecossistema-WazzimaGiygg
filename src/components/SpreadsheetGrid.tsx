@@ -20,6 +20,7 @@ import {
   UpdateRecord,
 } from '../types';
 import { buildAutoUpdateIdParts, generateAutoUpdateId } from '../utils/updateIdGenerator';
+import { getCategoryThemeForName, ResolvedCategoryItem } from '../utils/siteCategories';
 
 export type SortField = 'createdAt' | 'updateCode' | 'projectName';
 export type SortDirection = 'asc' | 'desc';
@@ -27,6 +28,7 @@ export type SortDirection = 'asc' | 'desc';
 interface SpreadsheetGridProps {
   projects: ProjectRecord[];
   updates: UpdateRecord[];
+  categories?: ResolvedCategoryItem[];
   loading: boolean;
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
@@ -84,6 +86,7 @@ function formatDateTime(ts: UpdateRecord['createdAt']): string {
 export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   projects,
   updates,
+  categories,
   loading,
   isAdmin,
   isPrimaryAdmin,
@@ -154,6 +157,13 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   }, [projects, showAllProjectTabs, currentDateProjectIds, activeProjectId]);
 
   const hiddenProjectTabsCount = projects.length - visibleTabProjects.length;
+
+  const availableCategoryNames = useMemo(() => {
+    if (categories && categories.length > 0) {
+      return categories.map((c) => c.name);
+    }
+    return UPDATE_CATEGORIES;
+  }, [categories]);
 
   const effectiveNewProjectId = newProjectId || defaultProject?.id || '';
 
@@ -478,7 +488,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   onChange={(e) => setNewCategory(e.target.value as UpdateCategory)}
                   className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 >
-                  {UPDATE_CATEGORIES.map((cat) => (
+                  {availableCategoryNames.map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>
@@ -625,7 +635,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
                         className="h-9 px-2 text-xs bg-white border border-slate-300 rounded"
                       >
-                        {UPDATE_CATEGORIES.map((cat) => (
+                        {availableCategoryNames.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
                           </option>
@@ -706,9 +716,22 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   </p>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="font-medium text-slate-700 truncate max-w-[60%]">
-                      {item.projectName} · {item.category}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="font-medium text-slate-700 truncate max-w-[160px]">
+                        {item.projectName}
+                      </span>
+                      {(() => {
+                        const theme = getCategoryThemeForName(item.category, categories || []);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium border rounded ${theme.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
+                            {item.category}
+                          </span>
+                        );
+                      })()}
+                    </div>
                     <span className="font-mono tabular-nums">{formatDateTime(item.createdAt)}</span>
                   </div>
 
@@ -957,7 +980,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           onChange={(e) => setEditCategory(e.target.value as UpdateCategory)}
                           className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none"
                         >
-                          {UPDATE_CATEGORIES.map((cat) => (
+                          {availableCategoryNames.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
@@ -1066,11 +1089,21 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
                     <td
                       onClick={() => setSelectedCell({ rowId: item.id, colIndex: 3, rowIndex })}
-                      className={`px-3 py-2.5 border-r border-slate-200 text-xs text-slate-600 whitespace-nowrap cursor-cell ${cellHighlight(
+                      className={`px-3 py-2.5 border-r border-slate-200 text-xs whitespace-nowrap cursor-cell ${cellHighlight(
                         3
                       )}`}
                     >
-                      {item.category}
+                      {(() => {
+                        const theme = getCategoryThemeForName(item.category, categories || []);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border rounded ${theme.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
+                            {item.category}
+                          </span>
+                        );
+                      })()}
                     </td>
 
                     <td

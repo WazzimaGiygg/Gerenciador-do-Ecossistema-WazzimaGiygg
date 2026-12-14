@@ -121,7 +121,7 @@ service cloud.firestore {
         isValidId(data.projectId) &&
         data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100 &&
         data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
-        data.category in ['Sistema', 'Conteúdo', 'Correção', 'Estrutura', 'Outro'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
         data.published is bool &&
         isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
@@ -279,14 +279,37 @@ service cloud.firestore {
         data.selectedYear is number && data.selectedYear >= 2000 && data.selectedYear <= 2100 &&
         isValidId(data.projectId) &&
         data.categories is list &&
-        data.categories.size() <= 5 &&
-        data.categories.hasOnly(['Sistema', 'Conteúdo', 'Correção', 'Estrutura', 'Outro']) &&
-        (data.categories.size() == 0 || data.categories[0] is string) &&
+        data.categories.size() <= 12 &&
+        (data.categories.size() == 0 || (data.categories[0] is string && data.categories[0].size() >= 1 && data.categories[0].size() <= 40)) &&
         data.publishScope in ['all', 'published', 'drafts'] &&
         data.sortOrder in ['newest', 'oldest', 'project', 'code'] &&
         data.orientation in ['landscape', 'portrait'] &&
         data.includeSummaryBanner is bool &&
         data.publicPreset is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteCategory(data) {
+      return data.keys().hasAll([
+          'name', 'slug', 'description', 'color',
+          'sortOrder', 'published', 'isSystemDefault',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'slug', 'description', 'color',
+          'sortOrder', 'published', 'isSystemDefault',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 40 &&
+        data.slug.matches('^[a-z0-9_-]+$') &&
+        data.description is string && data.description.size() <= 200 &&
+        data.color in ['emerald', 'blue', 'rose', 'amber', 'violet', 'cyan', 'orange', 'slate'] &&
+        data.sortOrder is number && data.sortOrder >= 0 &&
+        data.published is bool &&
+        data.isSystemDefault is bool &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -607,6 +630,34 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isVerified() && isValidId(presetId) && isAdmin();
+    }
+
+    // Update categories: publicly readable when published == true; managed by verified admins
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidSiteCategory(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidSiteCategory(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'slug', 'description', 'color',
+          'sortOrder', 'published', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidId(categoryId) && isAdmin();
     }
   }
 }

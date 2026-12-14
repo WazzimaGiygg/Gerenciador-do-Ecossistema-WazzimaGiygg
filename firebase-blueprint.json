@@ -127,8 +127,9 @@
         },
         "category": {
           "type": "string",
-          "description": "Update classification.",
-          "enum": ["Sistema", "Conteúdo", "Correção", "Estrutura", "Outro"]
+          "description": "Update classification (default or custom category name).",
+          "minLength": 1,
+          "maxLength": 40
         },
         "published": {
           "type": "boolean",
@@ -585,8 +586,8 @@
         },
         "categories": {
           "type": "array",
-          "description": "Selected update categories (empty array includes all categories, max 5).",
-          "maxLength": 5
+          "description": "Selected update categories (empty array includes all categories, max 12).",
+          "maxLength": 12
         },
         "publishScope": {
           "type": "string",
@@ -648,6 +649,77 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SiteCategory": {
+      "title": "SiteCategory",
+      "description": "Managed update category with display color, description, ordering, and public visibility.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the category (e.g., Sistema, Segurança).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "slug": {
+          "type": "string",
+          "description": "Normalized URL-safe slug identifier.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short explanation of updates classified under this category.",
+          "maxLength": 200
+        },
+        "color": {
+          "type": "string",
+          "description": "Badge color token.",
+          "enum": ["emerald", "blue", "rose", "amber", "violet", "cyan", "orange", "slate"]
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order in category bars and dropdowns."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether public visitors can view and filter by this category."
+        },
+        "isSystemDefault": {
+          "type": "boolean",
+          "description": "Marks one of the 5 core system categories."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the administrator who created this category.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "description",
+        "color",
+        "sortOrder",
+        "published",
+        "isSystemDefault",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -694,6 +766,10 @@
     "/report_presets/{presetId}": {
       "schema": { "$ref": "#/entities/ReportPreset" },
       "description": "Saved PDF report presets synchronized in Firestore. Publicly readable when publicPreset == true; writable only by verified admins."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/SiteCategory" },
+      "description": "Dynamic and default update categories. Publicly readable when published == true; created, edited, and deleted by verified admins."
     }
   }
 }

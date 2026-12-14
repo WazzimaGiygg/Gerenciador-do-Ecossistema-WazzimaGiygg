@@ -31,6 +31,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Table2,
+  Tag,
   Users,
 } from 'lucide-react';
 import {
@@ -47,12 +48,13 @@ import {
   AdminInviteRecord,
   AdminTotpStatusRecord,
   BLUEPRINT_LIMITS,
+  CategoryColorToken,
   JsonFileRecord,
   ProjectRecord,
+  SiteCategoryRecord,
   SiteExtensionRecord,
   SiteSettingsRecord,
   SiteThemeId,
-  UPDATE_CATEGORIES,
   UpdateCategory,
   UpdateRecord,
   UsageLogRecord,
@@ -121,6 +123,15 @@ import {
   sanitizeTextForDisplay,
 } from './utils/securityHardening';
 import { AdminSettingsModal } from './components/AdminSettingsModal';
+import { CategoryManagerModal } from './components/CategoryManagerModal';
+import {
+  DEFAULT_CATEGORY_SEEDS,
+  getColorTheme,
+  normalizeCategorySlug,
+  ResolvedCategoryItem,
+  resolveMergedCategories,
+  VALID_CATEGORY_COLORS,
+} from './utils/siteCategories';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -183,6 +194,8 @@ export default function App() {
     tab: PrivacyModalTab;
   }>({ open: false, tab: 'anti-tracking' });
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [firestoreCategories, setFirestoreCategories] = useState<SiteCategoryRecord[]>([]);
   const [siteExtensions, setSiteExtensions] = useState<SiteExtensionRecord[]>([]);
   const [extensionsGateStatus, setExtensionsGateStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
@@ -550,7 +563,10 @@ export default function App() {
             projectId: String(data.projectId || ''),
             projectName: String(data.projectName || ''),
             description: String(data.description || ''),
-            category: (UPDATE_CATEGORIES.includes(data.category) ? data.category : 'Sistema') as UpdateCategory,
+            category:
+              String(data.category || 'Sistema')
+                .trim()
+                .slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema',
             published: Boolean(data.published),
             authorId: String(data.authorId || ''),
             authorName: String(data.authorName || ''),
@@ -724,6 +740,44 @@ export default function App() {
       unsubTotpStatus();
       unsubUsage();
     };
+  }, [authReady, isAdmin, captureFirestoreError]);
+
+  // 6. Real-time Categories listener
+  useEffect(() => {
+    if (!authReady) return;
+
+    const categoriesQuery = isAdmin
+      ? query(collection(db, 'categories'), limit(60))
+      : query(collection(db, 'categories'), where('published', '==', true), limit(60));
+
+    const unsubscribe = onSnapshot(
+      categoriesQuery,
+      (snapshot) => {
+        const next: SiteCategoryRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const rawColor = String(data.color || 'slate') as CategoryColorToken;
+          return {
+            id: d.id,
+            name: String(data.name || d.id),
+            slug: String(data.slug || d.id),
+            description: String(data.description || ''),
+            color: VALID_CATEGORY_COLORS.has(rawColor) ? rawColor : 'slate',
+            sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+            published: Boolean(data.published),
+            isSystemDefault: Boolean(data.isSystemDefault),
+            createdBy: String(data.createdBy || ''),
+            createdAt: data.createdAt || null,
+            updatedAt: data.updatedAt || null,
+          };
+        });
+        setFirestoreCategories(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'categories');
+      }
+    );
+
+    return unsubscribe;
   }, [authReady, isAdmin, captureFirestoreError]);
 
   // Auth actions
@@ -1308,6 +1362,124 @@ export default function App() {
       bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `site_settings/${GLOBAL_SETTINGS_DOC_ID}`);
+    }
+  };
+
+  const resolvedCategories = useMemo(
+    () => resolveMergedCategories(firestoreCategories, updates),
+    [firestoreCategories, updates]
+  );
+
+  const visibleCategories = useMemo(
+    () => resolvedCategories.filter((cat) => isAdmin || cat.published),
+    [resolvedCategories, isAdmin]
+  );
+
+  const categoryStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    const latestByCategory = new Map<string, UpdateRecord>();
+    for (const u of updates) {
+      const key = (u.category || '').trim().toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (!latestByCategory.has(key)) {
+        latestByCategory.set(key, u);
+      }
+    }
+    return { counts, latestByCategory };
+  }, [updates]);
+
+  const handleSaveCategory = async (payload: {
+    id?: string;
+    name: string;
+    slug: string;
+    description: string;
+    color: CategoryColorToken;
+    sortOrder: number;
+    published: boolean;
+    isSystemDefault: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    const cleanName = sanitizeTextForDisplay(payload.name, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX);
+    const cleanDesc = sanitizeTextForDisplay(payload.description, BLUEPRINT_LIMITS.CATEGORY_DESC_MAX);
+    const safeSlug = normalizeCategorySlug(payload.slug || cleanName);
+    const docId = payload.id && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(payload.id) ? payload.id : safeSlug;
+    const existingRecord = firestoreCategories.find((c) => c.id === docId);
+
+    try {
+      if (existingRecord) {
+        const patch = {
+          name: cleanName,
+          slug: safeSlug,
+          description: cleanDesc,
+          color: payload.color,
+          sortOrder: payload.sortOrder,
+          published: payload.published,
+          updatedAt: serverTimestamp(),
+        };
+        await updateDoc(doc(db, 'categories', docId), patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+      } else {
+        const newDoc = {
+          name: cleanName,
+          slug: safeSlug,
+          description: cleanDesc,
+          color: payload.color,
+          sortOrder: payload.sortOrder,
+          published: payload.published,
+          isSystemDefault: payload.isSystemDefault,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(doc(db, 'categories', docId), newDoc);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(newDoc) });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `categories/${docId}`);
+    }
+  };
+
+  const handleDeleteCategory = async (category: ResolvedCategoryItem) => {
+    if (!user || !isAdmin || !category.persistedInFirestore || category.isSystemDefault) return;
+    try {
+      await deleteDoc(doc(db, 'categories', category.id));
+      bumpTelemetry({ deletes: 1 });
+      if (categoryFilter.toLowerCase() === category.name.trim().toLowerCase()) {
+        setCategoryFilter('all');
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `categories/${category.id}`);
+    }
+  };
+
+  const handleSeedDefaultCategories = async () => {
+    if (!user || !isAdmin) return;
+    const batch = writeBatch(db);
+    let count = 0;
+    for (const seed of DEFAULT_CATEGORY_SEEDS) {
+      const exists = firestoreCategories.some((c) => c.id === seed.slug || c.slug === seed.slug);
+      if (!exists) {
+        batch.set(doc(db, 'categories', seed.slug), {
+          name: seed.name,
+          slug: seed.slug,
+          description: seed.description,
+          color: seed.color,
+          sortOrder: seed.sortOrder,
+          published: true,
+          isSystemDefault: true,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      }
+    }
+    if (count === 0) return;
+    try {
+      await batch.commit();
+      bumpTelemetry({ writes: count });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'categories/seed');
     }
   };
 
@@ -1937,6 +2109,14 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
                 <button
                   type="button"
+                  onClick={() => setCategoryModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Categorias
+                </button>
+                <button
+                  type="button"
                   onClick={() => setAdminModalOpen(true)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
                 >
@@ -2059,10 +2239,10 @@ export default function App() {
                     aria-label="Filtrar por categoria"
                     className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   >
-                    <option value="all">Todas as categorias</option>
-                    {UPDATE_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
+                    <option value="all">Todas as categorias ({updates.length})</option>
+                    {visibleCategories.map((cat) => (
+                      <option key={cat.slug} value={cat.name}>
+                        {cat.name} ({categoryStats.counts.get(cat.name.trim().toLowerCase()) || 0})
                       </option>
                     ))}
                   </select>
@@ -2115,6 +2295,14 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => setCategoryModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5" />
+                        Categorias
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setAdminModalOpen(true)}
                         className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -2143,10 +2331,54 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Interactive Site Categories Bar */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('all')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    categoryFilter === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>Todas</span>
+                  <span className="font-mono tabular-nums text-[11px] opacity-80">
+                    {updates.length}
+                  </span>
+                </button>
+                {visibleCategories.map((cat) => {
+                  const theme = getColorTheme(cat.color);
+                  const count = categoryStats.counts.get(cat.name.trim().toLowerCase()) || 0;
+                  const active = categoryFilter === cat.name;
+                  return (
+                    <button
+                      key={`bar-${cat.slug}`}
+                      type="button"
+                      onClick={() => setCategoryFilter(active ? 'all' : cat.name)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? theme.activeButtonClass
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${active ? 'bg-white' : theme.dotClass}`}
+                      />
+                      <span>{cat.name}</span>
+                      <span className="font-mono tabular-nums text-[11px] opacity-80">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Main Spreadsheet Component */}
               <SpreadsheetGrid
                 projects={projects}
                 updates={filteredUpdates}
+                categories={visibleCategories}
                 loading={dataLoading}
                 isAdmin={isAdmin}
                 isPrimaryAdmin={isPrimaryAdmin}
@@ -2358,6 +2590,75 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {/* Site Categories Directory Section */}
+            <section id="categorias" className="space-y-4 pt-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900">Categorias do Portal</h2>
+                  <p className="text-xs text-slate-500">
+                    Navegue pelas atualizações organizadas por categoria e acompanhe os registros mais recentes.
+                  </p>
+                </div>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer self-start sm:self-auto"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    Gerenciar Categorias
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {visibleCategories.map((cat) => {
+                  const theme = getColorTheme(cat.color);
+                  const key = cat.name.trim().toLowerCase();
+                  const count = categoryStats.counts.get(key) || 0;
+                  const latest = categoryStats.latestByCategory.get(key);
+                  const active = categoryFilter === cat.name;
+
+                  return (
+                    <button
+                      key={`dir-${cat.slug}`}
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter(active ? 'all' : cat.name);
+                        scrollToSection(sheetSectionRef);
+                      }}
+                      className={`text-left bg-white border rounded-xl p-3.5 transition-colors cursor-pointer space-y-2 ${
+                        active
+                          ? 'border-emerald-600 ring-1 ring-emerald-600'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border rounded ${theme.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
+                          {cat.name}
+                        </span>
+                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
+                          {count}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 line-clamp-2">
+                        {cat.description || 'Registros classificados nesta categoria.'}
+                      </p>
+                      <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                        <span>Último:</span>
+                        <span className="font-mono font-medium text-slate-800 truncate max-w-[120px]">
+                          {latest?.updateCode || '—'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           </>
         )}
       </main>
@@ -2427,10 +2728,22 @@ export default function App() {
         />
       )}
 
+      {isAdmin && categoryModalOpen && (
+        <CategoryManagerModal
+          categories={resolvedCategories}
+          updates={updates}
+          onSaveCategory={handleSaveCategory}
+          onDeleteCategory={handleDeleteCategory}
+          onSeedDefaults={handleSeedDefaultCategories}
+          onClose={() => setCategoryModalOpen(false)}
+        />
+      )}
+
       {pdfModalOpen && (
         <PdfExportModal
           projects={projects}
           updates={updates}
+          availableCategories={resolvedCategories}
           defaultProjectId={activeProjectId}
           defaultDateFilter={dateFilter}
           isAdmin={isAdmin}

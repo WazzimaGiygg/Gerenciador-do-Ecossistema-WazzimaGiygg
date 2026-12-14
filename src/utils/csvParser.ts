@@ -152,8 +152,8 @@ export function parseUpdatesCsv(rawText: string, defaultProjectName = 'Geral'): 
       projectName = (cells[0] || defaultProjectName).slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX);
       updateCode = cells[1] || '';
       description = cells[2] || '';
-      const rawCat = cells[3] as UpdateCategory | undefined;
-      if (rawCat && ['Sistema', 'Conteúdo', 'Correção', 'Estrutura', 'Outro'].includes(rawCat)) {
+      const rawCat = (cells[3] || '').trim().slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX);
+      if (rawCat) {
         category = rawCat;
       } else {
         category = inferCategory(description);

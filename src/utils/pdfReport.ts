@@ -361,7 +361,8 @@ function formatDateTimePt(date: Date): string {
 export function generateUpdatesPdfReport(
   updates: UpdateRecord[],
   projects: ProjectRecord[],
-  options: PdfReportFilterOptions
+  options: PdfReportFilterOptions,
+  knownCategories?: string[]
 ): { fileName: string; count: number } {
   const filtered = filterUpdatesForReport(updates, options);
   const periodLabel = formatReportPeriodLabel(options);
@@ -380,10 +381,17 @@ export function generateUpdatesPdfReport(
   const distinctProjects = new Set(filtered.map((u) => u.projectName)).size;
   const publishedCount = filtered.filter((u) => u.published).length;
   const draftCount = filtered.length - publishedCount;
-  const categorySummary = UPDATE_CATEGORIES.map((cat) => {
-    const c = filtered.filter((u) => u.category === cat).length;
-    return c > 0 ? `${cat}: ${c}` : null;
-  })
+  const allCats = Array.from(
+    new Set([
+      ...(knownCategories && knownCategories.length > 0 ? knownCategories : UPDATE_CATEGORIES),
+      ...filtered.map((u) => u.category).filter(Boolean),
+    ])
+  );
+  const categorySummary = allCats
+    .map((cat) => {
+      const c = filtered.filter((u) => u.category === cat).length;
+      return c > 0 ? `${cat}: ${c}` : null;
+    })
     .filter((v): v is string => Boolean(v))
     .join('  ·  ');
 

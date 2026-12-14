@@ -12,7 +12,8 @@
 6. **Strict Schema Enforcement**: Every write rejects unknown "ghost" fields via `hasAll()` + `hasOnly()` on creation and `affectedKeys().hasOnly()` on updates.
 7. **Extensions & Theme Governance**: `site_extensions` documents are readable publicly (`publicConfig == true`) so the portal loads synchronized extensions prior to rendering, while `create`, `update`, and `delete` are strictly restricted to the first/bootstrapped administrator (`pedrohenriquecardonaperes@gmail.com`).
 8. **Global Admin Settings Governance**: `site_settings` changes require verified admin + valid 2FA, and `strictSecurityMode` is immutable to non-bootstrapped admins.
-9. **Report Presets Governance**: `report_presets` documents may be read publicly only when `publicPreset == true`; creation, modification, and deletion are strictly restricted to verified admins, with bounded `categories` array (`<= 5` allowlisted enum items).
+9. **Report Presets Governance**: `report_presets` documents may be read publicly only when `publicPreset == true`; creation, modification, and deletion are strictly restricted to verified admins, with bounded `categories` array (`<= 12` string items).
+10. **Categories Governance**: `categories` documents may be read publicly only when `published == true`; creation, modification, and deletion are strictly restricted to verified admins, enforcing slug regex, color allowlist, and length limits.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Update Creation**: Anonymous visitor attempts `create` on `/updates/u1` with valid schema -> **PERMISSION_DENIED**.
@@ -27,4 +28,5 @@
 10. **Blanket Draft Scraping**: Non-admin user queries `/updates` without `where('published', '==', true)` -> **PERMISSION_DENIED**.
 11. **Admin Invite PII Scraping**: Non-admin user calls `list` on `/admin_invites` -> **PERMISSION_DENIED**.
 12. **Self-Privilege Escalation & Extension Hijack**: Non-admin attempts `create` on `/admin_invites/attacker@example.com`, OR secondary invited admin attempts `update` on `/site_extensions/site-themes` -> **PERMISSION_DENIED**.
-13. **Unauthorized Report Preset Injection**: Non-admin attempts `create` on `/report_presets/custom_1` or admin sends invalid `categories` array (`> 5` items or arbitrary category) -> **PERMISSION_DENIED**.
+13. **Unauthorized Report Preset Injection**: Non-admin attempts `create` on `/report_presets/custom_1` or admin sends oversized `categories` array (`> 12` items) -> **PERMISSION_DENIED**.
+14. **Unauthorized Category Injection / Invalid Color**: Non-admin attempts `create` on `/categories/seguranca` or admin supplies invalid `color` token -> **PERMISSION_DENIED**.

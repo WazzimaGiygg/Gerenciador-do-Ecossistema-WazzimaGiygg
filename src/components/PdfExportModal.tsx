@@ -49,10 +49,12 @@ import {
 import { DateFilterValue } from '../utils/dateFilter';
 import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { makeSafeDocId } from '../utils/csvParser';
+import { ResolvedCategoryItem } from '../utils/siteCategories';
 
 interface PdfExportModalProps {
   projects: ProjectRecord[];
   updates: UpdateRecord[];
+  availableCategories?: ResolvedCategoryItem[];
   defaultProjectId: string;
   defaultDateFilter?: DateFilterValue;
   isAdmin: boolean;
@@ -64,6 +66,7 @@ interface PdfExportModalProps {
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   projects,
   updates,
+  availableCategories,
   defaultProjectId,
   defaultDateFilter,
   isAdmin,
@@ -129,9 +132,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         const rows: ReportPresetRecord[] = snapshot.docs.map((d) => {
           const data = d.data();
           const rawCats = Array.isArray(data.categories) ? data.categories : [];
-          const validCats = rawCats.filter((c): c is UpdateCategory =>
-            UPDATE_CATEGORIES.includes(c as UpdateCategory)
-          );
+          const validCats = rawCats
+            .map((c) => String(c || '').trim())
+            .filter((c): c is UpdateCategory => c.length > 0);
           return {
             id: d.id,
             name: String(data.name || d.id),
@@ -166,6 +169,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
     return unsubscribe;
   }, [isAdmin, now, onRecordTelemetry]);
+
+  const categoryOptions = useMemo(() => {
+    if (availableCategories && availableCategories.length > 0) {
+      return availableCategories.filter((c) => isAdmin || c.published).map((c) => c.name);
+    }
+    return UPDATE_CATEGORIES;
+  }, [availableCategories, isAdmin]);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>([now.getFullYear()]);
@@ -335,7 +345,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setStatusMessage(null);
     try {
       const targetOptions = overrideOptions || filterOptions;
-      const result = generateUpdatesPdfReport(updates, projects, targetOptions);
+      const result = generateUpdatesPdfReport(updates, projects, targetOptions, categoryOptions);
       setStatusMessage(`PDF "${result.fileName}" gerado com ${result.count} registro(s).`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Erro ao gerar arquivo PDF.');
@@ -808,7 +818,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   >
                     Todas
                   </button>
-                  {UPDATE_CATEGORIES.map((cat) => {
+                  {categoryOptions.map((cat) => {
                     const active = categories.includes(cat);
                     return (
                       <button

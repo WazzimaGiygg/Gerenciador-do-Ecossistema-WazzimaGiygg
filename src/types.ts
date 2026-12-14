@@ -1,14 +1,16 @@
 import { Timestamp } from 'firebase/firestore';
 
-export type UpdateCategory = 'Sistema' | 'Conteúdo' | 'Correção' | 'Estrutura' | 'Outro';
+export type UpdateCategory = string;
 
-export const UPDATE_CATEGORIES: UpdateCategory[] = [
+export const DEFAULT_UPDATE_CATEGORIES = [
   'Sistema',
   'Conteúdo',
   'Correção',
   'Estrutura',
   'Outro',
-];
+] as const;
+
+export const UPDATE_CATEGORIES: string[] = [...DEFAULT_UPDATE_CATEGORIES];
 
 // Synchronized verbatim with firebase-blueprint.json
 export const BLUEPRINT_LIMITS = {
@@ -43,6 +45,10 @@ export const BLUEPRINT_LIMITS = {
   PRESET_NAME_MAX: 80,
   PRESET_DESC_MAX: 240,
   PRESET_TITLE_MAX: 120,
+  CATEGORY_NAME_MIN: 1,
+  CATEGORY_NAME_MAX: 40,
+  CATEGORY_SLUG_PATTERN: /^[a-z0-9_-]+$/,
+  CATEGORY_DESC_MAX: 200,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -173,6 +179,30 @@ export interface ReportPresetRecord {
   orientation: ReportOrientation;
   includeSummaryBanner: boolean;
   publicPreset: boolean;
+  createdBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type CategoryColorToken =
+  | 'emerald'
+  | 'blue'
+  | 'rose'
+  | 'amber'
+  | 'violet'
+  | 'cyan'
+  | 'orange'
+  | 'slate';
+
+export interface SiteCategoryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  color: CategoryColorToken;
+  sortOrder: number;
+  published: boolean;
+  isSystemDefault: boolean;
   createdBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
