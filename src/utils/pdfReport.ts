@@ -12,6 +12,8 @@ import {
   UpdateRecord,
 } from '../types';
 
+import { ResolvedCategoryItem } from './siteCategories';
+
 export type PdfReportPeriodMode = ReportPeriodMode;
 
 export interface PdfReportFilterOptions {
@@ -21,6 +23,8 @@ export interface PdfReportFilterOptions {
   selectedYear: number; // YYYY
   projectId: string; // 'all' or project ID
   categories: UpdateCategory[]; // empty = all categories
+  presets?: string[]; // empty = all presets
+  includePresetColumn?: boolean;
   publishScope: ReportPublishScope;
   sortOrder: ReportSortOrder;
   orientation: ReportOrientation;
@@ -35,7 +39,7 @@ export interface ReportPresetResolutionContext {
   activeProjectId: string;
 }
 
-export type ReportPresetGroup = 'period' | 'category' | 'audit';
+export type ReportPresetGroup = 'period' | 'category' | 'preset' | 'audit';
 
 export interface BuiltinReportPreset {
   id: string;
@@ -460,6 +464,8 @@ export function resolveSavedPresetOptions(
     selectedYear: preset.selectedYear || ctx.currentYear,
     projectId: preset.projectId || 'all',
     categories: Array.isArray(preset.categories) ? preset.categories : [],
+    presets: Array.isArray(preset.presets) ? preset.presets : [],
+    includePresetColumn: preset.includePresetColumn !== false,
     publishScope: preset.publishScope || 'all',
     sortOrder: preset.sortOrder || 'newest',
     orientation: preset.orientation || 'landscape',
@@ -489,13 +495,30 @@ export function filterUpdatesForReport(
   const startOfLast30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29, 0, 0, 0, 0);
   const startOfLast90 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 89, 0, 0, 0, 0);
 
+  const selectedCatsLower = new Set(
+    (options.categories || []).map((c) => c.trim().toLowerCase()).filter(Boolean)
+  );
+  const selectedPresetsLower = new Set(
+    (options.presets || []).map((p) => p.trim().toLowerCase()).filter(Boolean)
+  );
+
   const matched = updates.filter((entry) => {
     if (options.projectId !== 'all' && entry.projectId !== options.projectId) {
       return false;
     }
 
-    if (options.categories.length > 0 && !options.categories.includes(entry.category)) {
-      return false;
+    if (selectedCatsLower.size > 0) {
+      const entryCat = (entry.category || '').trim().toLowerCase();
+      if (!selectedCatsLower.has(entryCat)) {
+        return false;
+      }
+    }
+
+    if (selectedPresetsLower.size > 0) {
+      const entryPreset = (entry.preset || '').trim().toLowerCase();
+      if (!entryPreset || !selectedPresetsLower.has(entryPreset)) {
+        return false;
+      }
     }
 
     if (options.publishScope === 'published' && !entry.published) {
@@ -577,26 +600,30 @@ function buildReportFileName(options: PdfReportFilterOptions): string {
     options.categories.length === 1
       ? `-${options.categories[0].toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '')}`
       : '';
+  const presetSlug =
+    options.presets && options.presets.length === 1
+      ? `-${options.presets[0].toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '').slice(0, 20)}`
+      : '';
   if (options.periodMode === 'day') {
-    return `relatorio-updates-${options.selectedDay || 'dia'}${catSlug}.pdf`;
+    return `relatorio-updates-${options.selectedDay || 'dia'}${catSlug}${presetSlug}.pdf`;
   }
   if (options.periodMode === 'last7days') {
-    return `relatorio-updates-7dias${catSlug}.pdf`;
+    return `relatorio-updates-7dias${catSlug}${presetSlug}.pdf`;
   }
   if (options.periodMode === 'last30days') {
-    return `relatorio-updates-30dias${catSlug}.pdf`;
+    return `relatorio-updates-30dias${catSlug}${presetSlug}.pdf`;
   }
   if (options.periodMode === 'last90days') {
-    return `relatorio-updates-90dias${catSlug}.pdf`;
+    return `relatorio-updates-90dias${catSlug}${presetSlug}.pdf`;
   }
   if (options.periodMode === 'month') {
     const mm = String(options.selectedMonth).padStart(2, '0');
-    return `relatorio-updates-${options.selectedYear}-${mm}${catSlug}.pdf`;
+    return `relatorio-updates-${options.selectedYear}-${mm}${catSlug}${presetSlug}.pdf`;
   }
   if (options.periodMode === 'year') {
-    return `relatorio-updates-${options.selectedYear}${catSlug}.pdf`;
+    return `relatorio-updates-${options.selectedYear}${catSlug}${presetSlug}.pdf`;
   }
-  return `relatorio-updates-completo${catSlug}.pdf`;
+  return `relatorio-updates-completo${catSlug}${presetSlug}.pdf`;
 }
 
 function formatDateTimePt(date: Date): string {
@@ -609,11 +636,23 @@ function formatDateTimePt(date: Date): string {
   }).format(date);
 }
 
+const PDF_CATEGORY_RGB: Record<string, [number, number, number]> = {
+  emerald: [6, 95, 70],
+  blue: [30, 64, 175],
+  rose: [159, 18, 57],
+  amber: [146, 64, 14],
+  violet: [91, 33, 182],
+  cyan: [21, 94, 117],
+  orange: [154, 52, 18],
+  slate: [51, 65, 85],
+};
+
 export function generateUpdatesPdfReport(
   updates: UpdateRecord[],
   projects: ProjectRecord[],
   options: PdfReportFilterOptions,
-  knownCategories?: string[]
+  knownCategories?: string[],
+  resolvedCategoryItems?: ResolvedCategoryItem[]
 ): { fileName: string; count: number } {
   const filtered = filterUpdatesForReport(updates, options);
   const periodLabel = formatReportPeriodLabel(options);
@@ -622,6 +661,8 @@ export function generateUpdatesPdfReport(
   const projectLabel = projectObj ? `${projectObj.name} (${projectObj.prefix})` : 'Todos os projetos';
   const categoryScopeLabel =
     options.categories.length > 0 ? options.categories.join(', ') : 'Todas as categorias';
+  const presetScopeLabel =
+    options.presets && options.presets.length > 0 ? options.presets.join(', ') : '';
   const publishLabel =
     options.publishScope === 'published'
       ? 'Publicados'
@@ -640,11 +681,35 @@ export function generateUpdatesPdfReport(
   );
   const categorySummary = allCats
     .map((cat) => {
-      const c = filtered.filter((u) => u.category === cat).length;
+      const c = filtered.filter((u) => u.category.trim().toLowerCase() === cat.trim().toLowerCase()).length;
       return c > 0 ? `${cat}: ${c}` : null;
     })
     .filter((v): v is string => Boolean(v))
     .join('  ·  ');
+
+  const presetCounts = new Map<string, number>();
+  for (const item of filtered) {
+    const pName = (item.preset || '').trim();
+    if (pName) {
+      presetCounts.set(pName, (presetCounts.get(pName) || 0) + 1);
+    }
+  }
+  const presetSummary = Array.from(presetCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name}: ${count}`)
+    .join('  ·  ');
+
+  const showPresetColumn =
+    options.includePresetColumn !== false &&
+    (presetCounts.size > 0 || Boolean(options.presets && options.presets.length > 0));
+
+  const categoryRgbMap = new Map<string, [number, number, number]>();
+  if (resolvedCategoryItems) {
+    for (const item of resolvedCategoryItems) {
+      const rgb = PDF_CATEGORY_RGB[item.color] || PDF_CATEGORY_RGB.slate;
+      categoryRgbMap.set(item.name.trim().toLowerCase(), rgb);
+    }
+  }
 
   const doc = new jsPDF({
     orientation: options.orientation,
@@ -655,11 +720,12 @@ export function generateUpdatesPdfReport(
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 14;
+  const maxContentWidth = pageWidth - marginX * 2;
   const isPortrait = options.orientation === 'portrait';
 
   // Header
   doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(0, 0, pageWidth, 29, 'F');
+  doc.rect(0, 0, pageWidth, 31, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
@@ -668,19 +734,19 @@ export function generateUpdatesPdfReport(
   doc.text(headerTitle, marginX, 11.5);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(isPortrait ? 8.2 : 9.2);
+  doc.setFontSize(isPortrait ? 8 : 9);
   doc.setTextColor(203, 213, 225); // slate-300
-  doc.text(
-    `Período: ${periodLabel}  |  Projeto: ${projectLabel}  |  Categorias: ${categoryScopeLabel}`,
-    marginX,
-    18.5
-  );
-  doc.setFontSize(8);
+  const filterMeta = `Período: ${periodLabel}  |  Projeto: ${projectLabel}  |  Categorias: ${categoryScopeLabel}`;
+  doc.text(filterMeta.slice(0, isPortrait ? 92 : 138), marginX, 18.5);
+  doc.setFontSize(7.8);
   doc.setTextColor(148, 163, 184);
-  doc.text(`Escopo: ${publishLabel}`, marginX, 24);
+  const scopeMeta = presetScopeLabel
+    ? `Escopo: ${publishLabel}  |  Pré-definições: ${presetScopeLabel}`
+    : `Escopo: ${publishLabel}`;
+  doc.text(scopeMeta.slice(0, isPortrait ? 98 : 148), marginX, 24.5);
 
   const generatedLabel = `Gerado em ${formatDateTimePt(new Date())}`;
-  doc.setFontSize(isPortrait ? 8.2 : 9);
+  doc.setFontSize(isPortrait ? 8 : 8.8);
   doc.setTextColor(203, 213, 225);
   doc.text(generatedLabel, pageWidth - marginX, 11.5, { align: 'right' });
   doc.text(
@@ -690,41 +756,114 @@ export function generateUpdatesPdfReport(
     { align: 'right' }
   );
 
-  let tableStartY = 34;
+  let tableStartY = 36;
 
   if (options.includeSummaryBanner) {
     doc.setTextColor(51, 65, 85); // slate-700
-    doc.setFontSize(8.4);
-    const summaryLine = categorySummary
-      ? `Distribuição: ${categorySummary}   |   Publicados: ${publishedCount} · Rascunhos: ${draftCount}`
+    doc.setFontSize(8.2);
+    const baseSummary = categorySummary
+      ? `Categorias: ${categorySummary}   |   Publicados: ${publishedCount} · Rascunhos: ${draftCount}`
       : 'Nenhum registro encontrado para os filtros desta pré-definição.';
-    doc.text(summaryLine, marginX, 35.5);
-    tableStartY = 40;
+    const wrappedBase = doc.splitTextToSize(baseSummary, maxContentWidth) as string[];
+    doc.text(wrappedBase, marginX, 36.5);
+    let nextY = 36.5 + wrappedBase.length * 4.2;
+
+    if (presetSummary) {
+      doc.setFontSize(7.8);
+      doc.setTextColor(71, 85, 105);
+      const wrappedPresets = doc.splitTextToSize(
+        `Pré-definições aplicadas: ${presetSummary}`,
+        maxContentWidth
+      ) as string[];
+      doc.text(wrappedPresets, marginX, nextY + 0.5);
+      nextY += wrappedPresets.length * 4 + 1;
+    }
+    tableStartY = nextY + 2;
   }
 
-  const rows = filtered.map((u, idx) => [
-    String(idx + 1),
-    u.updateCode,
-    u.projectName,
-    u.description,
-    u.category,
-    u.published ? 'Publicado' : 'Rascunho',
-    formatDateTimePt(getUpdateDate(u)),
-  ]);
+  const headRow = showPresetColumn
+    ? [['#', 'ID Update', 'Projeto / Aba', 'Descrição', 'Categoria', 'Pré-definição', 'Status', 'Registrado em']]
+    : [['#', 'ID Update', 'Projeto / Aba', 'Descrição', 'Categoria', 'Status', 'Registrado em']];
+
+  const rows = filtered.map((u, idx) =>
+    showPresetColumn
+      ? [
+          String(idx + 1),
+          u.updateCode,
+          u.projectName,
+          u.description,
+          u.category,
+          u.preset?.trim() || '—',
+          u.published ? 'Publicado' : 'Rascunho',
+          formatDateTimePt(getUpdateDate(u)),
+        ]
+      : [
+          String(idx + 1),
+          u.updateCode,
+          u.projectName,
+          u.description,
+          u.category,
+          u.published ? 'Publicado' : 'Rascunho',
+          formatDateTimePt(getUpdateDate(u)),
+        ]
+  );
+
+  const emptyRow = showPresetColumn
+    ? [['—', '—', '—', 'Nenhum update encontrado para esta pré-definição.', '—', '—', '—', '—']]
+    : [['—', '—', '—', 'Nenhum update encontrado para esta pré-definição.', '—', '—', '—']];
+
+  const columnStyles: Record<number, Record<string, unknown>> = showPresetColumn
+    ? isPortrait
+      ? {
+          0: { cellWidth: 7, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
+          1: { cellWidth: 26, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
+          2: { cellWidth: 26, fontStyle: 'bold' },
+          3: { cellWidth: 'auto' },
+          4: { cellWidth: 18, fontStyle: 'bold' },
+          5: { cellWidth: 23, textColor: [71, 85, 105] },
+          6: { cellWidth: 16 },
+          7: { cellWidth: 24, font: 'courier' },
+        }
+      : {
+          0: { cellWidth: 9, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
+          1: { cellWidth: 35, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
+          2: { cellWidth: 38, fontStyle: 'bold' },
+          3: { cellWidth: 'auto' },
+          4: { cellWidth: 23, fontStyle: 'bold' },
+          5: { cellWidth: 30, textColor: [71, 85, 105] },
+          6: { cellWidth: 20 },
+          7: { cellWidth: 29, font: 'courier' },
+        }
+    : isPortrait
+    ? {
+        0: { cellWidth: 8, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
+        1: { cellWidth: 29, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
+        2: { cellWidth: 30, fontStyle: 'bold' },
+        3: { cellWidth: 'auto' },
+        4: { cellWidth: 19, fontStyle: 'bold' },
+        5: { cellWidth: 18 },
+        6: { cellWidth: 26, font: 'courier' },
+      }
+    : {
+        0: { cellWidth: 10, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
+        1: { cellWidth: 38, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
+        2: { cellWidth: 44, fontStyle: 'bold' },
+        3: { cellWidth: 'auto' },
+        4: { cellWidth: 23, fontStyle: 'bold' },
+        5: { cellWidth: 22 },
+        6: { cellWidth: 33, font: 'courier' },
+      };
 
   autoTable(doc, {
     startY: tableStartY,
     margin: { left: marginX, right: marginX, bottom: 16 },
-    head: [['#', 'ID Update', 'Projeto / Aba', 'Descrição', 'Categoria', 'Status', 'Registrado em']],
-    body:
-      rows.length > 0
-        ? rows
-        : [['—', '—', '—', 'Nenhum update encontrado para esta pré-definição.', '—', '—', '—']],
+    head: headRow,
+    body: rows.length > 0 ? rows : emptyRow,
     theme: 'grid',
     styles: {
       font: 'helvetica',
-      fontSize: isPortrait ? 7.4 : 8.2,
-      cellPadding: isPortrait ? 2 : 2.5,
+      fontSize: isPortrait ? 7.2 : 8.1,
+      cellPadding: isPortrait ? 1.9 : 2.4,
       textColor: [15, 23, 42],
       lineColor: [226, 232, 240],
       lineWidth: 0.2,
@@ -735,30 +874,21 @@ export function generateUpdatesPdfReport(
       fillColor: [4, 120, 87], // emerald-700
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: isPortrait ? 7.6 : 8.5,
+      fontSize: isPortrait ? 7.4 : 8.3,
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
     },
-    columnStyles: isPortrait
-      ? {
-          0: { cellWidth: 8, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
-          1: { cellWidth: 29, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
-          2: { cellWidth: 30, fontStyle: 'bold' },
-          3: { cellWidth: 'auto' },
-          4: { cellWidth: 19 },
-          5: { cellWidth: 18 },
-          6: { cellWidth: 26, font: 'courier' },
+    columnStyles,
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 4) {
+        const rawCat = String(data.cell.raw || '').trim().toLowerCase();
+        const rgb = categoryRgbMap.get(rawCat);
+        if (rgb) {
+          data.cell.styles.textColor = rgb;
         }
-      : {
-          0: { cellWidth: 10, halign: 'right', font: 'courier', textColor: [100, 116, 139] },
-          1: { cellWidth: 38, font: 'courier', fontStyle: 'bold', textColor: [6, 95, 70] },
-          2: { cellWidth: 44, fontStyle: 'bold' },
-          3: { cellWidth: 'auto' },
-          4: { cellWidth: 23 },
-          5: { cellWidth: 22 },
-          6: { cellWidth: 33, font: 'courier' },
-        },
+      }
+    },
     didDrawPage: (data) => {
       const totalPages = doc.getNumberOfPages();
       doc.setFontSize(8);

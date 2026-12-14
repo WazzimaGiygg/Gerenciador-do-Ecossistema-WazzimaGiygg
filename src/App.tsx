@@ -2891,10 +2891,13 @@ export default function App() {
           projects={projects}
           updates={updates}
           availableCategories={resolvedCategories}
+          availableUpdatePresets={resolvedUpdatePresets}
           defaultProjectId={activeProjectId}
+          defaultCategoryFilter={categoryFilter}
           defaultDateFilter={dateFilter}
           isAdmin={isAdmin}
           userUid={user?.uid || null}
+          onQuickCreateCategory={handleQuickCreateCategory}
           onRecordTelemetry={bumpTelemetry}
           onClose={() => setPdfModalOpen(false)}
         />

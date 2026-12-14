@@ -195,6 +195,8 @@ export interface ReportPresetRecord {
   selectedYear: number;
   projectId: string;
   categories: UpdateCategory[];
+  presets?: string[];
+  includePresetColumn?: boolean;
   publishScope: ReportPublishScope;
   sortOrder: ReportSortOrder;
   orientation: ReportOrientation;

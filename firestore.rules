@@ -266,7 +266,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'name', 'description', 'reportTitle', 'periodMode',
           'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
-          'categories', 'publishScope', 'sortOrder', 'orientation',
+          'categories', 'presets', 'includePresetColumn',
+          'publishScope', 'sortOrder', 'orientation',
           'includeSummaryBanner', 'publicPreset', 'createdBy',
           'createdAt', 'updatedAt'
         ]) &&
@@ -282,6 +283,12 @@ service cloud.firestore {
         data.categories is list &&
         data.categories.size() <= 12 &&
         (data.categories.size() == 0 || (data.categories[0] is string && data.categories[0].size() >= 1 && data.categories[0].size() <= 40)) &&
+        (!('presets' in data) || (
+          data.presets is list &&
+          data.presets.size() <= 12 &&
+          (data.presets.size() == 0 || (data.presets[0] is string && data.presets[0].size() >= 1 && data.presets[0].size() <= 80))
+        )) &&
+        (!('includePresetColumn' in data) || data.includePresetColumn is bool) &&
         data.publishScope in ['all', 'published', 'drafts'] &&
         data.sortOrder in ['newest', 'oldest', 'project', 'code'] &&
         data.orientation in ['landscape', 'portrait'] &&
@@ -644,7 +651,8 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'description', 'reportTitle', 'periodMode',
           'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
-          'categories', 'publishScope', 'sortOrder', 'orientation',
+          'categories', 'presets', 'includePresetColumn',
+          'publishScope', 'sortOrder', 'orientation',
           'includeSummaryBanner', 'publicPreset', 'updatedAt'
         ]) &&
         isAdmin();

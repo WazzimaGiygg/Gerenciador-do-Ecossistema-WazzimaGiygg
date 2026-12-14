@@ -6,8 +6,10 @@ import {
   Download,
   FileText,
   Layers,
+  Pencil,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,11 +22,13 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   BLUEPRINT_LIMITS,
+  CategoryColorToken,
   DEFAULT_UPDATE_CATEGORIES,
   ProjectRecord,
   ReportOrientation,
@@ -53,16 +57,29 @@ import {
 import { DateFilterValue } from '../utils/dateFilter';
 import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { makeSafeDocId } from '../utils/csvParser';
-import { ResolvedCategoryItem } from '../utils/siteCategories';
+import {
+  CATEGORY_COLOR_PALETTE,
+  getCategoryThemeForName,
+  ResolvedCategoryItem,
+} from '../utils/siteCategories';
+import { ResolvedUpdatePreset } from '../utils/updatePresets';
 
 interface PdfExportModalProps {
   projects: ProjectRecord[];
   updates: UpdateRecord[];
   availableCategories?: ResolvedCategoryItem[];
+  availableUpdatePresets?: ResolvedUpdatePreset[];
   defaultProjectId: string;
+  defaultCategoryFilter?: string;
   defaultDateFilter?: DateFilterValue;
   isAdmin: boolean;
   userUid: string | null;
+  onQuickCreateCategory?: (payload: {
+    name: string;
+    color: CategoryColorToken;
+    description?: string;
+    published?: boolean;
+  }) => Promise<void>;
   onRecordTelemetry?: (delta: { reads?: number; writes?: number; deletes?: number; realtimePushes?: number }) => void;
   onClose: () => void;
 }
@@ -71,10 +88,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   projects,
   updates,
   availableCategories,
+  availableUpdatePresets = [],
   defaultProjectId,
+  defaultCategoryFilter,
   defaultDateFilter,
   isAdmin,
   userUid,
+  onQuickCreateCategory,
   onRecordTelemetry,
   onClose,
 }) => {
@@ -101,7 +121,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       : now.getFullYear()
   );
   const [projectId, setProjectId] = useState<string>(defaultProjectId || 'all');
-  const [categories, setCategories] = useState<UpdateCategory[]>([]);
+  const [categories, setCategories] = useState<UpdateCategory[]>(() =>
+    defaultCategoryFilter && defaultCategoryFilter !== 'all' ? [defaultCategoryFilter] : []
+  );
+  const [selectedUpdatePresets, setSelectedUpdatePresets] = useState<string[]>([]);
+  const [includePresetColumn, setIncludePresetColumn] = useState<boolean>(true);
   const [publishScope, setPublishScope] = useState<ReportPublishScope>(
     isAdmin ? 'all' : 'published'
   );
@@ -113,10 +137,18 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const [presetGroupFilter, setPresetGroupFilter] = useState<'all' | ReportPresetGroup>('all');
   const [presetSearch, setPresetSearch] = useState<string>('');
 
+  // Inline quick category creator state
+  const [showQuickCatForm, setShowQuickCatForm] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [quickCatColor, setQuickCatColor] = useState<CategoryColorToken>('blue');
+  const [savingQuickCat, setSavingQuickCat] = useState(false);
+  const [quickCatError, setQuickCatError] = useState<string | null>(null);
+
   // Firebase custom presets state
   const [savedPresets, setSavedPresets] = useState<ReportPresetRecord[]>([]);
   const [presetsLoading, setPresetsLoading] = useState<boolean>(true);
   const [showSaveForm, setShowSaveForm] = useState<boolean>(false);
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState<string>('');
   const [presetDesc, setPresetDesc] = useState<string>('');
   const [presetPublic, setPresetPublic] = useState<boolean>(true);
@@ -141,6 +173,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           const validCats = rawCats
             .map((c) => String(c || '').trim())
             .filter((c): c is UpdateCategory => c.length > 0);
+          const rawPresets = Array.isArray(data.presets) ? data.presets : [];
+          const validPresets = rawPresets
+            .map((p) => String(p || '').trim())
+            .filter((p) => p.length > 0);
           return {
             id: d.id,
             name: String(data.name || d.id),
@@ -152,6 +188,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             selectedYear: Number(data.selectedYear || now.getFullYear()),
             projectId: String(data.projectId || 'all'),
             categories: validCats,
+            presets: validPresets,
+            includePresetColumn: data.includePresetColumn !== false,
             publishScope: (data.publishScope || 'published') as ReportPublishScope,
             sortOrder: (data.sortOrder || 'newest') as ReportSortOrder,
             orientation: (data.orientation || 'landscape') as ReportOrientation,
@@ -182,6 +220,18 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     }
     return UPDATE_CATEGORIES;
   }, [availableCategories, isAdmin]);
+
+  const usedUpdatePresetNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const u of updates) {
+      const p = (u.preset || '').trim();
+      if (p) names.add(p);
+    }
+    for (const p of availableUpdatePresets) {
+      if (p.name.trim()) names.add(p.name.trim());
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [updates, availableUpdatePresets]);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>([now.getFullYear()]);
@@ -218,7 +268,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           selectedYear: ctx.currentYear,
           projectId: 'all',
           categories: [catName],
-          publishScope: 'published',
+          presets: [],
+          includePresetColumn: true,
+          publishScope: isAdmin ? 'all' : 'published',
           sortOrder: 'newest',
           orientation: 'landscape',
           includeSummaryBanner: true,
@@ -226,8 +278,33 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         }),
       }));
 
-    return [...base, ...dynamicCategoryPresets];
-  }, [isAdmin, categoryOptions]);
+    const activePresetTags = Array.from(
+      new Set(updates.map((u) => (u.preset || '').trim()).filter(Boolean))
+    );
+    const dynamicUpdatePresetReports: BuiltinReportPreset[] = activePresetTags.map((tagName) => ({
+      id: `builtin_updpreset_${makeSafeDocId(tagName)}`,
+      name: `Update: ${tagName}`,
+      description: `Todos os updates marcados com a pré-definição "${tagName}".`,
+      group: 'preset' as const,
+      resolveOptions: (ctx) => ({
+        periodMode: 'all',
+        selectedDay: ctx.todayIso,
+        selectedMonth: ctx.currentMonth,
+        selectedYear: ctx.currentYear,
+        projectId: 'all',
+        categories: [],
+        presets: [tagName],
+        includePresetColumn: true,
+        publishScope: isAdmin ? 'all' : 'published',
+        sortOrder: 'newest',
+        orientation: 'landscape',
+        includeSummaryBanner: true,
+        reportTitle: `Relatório por Pré-definição: ${tagName}`,
+      }),
+    }));
+
+    return [...base, ...dynamicCategoryPresets, ...dynamicUpdatePresetReports];
+  }, [isAdmin, categoryOptions, updates]);
 
   const visibleBuiltinPresets = useMemo(() => {
     const q = presetSearch.trim().toLowerCase();
@@ -251,6 +328,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       selectedYear,
       projectId,
       categories,
+      presets: selectedUpdatePresets,
+      includePresetColumn,
       publishScope,
       sortOrder,
       orientation,
@@ -264,6 +343,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       selectedYear,
       projectId,
       categories,
+      selectedUpdatePresets,
+      includePresetColumn,
       publishScope,
       sortOrder,
       orientation,
@@ -272,10 +353,48 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     ]
   );
 
+  // Updates matching current period/project/visibility (ignoring category/preset chips) for live chip counts
+  const scopeBaseUpdates = useMemo(
+    () =>
+      filterUpdatesForReport(updates, {
+        ...filterOptions,
+        categories: [],
+        presets: [],
+      }),
+    [updates, filterOptions]
+  );
+
+  const categoryChipCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const u of scopeBaseUpdates) {
+      const k = (u.category || '').trim().toLowerCase();
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return map;
+  }, [scopeBaseUpdates]);
+
+  const presetChipCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const u of scopeBaseUpdates) {
+      const p = (u.preset || '').trim().toLowerCase();
+      if (p) map.set(p, (map.get(p) || 0) + 1);
+    }
+    return map;
+  }, [scopeBaseUpdates]);
+
   const matchingUpdates = useMemo(
     () => filterUpdatesForReport(updates, filterOptions),
     [updates, filterOptions]
   );
+
+  const previewCategoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const u of matchingUpdates) {
+      const k = u.category.trim();
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [matchingUpdates]);
 
   const periodLabel = useMemo(() => formatReportPeriodLabel(filterOptions), [filterOptions]);
 
@@ -290,6 +409,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         : 'all';
     setProjectId(validProject);
     setCategories(opts.categories);
+    setSelectedUpdatePresets(opts.presets || []);
+    setIncludePresetColumn(opts.includePresetColumn !== false);
     setPublishScope(!isAdmin && opts.publishScope === 'drafts' ? 'published' : opts.publishScope);
     setSortOrder(opts.sortOrder);
     setOrientation(opts.orientation);
@@ -306,6 +427,57 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setCategories((prev) =>
       prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
     );
+  };
+
+  const handleToggleUpdatePreset = (presetLabel: string) => {
+    setActivePresetId(null);
+    setStatusMessage(null);
+    setSelectedUpdatePresets((prev) =>
+      prev.includes(presetLabel)
+        ? prev.filter((item) => item !== presetLabel)
+        : [...prev, presetLabel]
+    );
+  };
+
+  const handleCreateQuickCategoryInExport = async () => {
+    if (!onQuickCreateCategory) return;
+    setQuickCatError(null);
+    const cleanName = quickCatName.trim();
+    if (
+      cleanName.length < BLUEPRINT_LIMITS.CATEGORY_NAME_MIN ||
+      cleanName.length > BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+    ) {
+      setQuickCatError('O nome da categoria deve ter entre 1 e 40 caracteres.');
+      return;
+    }
+
+    setSavingQuickCat(true);
+    try {
+      await onQuickCreateCategory({
+        name: cleanName,
+        color: quickCatColor,
+        published: true,
+      });
+      setCategories((prev) => (prev.includes(cleanName) ? prev : [...prev, cleanName]));
+      setQuickCatName('');
+      setShowQuickCatForm(false);
+      setStatusMessage(`Categoria "${cleanName}" criada e selecionada no filtro do PDF.`);
+    } catch (err) {
+      setQuickCatError(err instanceof Error ? err.message : 'Erro ao criar categoria.');
+    } finally {
+      setSavingQuickCat(false);
+    }
+  };
+
+  const handleStartEditSavedPreset = (preset: ReportPresetRecord) => {
+    const resolved = resolveSavedPresetOptions(preset, presetContext);
+    applyFilterOptions(resolved, preset.id, preset.name);
+    setEditingPresetId(preset.id);
+    setPresetName(preset.name);
+    setPresetDesc(preset.description);
+    setPresetPublic(preset.publicPreset);
+    setShowSaveForm(true);
+    setPresetError(null);
   };
 
   const handleSaveCustomPreset = async (e: React.FormEvent) => {
@@ -328,8 +500,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         ? projectId
         : 'all';
 
-    const presetDocId = `preset_${makeSafeDocId(cleanName).slice(0, 40)}_${Date.now().toString(36)}`;
-    const payload = {
+    const sharedFields = {
       name: cleanName,
       description: cleanDesc,
       reportTitle: cleanTitle,
@@ -338,32 +509,49 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       selectedMonth: Math.min(12, Math.max(1, Number(selectedMonth) || 1)),
       selectedYear: Math.min(2100, Math.max(2000, Number(selectedYear) || now.getFullYear())),
       projectId: safeProjectId,
-      categories: categories.slice(0, 5),
+      categories: categories.slice(0, 12),
+      presets: selectedUpdatePresets.slice(0, 12),
+      includePresetColumn,
       publishScope,
       sortOrder,
       orientation,
       includeSummaryBanner,
       publicPreset: presetPublic,
-      createdBy: userUid,
-      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
     setSavingPreset(true);
     setPresetError(null);
     try {
-      await setDoc(doc(db, 'report_presets', presetDocId), payload);
-      onRecordTelemetry?.({ writes: 1 });
-      setActivePresetId(presetDocId);
+      if (editingPresetId) {
+        await updateDoc(doc(db, 'report_presets', editingPresetId), sharedFields);
+        onRecordTelemetry?.({ writes: 1 });
+        setActivePresetId(editingPresetId);
+        setStatusMessage(`Pré-definição "${cleanName}" atualizada no Firebase.`);
+      } else {
+        const presetDocId = `preset_${makeSafeDocId(cleanName).slice(0, 40)}_${Date.now().toString(36)}`;
+        await setDoc(doc(db, 'report_presets', presetDocId), {
+          ...sharedFields,
+          createdBy: userUid,
+          createdAt: serverTimestamp(),
+        });
+        onRecordTelemetry?.({ writes: 1 });
+        setActivePresetId(presetDocId);
+        setStatusMessage(`Pré-definição "${cleanName}" salva no Firebase.`);
+      }
+      setEditingPresetId(null);
       setPresetName('');
       setPresetDesc('');
       setShowSaveForm(false);
-      setStatusMessage(`Pré-definição "${cleanName}" salva no Firebase.`);
     } catch (err) {
       setPresetError(
         err instanceof Error ? err.message : 'Erro ao salvar pré-definição no Firebase.'
       );
-      handleFirestoreError(err, OperationType.CREATE, `report_presets/${presetDocId}`);
+      handleFirestoreError(
+        err,
+        editingPresetId ? OperationType.UPDATE : OperationType.CREATE,
+        `report_presets/${editingPresetId || 'new'}`
+      );
     } finally {
       setSavingPreset(false);
     }
@@ -377,6 +565,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       if (activePresetId === preset.id) {
         setActivePresetId(null);
       }
+      if (editingPresetId === preset.id) {
+        setEditingPresetId(null);
+        setShowSaveForm(false);
+      }
       setStatusMessage(`Pré-definição "${preset.name}" removida.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `report_presets/${preset.id}`);
@@ -388,7 +580,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setStatusMessage(null);
     try {
       const targetOptions = overrideOptions || filterOptions;
-      const result = generateUpdatesPdfReport(updates, projects, targetOptions, categoryOptions);
+      const result = generateUpdatesPdfReport(
+        updates,
+        projects,
+        targetOptions,
+        categoryOptions,
+        availableCategories
+      );
       setStatusMessage(`PDF "${result.fileName}" gerado com ${result.count} registro(s).`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Erro ao gerar arquivo PDF.');
@@ -439,6 +637,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingPresetId(null);
                     setShowSaveForm((prev) => !prev);
                     setPresetError(null);
                   }}
@@ -455,6 +654,22 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 onSubmit={(e) => void handleSaveCustomPreset(e)}
                 className="bg-emerald-50/60 border border-emerald-200 rounded-lg p-3.5 space-y-3"
               >
+                {editingPresetId && (
+                  <div className="flex items-center justify-between text-[11px] font-medium text-emerald-900">
+                    <span>Editando pré-definição existente com os filtros atuais</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPresetId(null);
+                        setPresetName('');
+                        setPresetDesc('');
+                      }}
+                      className="underline cursor-pointer"
+                    >
+                      Criar nova ao invés de atualizar
+                    </button>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -500,7 +715,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    {savingPreset ? 'Salvando...' : 'Salvar no Firebase'}
+                    {savingPreset
+                      ? 'Salvando...'
+                      : editingPresetId
+                      ? 'Atualizar no Firebase'
+                      : 'Salvar no Firebase'}
                   </button>
                 </div>
                 {presetError && (
@@ -516,6 +735,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     { id: 'all', label: `Todas (${allAvailablePresets.length})` },
                     { id: 'period', label: 'Periódicos' },
                     { id: 'category', label: 'Por Categoria' },
+                    { id: 'preset', label: 'Por Pré-definição' },
                     { id: 'audit', label: 'Auditoria & Formato' },
                   ] as { id: 'all' | ReportPresetGroup; label: string }[]
                 ).map((grp) => (
@@ -660,14 +880,24 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                               {count}
                             </span>
                             {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteSavedPreset(preset)}
-                                title="Excluir pré-definição"
-                                className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditSavedPreset(preset)}
+                                  title="Editar pré-definição"
+                                  className="p-1 text-slate-400 hover:text-emerald-700 rounded cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteSavedPreset(preset)}
+                                  title="Excluir pré-definição"
+                                  className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>
@@ -889,12 +1119,71 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               </div>
             </div>
 
-            {/* Categories + Status + PDF Title & Orientation */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">
-                  Categorias incluídas ({categories.length === 0 ? 'Todas' : categories.length})
-                </label>
+            {/* Categories + Update Presets Filter + Status + PDF Title & Orientation */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Categorias incluídas ({categories.length === 0 ? 'Todas' : categories.length})
+                  </label>
+                  {isAdmin && onQuickCreateCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickCatForm((prev) => !prev);
+                        setQuickCatError(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 hover:underline cursor-pointer"
+                    >
+                      <Tag className="w-3 h-3" />
+                      <span>{showQuickCatForm ? 'Fechar' : '+ Nova categoria'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {showQuickCatForm && isAdmin && onQuickCreateCategory && (
+                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg p-2.5 space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={quickCatName}
+                        onChange={(e) => setQuickCatName(e.target.value)}
+                        placeholder="Nome da nova categoria..."
+                        maxLength={BLUEPRINT_LIMITS.CATEGORY_NAME_MAX}
+                        className="flex-1 h-8 px-2.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingQuickCat}
+                        onClick={() => void handleCreateQuickCategoryInExport()}
+                        className="h-8 px-3 text-xs font-semibold text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {savingQuickCat ? '...' : 'Criar e filtrar'}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {CATEGORY_COLOR_PALETTE.map((c) => (
+                        <button
+                          key={`pdf-qcat-${c.id}`}
+                          type="button"
+                          title={c.label}
+                          onClick={() => setQuickCatColor(c.id)}
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center cursor-pointer ${
+                            quickCatColor === c.id
+                              ? 'border-slate-900 ring-2 ring-emerald-500/40'
+                              : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <span className={`w-3 h-3 rounded-full ${c.dotClass}`} />
+                        </button>
+                      ))}
+                      {quickCatError && (
+                        <span className="text-[11px] text-red-700 font-medium ml-1">{quickCatError}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -902,73 +1191,124 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                       setCategories([]);
                       setActivePresetId(null);
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
                       categories.length === 0
-                        ? 'bg-emerald-700 text-white border-emerald-700 font-medium'
+                        ? 'bg-slate-900 text-white border-slate-900 font-medium'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    Todas
+                    <span>Todas</span>
+                    <span className="font-mono text-[10px] opacity-80">{scopeBaseUpdates.length}</span>
                   </button>
                   {categoryOptions.map((cat) => {
                     const active = categories.includes(cat);
+                    const theme = getCategoryThemeForName(cat, availableCategories || []);
+                    const catCount = categoryChipCounts.get(cat.trim().toLowerCase()) || 0;
                     return (
                       <button
                         key={cat}
                         type="button"
                         onClick={() => handleToggleCategory(cat)}
-                        className={`px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-emerald-50 text-emerald-900 border-emerald-500 font-medium'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            ? theme.activeButtonClass
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {cat}
+                        <span className={`w-2 h-2 rounded-full ${active ? 'bg-white' : theme.dotClass}`} />
+                        <span>{cat}</span>
+                        <span className="font-mono text-[10px] opacity-80 tabular-nums">{catCount}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Visibilidade / Status
-                  </label>
-                  <select
-                    value={publishScope}
-                    onChange={(e) => {
-                      setPublishScope(e.target.value as ReportPublishScope);
-                      setActivePresetId(null);
-                    }}
-                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  >
-                    <option value="published">Somente Publicados</option>
-                    {isAdmin && <option value="all">Publicados + Rascunhos</option>}
-                    {isAdmin && <option value="drafts">Somente Rascunhos</option>}
-                  </select>
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Visibilidade / Status
+                    </label>
+                    <select
+                      value={publishScope}
+                      onChange={(e) => {
+                        setPublishScope(e.target.value as ReportPublishScope);
+                        setActivePresetId(null);
+                      }}
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      <option value="published">Somente Publicados</option>
+                      {isAdmin && <option value="all">Publicados + Rascunhos</option>}
+                      {isAdmin && <option value="drafts">Somente Rascunhos</option>}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Orientação A4
+                    </label>
+                    <select
+                      value={orientation}
+                      onChange={(e) => {
+                        setOrientation(e.target.value as ReportOrientation);
+                        setActivePresetId(null);
+                      }}
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    >
+                      <option value="landscape">Paisagem (Horizontal)</option>
+                      <option value="portrait">Retrato (Vertical)</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Orientação A4
-                  </label>
-                  <select
-                    value={orientation}
-                    onChange={(e) => {
-                      setOrientation(e.target.value as ReportOrientation);
-                      setActivePresetId(null);
-                    }}
-                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  >
-                    <option value="landscape">Paisagem (Horizontal)</option>
-                    <option value="portrait">Retrato (Vertical)</option>
-                  </select>
-                </div>
+
+                {usedUpdatePresetNames.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Filtrar por Pré-definição dos Updates ({selectedUpdatePresets.length === 0 ? 'Todas' : selectedUpdatePresets.length})
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUpdatePresets([]);
+                          setActivePresetId(null);
+                        }}
+                        className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                          selectedUpdatePresets.length === 0
+                            ? 'bg-emerald-700 text-white border-emerald-700 font-medium'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Todas
+                      </button>
+                      {usedUpdatePresetNames.map((pName) => {
+                        const active = selectedUpdatePresets.includes(pName);
+                        const pCount = presetChipCounts.get(pName.trim().toLowerCase()) || 0;
+                        return (
+                          <button
+                            key={`up-chip-${pName}`}
+                            type="button"
+                            onClick={() => handleToggleUpdatePreset(pName)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-500 font-medium'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Layers className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate max-w-[160px]">{pName}</span>
+                            <span className="font-mono text-[10px] opacity-75 tabular-nums">{pCount}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-              <div className="sm:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+              <div className="sm:col-span-6">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Título impresso no cabeçalho do PDF
                 </label>
@@ -983,18 +1323,32 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 sm:mt-5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeSummaryBanner}
-                  onChange={(e) => {
-                    setIncludeSummaryBanner(e.target.checked);
-                    setActivePresetId(null);
-                  }}
-                  className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-                />
-                Incluir resumo de categorias
-              </label>
+              <div className="sm:col-span-6 flex flex-wrap items-center gap-4 sm:pt-5">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeSummaryBanner}
+                    onChange={(e) => {
+                      setIncludeSummaryBanner(e.target.checked);
+                      setActivePresetId(null);
+                    }}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                  />
+                  Incluir resumo de categorias
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includePresetColumn}
+                    onChange={(e) => {
+                      setIncludePresetColumn(e.target.checked);
+                      setActivePresetId(null);
+                    }}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                  />
+                  Coluna de pré-definição no PDF
+                </label>
+              </div>
             </div>
           </section>
 
@@ -1006,6 +1360,24 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 {matchingUpdates.length} registro(s) encontrado(s)
               </span>
             </div>
+
+            {previewCategoryCounts.length > 0 && (
+              <div className="px-3.5 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center gap-2">
+                {previewCategoryCounts.map(([catName, count]) => {
+                  const theme = getCategoryThemeForName(catName, availableCategories || []);
+                  return (
+                    <span
+                      key={`prev-cat-${catName}`}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border rounded ${theme.badgeClass}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
+                      <span>{catName}:</span>
+                      <span className="font-mono tabular-nums">{count}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
             {matchingUpdates.length === 0 ? (
               <div className="p-6 text-center space-y-2">
@@ -1036,19 +1408,21 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               </div>
             ) : (
               <div className="max-h-52 overflow-y-auto overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs min-w-[540px]">
+                <table className="w-full text-left border-collapse text-xs min-w-[580px]">
                   <thead>
                     <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
                       <th className="py-2 px-3 w-36">ID Update</th>
                       <th className="py-2 px-3 w-36">Projeto</th>
                       <th className="py-2 px-3">Descrição</th>
-                      <th className="py-2 px-3 w-24">Categoria</th>
+                      <th className="py-2 px-3 w-28">Categoria</th>
+                      {includePresetColumn && <th className="py-2 px-3 w-32">Pré-definição</th>}
                       <th className="py-2 px-3 w-28 text-right">Data</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {matchingUpdates.slice(0, 12).map((item) => {
                       const dt = getUpdateDate(item);
+                      const theme = getCategoryThemeForName(item.category, availableCategories || []);
                       return (
                         <tr key={item.id} className="hover:bg-slate-50">
                           <td className="py-2 px-3 font-mono font-semibold text-emerald-800 whitespace-nowrap">
@@ -1060,9 +1434,19 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                           <td className="py-2 px-3 text-slate-800 truncate max-w-[220px]">
                             {item.description}
                           </td>
-                          <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
-                            {item.category}
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium border rounded ${theme.badgeClass}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
+                              {item.category}
+                            </span>
                           </td>
+                          {includePresetColumn && (
+                            <td className="py-2 px-3 text-[11px] text-slate-600 truncate max-w-[130px]">
+                              {item.preset?.trim() || '—'}
+                            </td>
+                          )}
                           <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500 whitespace-nowrap">
                             {new Intl.DateTimeFormat('pt-BR', {
                               day: '2-digit',

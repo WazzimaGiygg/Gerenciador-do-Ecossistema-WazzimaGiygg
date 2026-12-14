@@ -594,6 +594,15 @@
           "description": "Selected update categories (empty array includes all categories, max 12).",
           "maxLength": 12
         },
+        "presets": {
+          "type": "array",
+          "description": "Optional selected update preset names to filter rows (empty array includes all, max 12).",
+          "maxLength": 12
+        },
+        "includePresetColumn": {
+          "type": "boolean",
+          "description": "Whether the generated PDF table displays the Pré-definição column."
+        },
         "publishScope": {
           "type": "string",
           "description": "Publication status filter for report rows.",
