@@ -254,6 +254,44 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidReportPreset(data) {
+      return data.keys().hasAll([
+          'name', 'description', 'reportTitle', 'periodMode',
+          'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
+          'categories', 'publishScope', 'sortOrder', 'orientation',
+          'includeSummaryBanner', 'publicPreset', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'description', 'reportTitle', 'periodMode',
+          'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
+          'categories', 'publishScope', 'sortOrder', 'orientation',
+          'includeSummaryBanner', 'publicPreset', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.description is string && data.description.size() <= 240 &&
+        data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 120 &&
+        data.periodMode in ['day', 'last7days', 'last30days', 'month', 'year', 'all'] &&
+        data.selectedDay is string && data.selectedDay.size() <= 10 &&
+        (data.selectedDay == '' || isValidDateKey(data.selectedDay)) &&
+        data.selectedMonth is number && data.selectedMonth >= 1 && data.selectedMonth <= 12 &&
+        data.selectedYear is number && data.selectedYear >= 2000 && data.selectedYear <= 2100 &&
+        isValidId(data.projectId) &&
+        data.categories is list &&
+        data.categories.size() <= 5 &&
+        data.categories.hasOnly(['Sistema', 'Conteúdo', 'Correção', 'Estrutura', 'Outro']) &&
+        (data.categories.size() == 0 || data.categories[0] is string) &&
+        data.publishScope in ['all', 'published', 'drafts'] &&
+        data.sortOrder in ['newest', 'oldest', 'project', 'code'] &&
+        data.orientation in ['landscape', 'portrait'] &&
+        data.includeSummaryBanner is bool &&
+        data.publicPreset is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
@@ -539,6 +577,36 @@ service cloud.firestore {
         );
 
       allow delete: if isVerified() && isValidId(settingId) && isBootstrappedAdmin();
+    }
+
+    // Saved PDF report presets: publicly readable when publicPreset == true, managed by verified admins
+    match /report_presets/{presetId} {
+      allow get: if isValidId(presetId) && (existing().publicPreset == true || isAdmin());
+      allow list: if existing().publicPreset == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(presetId) &&
+        isValidReportPreset(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(presetId) &&
+        isValidReportPreset(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'reportTitle', 'periodMode',
+          'selectedDay', 'selectedMonth', 'selectedYear', 'projectId',
+          'categories', 'publishScope', 'sortOrder', 'orientation',
+          'includeSummaryBanner', 'publicPreset', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidId(presetId) && isAdmin();
     }
   }
 }

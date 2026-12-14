@@ -7,7 +7,13 @@
 export interface DirtyDozenCase {
   id: number;
   name: string;
-  collection: 'projects' | 'updates' | 'admin_invites' | 'site_extensions' | 'site_settings';
+  collection:
+    | 'projects'
+    | 'updates'
+    | 'admin_invites'
+    | 'site_extensions'
+    | 'site_settings'
+    | 'report_presets';
   operation: 'create' | 'update' | 'delete' | 'list' | 'get';
   actor: 'unauthenticated' | 'non_admin_verified' | 'unverified_spoofed_admin' | 'verified_admin';
   payload?: Record<string, unknown>;
@@ -128,6 +134,15 @@ export const DIRTY_DOZEN_TESTS: DirtyDozenCase[] = [
     operation: 'update',
     actor: 'verified_admin',
     payload: { enabled: true, activeTheme: 'win95' },
+    expectedResult: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Non-Admin Report Preset Creation',
+    collection: 'report_presets',
+    operation: 'create',
+    actor: 'non_admin_verified',
+    payload: { name: 'Injected Preset', periodMode: 'all', categories: ['InvalidCat'] },
     expectedResult: 'PERMISSION_DENIED',
   },
 ];

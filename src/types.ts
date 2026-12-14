@@ -40,6 +40,9 @@ export const BLUEPRINT_LIMITS = {
   EXTENSION_NAME_MAX: 100,
   EXTENSION_DESC_MAX: 300,
   ANNOUNCEMENT_MAX: 300,
+  PRESET_NAME_MAX: 80,
+  PRESET_DESC_MAX: 240,
+  PRESET_TITLE_MAX: 120,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -146,6 +149,32 @@ export interface SiteSettingsRecord {
   strictSecurityMode: boolean;
   publicConfig: boolean;
   updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export type ReportPeriodMode = 'day' | 'last7days' | 'last30days' | 'month' | 'year' | 'all';
+export type ReportPublishScope = 'all' | 'published' | 'drafts';
+export type ReportSortOrder = 'newest' | 'oldest' | 'project' | 'code';
+export type ReportOrientation = 'landscape' | 'portrait';
+
+export interface ReportPresetRecord {
+  id: string;
+  name: string;
+  description: string;
+  reportTitle: string;
+  periodMode: ReportPeriodMode;
+  selectedDay: string;
+  selectedMonth: number;
+  selectedYear: number;
+  projectId: string;
+  categories: UpdateCategory[];
+  publishScope: ReportPublishScope;
+  sortOrder: ReportSortOrder;
+  orientation: ReportOrientation;
+  includeSummaryBanner: boolean;
+  publicPreset: boolean;
+  createdBy: string;
+  createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 

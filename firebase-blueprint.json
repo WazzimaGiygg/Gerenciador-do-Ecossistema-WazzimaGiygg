@@ -535,6 +535,119 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "ReportPreset": {
+      "title": "ReportPreset",
+      "description": "Saved PDF report preset with filter, grouping, sorting, and layout configuration.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the report preset.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary explaining when to use this report preset.",
+          "maxLength": 240
+        },
+        "reportTitle": {
+          "type": "string",
+          "description": "Custom header title printed on generated PDF reports.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "periodMode": {
+          "type": "string",
+          "description": "Date window mode used to filter updates.",
+          "enum": ["day", "last7days", "last30days", "month", "year", "all"]
+        },
+        "selectedDay": {
+          "type": "string",
+          "description": "Reference ISO date (YYYY-MM-DD) or empty string for dynamic current day.",
+          "maxLength": 10
+        },
+        "selectedMonth": {
+          "type": "number",
+          "description": "Month number (1-12) when periodMode is month."
+        },
+        "selectedYear": {
+          "type": "number",
+          "description": "Calendar year when periodMode is month or year."
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Target project ID or 'all'.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categories": {
+          "type": "array",
+          "description": "Selected update categories (empty array includes all categories, max 5).",
+          "maxLength": 5
+        },
+        "publishScope": {
+          "type": "string",
+          "description": "Publication status filter for report rows.",
+          "enum": ["all", "published", "drafts"]
+        },
+        "sortOrder": {
+          "type": "string",
+          "description": "Row sorting strategy in the PDF table.",
+          "enum": ["newest", "oldest", "project", "code"]
+        },
+        "orientation": {
+          "type": "string",
+          "description": "PDF page orientation.",
+          "enum": ["landscape", "portrait"]
+        },
+        "includeSummaryBanner": {
+          "type": "boolean",
+          "description": "Whether the PDF includes category distribution and executive totals."
+        },
+        "publicPreset": {
+          "type": "boolean",
+          "description": "Whether visitors can see and run this preset."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the administrator who created the preset.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "reportTitle",
+        "periodMode",
+        "selectedDay",
+        "selectedMonth",
+        "selectedYear",
+        "projectId",
+        "categories",
+        "publishScope",
+        "sortOrder",
+        "orientation",
+        "includeSummaryBanner",
+        "publicPreset",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -577,6 +690,10 @@
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSettings" },
       "description": "Global site and administrator management settings synchronized in real time."
+    },
+    "/report_presets/{presetId}": {
+      "schema": { "$ref": "#/entities/ReportPreset" },
+      "description": "Saved PDF report presets synchronized in Firestore. Publicly readable when publicPreset == true; writable only by verified admins."
     }
   }
 }

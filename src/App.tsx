@@ -2433,6 +2433,9 @@ export default function App() {
           updates={updates}
           defaultProjectId={activeProjectId}
           defaultDateFilter={dateFilter}
+          isAdmin={isAdmin}
+          userUid={user?.uid || null}
+          onRecordTelemetry={bumpTelemetry}
           onClose={() => setPdfModalOpen(false)}
         />
       )}
