@@ -23,6 +23,7 @@ import {
   FileText,
   FileUp,
   GitCommitHorizontal,
+  Globe,
   LogOut,
   Plus,
   Puzzle,
@@ -50,6 +51,7 @@ import {
   AdminTotpStatusRecord,
   BLUEPRINT_LIMITS,
   CategoryColorToken,
+  EcosystemPageRecord,
   JsonFileRecord,
   ProjectRecord,
   SiteCategoryRecord,
@@ -136,7 +138,84 @@ import {
 } from './utils/siteCategories';
 import { mergeUpdatePresets } from './utils/updatePresets';
 import { DailyReportView } from './components/DailyReportView';
+import { EcosystemPageView } from './components/EcosystemPageView';
 import { sanitizeFormattedLongText } from './utils/formattedText';
+
+function parseEcosystemRouteFromLocation(): {
+  openEcosystem: boolean;
+  shareUid: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { openEcosystem: false, shareUid: null };
+  }
+  try {
+    const url = new URL(window.location.href);
+    const rawEco = (
+      url.searchParams.get('eco') ||
+      url.searchParams.get('ecosystem') ||
+      ''
+    ).trim();
+    if (rawEco && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(rawEco) && rawEco.length <= 128) {
+      return { openEcosystem: true, shareUid: rawEco };
+    }
+    const tabParam = (url.searchParams.get('tab') || '').trim().toLowerCase();
+    if (tabParam === 'ecossistema' || tabParam === 'ecosystem') {
+      return { openEcosystem: true, shareUid: null };
+    }
+    const hash = window.location.hash || '';
+    const hashMatch = hash.match(/^#\/ecossistema(?:\/([a-zA-Z0-9_-]{1,128}))?$/i);
+    if (hashMatch) {
+      const hashUid = hashMatch[1] || null;
+      return {
+        openEcosystem: true,
+        shareUid:
+          hashUid && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(hashUid) ? hashUid : null,
+      };
+    }
+  } catch {
+    // Ignore malformed URLs safely
+  }
+  return { openEcosystem: false, shareUid: null };
+}
+
+function parseEcosystemDoc(id: string, data: Record<string, unknown>): EcosystemPageRecord {
+  const rawFeatured = Array.isArray(data.featuredProjectIds) ? data.featuredProjectIds : [];
+  const featuredProjectIds = rawFeatured
+    .map((item) => String(item || '').trim())
+    .filter((item) => BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(item))
+    .slice(0, BLUEPRINT_LIMITS.ECOSYSTEM_FEATURED_MAX);
+
+  return {
+    id,
+    shareUid: String(data.shareUid || id),
+    title: sanitizeTextForDisplay(
+      String(data.title || 'Ecossistema WazzimaGiygg'),
+      BLUEPRINT_LIMITS.ECOSYSTEM_TITLE_MAX
+    ),
+    subtitle: sanitizeTextForDisplay(
+      String(data.subtitle || ''),
+      BLUEPRINT_LIMITS.ECOSYSTEM_SUBTITLE_MAX
+    ),
+    motto: sanitizeTextForDisplay(
+      String(data.motto || ''),
+      BLUEPRINT_LIMITS.ECOSYSTEM_MOTTO_MAX
+    ),
+    bodyFormatted: sanitizeFormattedLongText(
+      String(data.bodyFormatted || ''),
+      BLUEPRINT_LIMITS.ECOSYSTEM_BODY_MAX
+    ),
+    featuredProjectIds,
+    includeLiveMetrics: data.includeLiveMetrics !== false,
+    published: Boolean(data.published),
+    authorId: String(data.authorId || ''),
+    authorName: sanitizeTextForDisplay(
+      String(data.authorName || 'Equipe WazzimaGiygg'),
+      BLUEPRINT_LIMITS.AUTHOR_NAME_MAX
+    ),
+    createdAt: (data.createdAt as Timestamp) || null,
+    updatedAt: (data.updatedAt as Timestamp) || null,
+  };
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -148,7 +227,19 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ActiveWorkspaceTab>('sheet');
+  const [activeTab, setActiveTab] = useState<ActiveWorkspaceTab>(() =>
+    parseEcosystemRouteFromLocation().openEcosystem ? 'ecosystem' : 'sheet'
+  );
+  const [activeEcosystemShareUid, setActiveEcosystemShareUid] = useState<string | null>(
+    () => parseEcosystemRouteFromLocation().shareUid
+  );
+  const [ecosystemPages, setEcosystemPages] = useState<EcosystemPageRecord[]>([]);
+  const [targetedEcosystemPage, setTargetedEcosystemPage] =
+    useState<EcosystemPageRecord | null>(null);
+  const [targetedEcosystemStatus, setTargetedEcosystemStatus] = useState<
+    'idle' | 'loading' | 'loaded' | 'not-found'
+  >('idle');
+  const [ecosystemCreateTrigger, setEcosystemCreateTrigger] = useState(0);
 
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [updates, setUpdates] = useState<UpdateRecord[]>([]);
@@ -829,6 +920,123 @@ export default function App() {
 
     return unsubscribe;
   }, [authReady, isAdmin, captureFirestoreError]);
+
+  // 8. Real-time Shareable Ecosystem Pages listener + UID deep-link routing
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const parsed = parseEcosystemRouteFromLocation();
+      if (parsed.openEcosystem) {
+        setActiveTab('ecosystem');
+        setActiveEcosystemShareUid(parsed.shareUid);
+      }
+    };
+    window.addEventListener('popstate', syncFromLocation);
+    window.addEventListener('hashchange', syncFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncFromLocation);
+      window.removeEventListener('hashchange', syncFromLocation);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (activeTab === 'ecosystem') {
+        url.searchParams.delete('ecosystem');
+        if (activeEcosystemShareUid) {
+          url.searchParams.set('eco', activeEcosystemShareUid);
+          url.searchParams.delete('tab');
+        } else {
+          url.searchParams.delete('eco');
+          url.searchParams.set('tab', 'ecossistema');
+        }
+      } else {
+        url.searchParams.delete('eco');
+        url.searchParams.delete('ecosystem');
+        if (url.searchParams.get('tab') === 'ecossistema') {
+          url.searchParams.delete('tab');
+        }
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history errors inside restricted frames
+    }
+  }, [activeTab, activeEcosystemShareUid]);
+
+  useEffect(() => {
+    if (!authReady) return;
+
+    const ecoQuery = isAdmin
+      ? query(collection(db, 'ecosystem_pages'), limit(40))
+      : query(collection(db, 'ecosystem_pages'), where('published', '==', true), limit(40));
+
+    const unsubscribe = onSnapshot(
+      ecoQuery,
+      (snapshot) => {
+        const next = snapshot.docs.map((d) =>
+          parseEcosystemDoc(d.id, d.data() as Record<string, unknown>)
+        );
+        next.sort((a, b) => {
+          const tA = a.updatedAt ? a.updatedAt.toMillis() : 0;
+          const tB = b.updatedAt ? b.updatedAt.toMillis() : 0;
+          return tB - tA;
+        });
+        setEcosystemPages(next);
+      },
+      (err) => {
+        captureFirestoreError(err, OperationType.LIST, 'ecosystem_pages');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, isAdmin, captureFirestoreError]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!activeEcosystemShareUid) {
+      setTargetedEcosystemPage(null);
+      setTargetedEcosystemStatus('idle');
+      return;
+    }
+
+    const fromList = ecosystemPages.find((item) => item.shareUid === activeEcosystemShareUid);
+    if (fromList) {
+      setTargetedEcosystemPage(fromList);
+      setTargetedEcosystemStatus('loaded');
+      return;
+    }
+
+    let cancelled = false;
+    setTargetedEcosystemStatus('loading');
+    getDoc(doc(db, 'ecosystem_pages', activeEcosystemShareUid))
+      .then((snap) => {
+        if (cancelled) return;
+        bumpTelemetry({ reads: 1 });
+        if (!snap.exists()) {
+          setTargetedEcosystemPage(null);
+          setTargetedEcosystemStatus('not-found');
+          return;
+        }
+        const parsed = parseEcosystemDoc(snap.id, snap.data() as Record<string, unknown>);
+        if (!parsed.published && !isAdmin) {
+          setTargetedEcosystemPage(null);
+          setTargetedEcosystemStatus('not-found');
+          return;
+        }
+        setTargetedEcosystemPage(parsed);
+        setTargetedEcosystemStatus('loaded');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTargetedEcosystemPage(null);
+        setTargetedEcosystemStatus('not-found');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, activeEcosystemShareUid, ecosystemPages, isAdmin, bumpTelemetry]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -1655,6 +1863,96 @@ export default function App() {
     }
   };
 
+  const handleSaveEcosystemPage = async (payload: {
+    shareUid: string;
+    title: string;
+    subtitle: string;
+    motto: string;
+    bodyFormatted: string;
+    featuredProjectIds: string[];
+    includeLiveMetrics: boolean;
+    published: boolean;
+    isNew: boolean;
+  }) => {
+    if (!user || !isAdmin) return;
+    const cleanUid = payload.shareUid.trim();
+    if (!cleanUid || !BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(cleanUid)) {
+      throw new Error('Identificador UID inválido.');
+    }
+
+    const cleanFeatured = payload.featuredProjectIds
+      .filter((id) => BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(id))
+      .slice(0, BLUEPRINT_LIMITS.ECOSYSTEM_FEATURED_MAX);
+
+    const ref = doc(db, 'ecosystem_pages', cleanUid);
+    if (payload.isNew) {
+      const existingSnap = await getDoc(ref);
+      bumpTelemetry({ reads: 1 });
+      if (existingSnap.exists()) {
+        throw new Error(`Já existe uma página registrada com o UID "${cleanUid}".`);
+      }
+      const record = {
+        shareUid: cleanUid,
+        title: sanitizeTextForDisplay(payload.title, BLUEPRINT_LIMITS.ECOSYSTEM_TITLE_MAX),
+        subtitle: sanitizeTextForDisplay(
+          payload.subtitle,
+          BLUEPRINT_LIMITS.ECOSYSTEM_SUBTITLE_MAX
+        ),
+        motto: sanitizeTextForDisplay(payload.motto, BLUEPRINT_LIMITS.ECOSYSTEM_MOTTO_MAX),
+        bodyFormatted: sanitizeFormattedLongText(
+          payload.bodyFormatted,
+          BLUEPRINT_LIMITS.ECOSYSTEM_BODY_MAX
+        ),
+        featuredProjectIds: cleanFeatured,
+        includeLiveMetrics: payload.includeLiveMetrics,
+        published: payload.published,
+        authorId: user.uid,
+        authorName: getAuthorDisplayName(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await setDoc(ref, record);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(record) });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `ecosystem_pages/${cleanUid}`);
+      }
+    } else {
+      const patch = {
+        title: sanitizeTextForDisplay(payload.title, BLUEPRINT_LIMITS.ECOSYSTEM_TITLE_MAX),
+        subtitle: sanitizeTextForDisplay(
+          payload.subtitle,
+          BLUEPRINT_LIMITS.ECOSYSTEM_SUBTITLE_MAX
+        ),
+        motto: sanitizeTextForDisplay(payload.motto, BLUEPRINT_LIMITS.ECOSYSTEM_MOTTO_MAX),
+        bodyFormatted: sanitizeFormattedLongText(
+          payload.bodyFormatted,
+          BLUEPRINT_LIMITS.ECOSYSTEM_BODY_MAX
+        ),
+        featuredProjectIds: cleanFeatured,
+        includeLiveMetrics: payload.includeLiveMetrics,
+        published: payload.published,
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await updateDoc(ref, patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `ecosystem_pages/${cleanUid}`);
+      }
+    }
+  };
+
+  const handleDeleteEcosystemPage = async (shareUid: string) => {
+    if (!user || !isAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'ecosystem_pages', shareUid));
+      bumpTelemetry({ deletes: 1 });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `ecosystem_pages/${shareUid}`);
+    }
+  };
+
   const handleCompleteTotpEnrollment = async (secret: string) => {
     if (!user || !totpGate) return;
     const emailLower = totpGate.email;
@@ -2114,6 +2412,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('ecosystem')}
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'ecosystem' ? 'text-emerald-800 font-semibold' : ''
+              }`}
+            >
+              Ecossistema
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('commits')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'commits' ? 'text-emerald-800 font-semibold' : ''
@@ -2160,6 +2467,8 @@ export default function App() {
                     setJsonUploadOpen(true);
                   } else if (activeTab === 'users') {
                     setUsersCreateTrigger((c) => c + 1);
+                  } else if (activeTab === 'ecosystem') {
+                    setEcosystemCreateTrigger((c) => c + 1);
                   } else if (activeTab === 'daily') {
                     setActiveTab('sheet');
                     setShowQuickInsert(true);
@@ -2176,6 +2485,8 @@ export default function App() {
                     ? 'Novo JSON'
                     : activeTab === 'users'
                     ? 'Novo Usuário'
+                    : activeTab === 'ecosystem'
+                    ? 'Nova Edição UID'
                     : 'Novo Update'}
                 </span>
               </button>
@@ -2212,6 +2523,8 @@ export default function App() {
                 ? 'Planilha de Atualizações em Tempo Real'
                 : activeTab === 'daily'
                 ? 'Relatório Diário de Atualizações'
+                : activeTab === 'ecosystem'
+                ? 'Ecossistema WazzimaGiygg'
                 : activeTab === 'commits'
                 ? 'Commits em Tempo Real · WazzimaGiygg'
                 : activeTab === 'users'
@@ -2223,6 +2536,8 @@ export default function App() {
                 ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
                 : activeTab === 'daily'
                 ? 'Consulte dia a dia as atualizações completas com textos longos formatados e exporte a edição diária em PDF.'
+                : activeTab === 'ecosystem'
+                ? 'Explore a arquitetura, os repositórios, as diretrizes de privacidade e publique edições compartilháveis por link UID.'
                 : activeTab === 'commits'
                 ? 'Monitore commits enviados em tempo real para todos os repositórios públicos de WazzimaGiygg no GitHub, inspecione arquivos alterados e promova registros para a planilha.'
                 : activeTab === 'users'
@@ -2257,6 +2572,18 @@ export default function App() {
               >
                 <BookOpenText className="w-3.5 h-3.5" />
                 Relatório Diário
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ecosystem')}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'ecosystem'
+                    ? 'bg-white text-emerald-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Globe className="w-3.5 h-3.5" />
+                Ecossistema
               </button>
               <button
                 type="button"
@@ -2375,6 +2702,32 @@ export default function App() {
               setShowQuickInsert(true);
             }}
             onOpenPdfModal={() => setPdfModalOpen(true)}
+          />
+        ) : activeTab === 'ecosystem' ? (
+          <EcosystemPageView
+            pages={ecosystemPages}
+            activeShareUid={activeEcosystemShareUid}
+            sharedEditionFetchStatus={targetedEcosystemStatus}
+            resolvedSharedEdition={targetedEcosystemPage}
+            projects={projects}
+            updates={updates}
+            categories={visibleCategories}
+            isAdmin={isAdmin}
+            currentAuthorName={getAuthorDisplayName()}
+            onSelectShareUid={(uid) => setActiveEcosystemShareUid(uid)}
+            onSaveEcosystemPage={handleSaveEcosystemPage}
+            onDeleteEcosystemPage={handleDeleteEcosystemPage}
+            onNavigateToProject={(projectId) => {
+              setActiveProjectId(projectId);
+              setActiveTab('sheet');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onNavigateToSheet={() => {
+              setActiveTab('sheet');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
+            externalCreateTrigger={ecosystemCreateTrigger}
           />
         ) : activeTab === 'commits' ? (
           <GitHubCommitsMonitor

@@ -819,6 +819,98 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "EcosystemPage": {
+      "title": "EcosystemPage",
+      "description": "Shareable UID edition of the WazzimaGiygg Ecosystem institutional and technical overview page.",
+      "type": "object",
+      "properties": {
+        "shareUid": {
+          "type": "string",
+          "description": "Unique alphanumeric/UUID shareable identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Main editorial headline for the ecosystem page.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Secondary deck or curatorial summary.",
+          "maxLength": 240
+        },
+        "motto": {
+          "type": "string",
+          "description": "Institutional motto or citation displayed on the ecosystem edition.",
+          "maxLength": 160
+        },
+        "bodyFormatted": {
+          "type": "string",
+          "description": "Long formatted editorial narrative about the WazzimaGiygg ecosystem.",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "featuredProjectIds": {
+          "type": "array",
+          "description": "Bounded list of featured project IDs highlighted on this shared edition.",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_\\-]+$"
+          }
+        },
+        "includeLiveMetrics": {
+          "type": "boolean",
+          "description": "Whether real-time ecosystem metrics and portal directory are included."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "When true, any visitor with the shareable UID link can open this page."
+        },
+        "authorId": {
+          "type": "string",
+          "description": "UID of the administrator who created this shareable edition.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the administrator.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "shareUid",
+        "title",
+        "subtitle",
+        "motto",
+        "bodyFormatted",
+        "featuredProjectIds",
+        "includeLiveMetrics",
+        "published",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -873,6 +965,10 @@
     "/update_presets/{presetId}": {
       "schema": { "$ref": "#/entities/UpdatePreset" },
       "description": "Saved update templates/presets for quick insertion and editing in the spreadsheet. Accessible and writable strictly by verified admins."
+    },
+    "/ecosystem_pages/{shareId}": {
+      "schema": { "$ref": "#/entities/EcosystemPage" },
+      "description": "UID-shareable WazzimaGiygg Ecosystem showcase pages. Publicly readable when published == true; managed by verified admins."
     }
   }
 }

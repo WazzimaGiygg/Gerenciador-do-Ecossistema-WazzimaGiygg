@@ -113,6 +113,7 @@ interface FormattedDescriptionEditorProps {
   placeholder?: string;
   rows?: number;
   label?: string;
+  maxLength?: number;
 }
 
 export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProps> = ({
@@ -121,6 +122,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
   placeholder = 'Descreva em detalhes técnicos ou editoriais o que foi implementado para constar no Relatório Diário...\n\nExemplos de formatação:\n## Contexto\n- **Alteração principal** aplicada em `App.tsx`\n> Nota importante para o relatório diário',
   rows = 4,
   label = 'Descrição formatada para o Relatório Diário (texto longo opcional)',
+  maxLength = BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
@@ -128,7 +130,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
   const applyWrap = (prefix: string, suffix: string, fallbackText: string) => {
     const el = textareaRef.current;
     if (!el) {
-      onChange(`${value}${prefix}${fallbackText}${suffix}`.slice(0, BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX));
+      onChange(`${value}${prefix}${fallbackText}${suffix}`.slice(0, maxLength));
       return;
     }
     const start = el.selectionStart ?? value.length;
@@ -136,7 +138,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
     const selected = value.slice(start, end) || fallbackText;
     const next = `${value.slice(0, start)}${prefix}${selected}${suffix}${value.slice(end)}`.slice(
       0,
-      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
+      maxLength
     );
     onChange(next);
     requestAnimationFrame(() => {
@@ -150,7 +152,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
     const el = textareaRef.current;
     if (!el) {
       const sep = value && !value.endsWith('\n') ? '\n' : '';
-      onChange(`${value}${sep}${linePrefix}${fallbackText}`.slice(0, BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX));
+      onChange(`${value}${sep}${linePrefix}${fallbackText}`.slice(0, maxLength));
       return;
     }
     const start = el.selectionStart ?? value.length;
@@ -159,10 +161,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
     const selected = value.slice(start, end) || fallbackText;
     const needsLeadingNewline = before.length > 0 && !before.endsWith('\n');
     const insertBlock = `${needsLeadingNewline ? '\n' : ''}${linePrefix}${selected}`;
-    const next = `${before}${insertBlock}${value.slice(end)}`.slice(
-      0,
-      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
-    );
+    const next = `${before}${insertBlock}${value.slice(end)}`.slice(0, maxLength);
     onChange(next);
     requestAnimationFrame(() => {
       el.focus();
@@ -240,7 +239,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
 
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-mono tabular-nums text-slate-400">
-            {value.length}/{BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX}
+            {value.length}/{maxLength}
           </span>
           <button
             type="button"
@@ -273,7 +272,7 @@ export const FormattedDescriptionEditor: React.FC<FormattedDescriptionEditorProp
           rows={rows}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          maxLength={BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX}
+          maxLength={maxLength}
           placeholder={placeholder}
           className="w-full p-2.5 text-xs text-slate-900 bg-white focus:outline-none resize-y"
         />

@@ -366,6 +366,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidEcosystemPage(data) {
+      return data.keys().hasAll([
+          'shareUid', 'title', 'subtitle', 'motto', 'bodyFormatted',
+          'featuredProjectIds', 'includeLiveMetrics', 'published',
+          'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'shareUid', 'title', 'subtitle', 'motto', 'bodyFormatted',
+          'featuredProjectIds', 'includeLiveMetrics', 'published',
+          'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.shareUid) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 240 &&
+        data.motto is string && data.motto.size() <= 160 &&
+        data.bodyFormatted is string && data.bodyFormatted.size() >= 1 && data.bodyFormatted.size() <= 6000 &&
+        data.featuredProjectIds is list &&
+        data.featuredProjectIds.size() <= 8 &&
+        (data.featuredProjectIds.size() == 0 || isValidId(data.featuredProjectIds[0])) &&
+        data.includeLiveMetrics is bool &&
+        data.published is bool &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
@@ -740,6 +767,37 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isVerified() && isValidId(presetId) && isAdmin();
+    }
+
+    // UID-shareable WazzimaGiygg Ecosystem pages: publicly readable when published == true
+    match /ecosystem_pages/{shareId} {
+      allow get: if isValidId(shareId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(shareId) &&
+        isValidEcosystemPage(incoming()) &&
+        incoming().shareUid == shareId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(shareId) &&
+        isValidEcosystemPage(incoming()) &&
+        incoming().shareUid == existing().shareUid &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'motto', 'bodyFormatted',
+          'featuredProjectIds', 'includeLiveMetrics',
+          'published', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerified() && isValidId(shareId) && isAdmin();
     }
   }
 }

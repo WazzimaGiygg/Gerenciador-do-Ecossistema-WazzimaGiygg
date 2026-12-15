@@ -55,6 +55,11 @@ export const BLUEPRINT_LIMITS = {
   INFOBOX_BODY_MAX: 600,
   INFOBOX_META_MAX: 160,
   INFOBOX_MAX_COUNT: 8,
+  ECOSYSTEM_TITLE_MAX: 120,
+  ECOSYSTEM_SUBTITLE_MAX: 240,
+  ECOSYSTEM_MOTTO_MAX: 160,
+  ECOSYSTEM_BODY_MAX: 6000,
+  ECOSYSTEM_FEATURED_MAX: 8,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -253,4 +258,26 @@ export interface SiteCategoryRecord {
   updatedAt: Timestamp | null;
 }
 
-export type ActiveWorkspaceTab = 'sheet' | 'daily' | 'commits' | 'users' | 'firebase';
+export interface EcosystemPageRecord {
+  id: string; // matches shareUid
+  shareUid: string;
+  title: string;
+  subtitle: string;
+  motto: string;
+  bodyFormatted: string;
+  featuredProjectIds: string[];
+  includeLiveMetrics: boolean;
+  published: boolean;
+  authorId: string;
+  authorName: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type ActiveWorkspaceTab =
+  | 'sheet'
+  | 'daily'
+  | 'ecosystem'
+  | 'commits'
+  | 'users'
+  | 'firebase';
