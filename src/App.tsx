@@ -17,6 +17,9 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  LogIn,
+  LogOut,
+  Monitor,
   Puzzle,
   RefreshCw,
   ShieldAlert,
@@ -134,6 +137,7 @@ import {
   sanitizeDesktopUrl,
 } from './config/desktopCatalog';
 import { sanitizeFormattedLongText } from './utils/formattedText';
+import { detectMobileClient, MobileBlockStatus } from './utils/deviceGate';
 
 const GUEST_DESKTOP_STORAGE_KEY = 'wzm_desktop_workspace_v1';
 const VALID_DESKTOP_SOURCES = new Set(['default', 'custom', 'dynamic', 'internal']);
@@ -422,6 +426,23 @@ export default function App() {
   const [trackingProtection, setTrackingProtection] = useState<TrackingProtectionResult>(() =>
     evaluateTrackingProtection()
   );
+  const [mobileBlock, setMobileBlock] = useState<MobileBlockStatus>(() => detectMobileClient());
+
+  useEffect(() => {
+    const syncDeviceGate = () => {
+      setMobileBlock(detectMobileClient());
+    };
+    window.addEventListener('resize', syncDeviceGate);
+    window.addEventListener('orientationchange', syncDeviceGate);
+    return () => {
+      window.removeEventListener('resize', syncDeviceGate);
+      window.removeEventListener('orientationchange', syncDeviceGate);
+    };
+  }, []);
+
+  const isGoogleAuthenticated = Boolean(user && user.emailVerified);
+  const canAccessPortal =
+    trackingProtection.allowed && !mobileBlock.blocked && authReady && isGoogleAuthenticated;
 
   useEffect(() => {
     return installAntiTrackingWatchers((blockedResult) => {
@@ -444,6 +465,13 @@ export default function App() {
 
   // Mandatory Real-Time Firebase Extensions Gate (must load before opening site)
   useEffect(() => {
+    if (!canAccessPortal) {
+      setSiteExtensions([]);
+      setExtensionsGateStatus('loading');
+      setExtensionsError(null);
+      return;
+    }
+
     let settled = false;
     setExtensionsGateStatus('loading');
     setExtensionsError(null);
@@ -516,10 +544,14 @@ export default function App() {
       window.clearTimeout(watchdogTimer);
       unsubscribe();
     };
-  }, [extensionsRetryTick]);
+  }, [canAccessPortal, extensionsRetryTick]);
 
   // Real-time Global Site Settings listener
   useEffect(() => {
+    if (!canAccessPortal) {
+      setSiteSettings(null);
+      return;
+    }
     const settingsQuery = query(
       collection(db, 'site_settings'),
       where('publicConfig', '==', true),
@@ -569,7 +601,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, []);
+  }, [canAccessPortal]);
 
   const activeSiteTheme = useMemo(() => resolveActiveSiteTheme(siteExtensions), [siteExtensions]);
   const effectiveDesktopThemeId: SiteThemeId =
@@ -710,7 +742,10 @@ export default function App() {
 
   // 2. Real-time Projects listener
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setProjects([]);
+      return;
+    }
 
     const projectsQuery = isAdmin
       ? query(collection(db, 'projects'), limit(100))
@@ -753,12 +788,16 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError, bumpTelemetry]);
 
   // 3. Real-time Updates listener
   const effectiveUpdatesLimit = siteSettings?.updatesQueryLimit || 200;
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setUpdates([]);
+      setDataLoading(false);
+      return;
+    }
 
     setDataLoading(true);
     const updatesQuery = isAdmin
@@ -826,11 +865,14 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, effectiveUpdatesLimit, captureFirestoreError, bumpTelemetry]);
+  }, [canAccessPortal, isAdmin, effectiveUpdatesLimit, captureFirestoreError, bumpTelemetry]);
 
   // 4. Real-time JSON Files listener
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setJsonFiles([]);
+      return;
+    }
 
     const jsonQuery = isAdmin
       ? query(collection(db, 'json_files'), limit(100))
@@ -873,11 +915,11 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError, bumpTelemetry]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError, bumpTelemetry]);
 
   // 5. Real-time Admin Invites, TOTP Status & Usage Logs listeners (Admin only)
   useEffect(() => {
-    if (!authReady || !isAdmin) {
+    if (!canAccessPortal || !isAdmin) {
       setAdminInvites([]);
       setTotpStatuses([]);
       setUsageLogs([]);
@@ -958,11 +1000,14 @@ export default function App() {
       unsubTotpStatus();
       unsubUsage();
     };
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError]);
 
   // 6. Real-time Categories listener
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setFirestoreCategories([]);
+      return;
+    }
 
     const categoriesQuery = isAdmin
       ? query(collection(db, 'categories'), limit(60))
@@ -996,11 +1041,11 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError]);
 
   // 7. Real-time Update Presets listener (Admin only)
   useEffect(() => {
-    if (!authReady || !isAdmin) {
+    if (!canAccessPortal || !isAdmin) {
       setSavedUpdatePresets([]);
       return;
     }
@@ -1036,7 +1081,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError]);
 
   const requestOpenDesktopApp = useCallback(
     (app: DesktopInternalAppId, maximized?: boolean) => {
@@ -1072,7 +1117,9 @@ export default function App() {
   }, [requestOpenDesktopApp]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !canAccessPortal || extensionsGateStatus !== 'ready') {
+      return;
+    }
     try {
       const url = new URL(window.location.href);
       if (focusedInternalApp === 'ecosystem') {
@@ -1095,10 +1142,13 @@ export default function App() {
     } catch {
       // Ignore history errors inside restricted frames
     }
-  }, [focusedInternalApp, activeEcosystemShareUid]);
+  }, [canAccessPortal, extensionsGateStatus, focusedInternalApp, activeEcosystemShareUid]);
 
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setEcosystemPages([]);
+      return;
+    }
 
     const ecoQuery = isAdmin
       ? query(collection(db, 'ecosystem_pages'), limit(40))
@@ -1123,10 +1173,14 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, isAdmin, captureFirestoreError]);
+  }, [canAccessPortal, isAdmin, captureFirestoreError]);
 
   useEffect(() => {
-    if (!authReady) return;
+    if (!canAccessPortal) {
+      setTargetedEcosystemPage(null);
+      setTargetedEcosystemStatus('idle');
+      return;
+    }
     if (!activeEcosystemShareUid) {
       setTargetedEcosystemPage(null);
       setTargetedEcosystemStatus('idle');
@@ -1169,12 +1223,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, activeEcosystemShareUid, ecosystemPages, isAdmin, bumpTelemetry]);
+  }, [canAccessPortal, activeEcosystemShareUid, ecosystemPages, isAdmin, bumpTelemetry]);
 
-  // 9. Desktop Workspace loader (/desktop/{uid} for verified users, localStorage for visitors)
+  // 9. Desktop Workspace loader (/desktop/{uid} for verified users)
   useEffect(() => {
-    if (!authReady) return;
-    if (!user || !user.emailVerified) {
+    if (!canAccessPortal || !user) {
       const guest = loadGuestDesktopWorkspace();
       setDesktopShortcuts(guest.shortcuts);
       setDesktopWallpaperId(guest.wallpaperId);
@@ -1215,10 +1268,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, bumpTelemetry, captureFirestoreError]);
+  }, [canAccessPortal, user, bumpTelemetry, captureFirestoreError]);
 
   // Auth actions
   const handleSignIn = async () => {
+    if (mobileBlock.blocked) return;
     setAuthLoading(true);
     setAuthMessage(null);
     try {
@@ -2757,6 +2811,154 @@ export default function App() {
               Camada acionada: {trackingProtection.layer}
             </p>
           )}
+        </section>
+      </main>
+    );
+  }
+
+  if (mobileBlock.blocked) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <section
+          role="alert"
+          className="max-w-lg w-full bg-slate-900 border border-slate-800 rounded-xl p-8 space-y-5 shadow-2xl"
+        >
+          <div className="flex items-center gap-3 text-amber-400">
+            <Monitor className="w-6 h-6 shrink-0" />
+            <h1 className="text-xl font-bold tracking-tight text-white">
+              Acesso exclusivo para Desktop
+            </h1>
+          </div>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            Esta plataforma não permite a entrada por versões mobile, tablets ou janelas compactas.
+            Acesse novamente usando um navegador Desktop em tela cheia ou janela de computador.
+          </p>
+          {mobileBlock.reason && (
+            <p className="text-xs font-mono text-amber-200 bg-amber-950/50 border border-amber-500/30 rounded-lg px-3.5 py-2.5">
+              {mobileBlock.reason}
+            </p>
+          )}
+          <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-4 text-xs font-mono text-slate-400 tabular-nums">
+            <span>Largura detectada: {mobileBlock.viewportWidth}px</span>
+            <span>Mínimo exigido: 768px</span>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <section
+          role="status"
+          className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-8 space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center gap-3 text-emerald-400">
+            <RefreshCw className="w-5 h-5 shrink-0 animate-spin" />
+            <h1 className="text-lg font-bold tracking-tight text-white">
+              Verificando sessão Google
+            </h1>
+          </div>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            Validando suas credenciais antes de carregar o ambiente de trabalho.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!isGoogleAuthenticated) {
+    const unverifiedAccount = Boolean(user && !user.emailVerified);
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <section className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-8 space-y-6 shadow-2xl">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-emerald-400">
+              Central de Updates · WazzimaGiygg
+            </p>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Login obrigatório com Google
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Entre com uma conta Google verificada para acessar o ambiente Desktop, os relatórios
+              e as páginas do ecossistema.
+            </p>
+          </div>
+
+          {unverifiedAccount && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs text-amber-200 space-y-1"
+            >
+              <p className="font-semibold text-amber-100">Conta sem e-mail verificado</p>
+              <p>
+                A conta conectada ({user?.email || 'sem e-mail'}) não possui verificação ativa.
+                Saia e escolha uma conta Google verificada.
+              </p>
+            </div>
+          )}
+
+          {authMessage && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-200"
+            >
+              {authMessage}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={() => void handleSignIn()}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-3 px-5 py-3 text-sm font-semibold text-slate-950 bg-white rounded-lg hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {authLoading ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-slate-700" />
+              ) : (
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+              )}
+              <span>{authLoading ? 'Conectando...' : 'Entrar com Google'}</span>
+            </button>
+
+            {unverifiedAccount && (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sair da conta atual</span>
+              </button>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <LogIn className="w-3.5 h-3.5 text-emerald-400" />
+              Autenticação via Firebase Auth
+            </span>
+            <span>Somente Desktop</span>
+          </div>
         </section>
       </main>
     );

@@ -450,7 +450,7 @@
         "activeTheme": {
           "type": "string",
           "description": "Selected theme key when the themes extension is active.",
-          "enum": ["default", "win1", "win31", "win95", "win98", "winme", "winxp"]
+          "enum": ["default", "win1", "win31", "win95", "win98", "winme", "winxp", "win7", "win10", "win11", "wikidiota", "stardew", "tf2", "genshin"]
         },
         "publicConfig": {
           "type": "boolean",
@@ -937,7 +937,7 @@
         "themeId": {
           "type": "string",
           "description": "Optional user-selected Desktop OS theme preference.",
-          "enum": ["auto", "default", "win1", "win31", "win95", "win98", "winme", "winxp"]
+          "enum": ["auto", "default", "win1", "win31", "win95", "win98", "winme", "winxp", "win7", "win10", "win11", "wikidiota", "stardew", "tf2", "genshin"]
         },
         "updatedAt": {
           "type": "string",

@@ -227,7 +227,7 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 300 &&
         data.category in ['themes', 'security', 'mobile', 'system'] &&
         data.enabled is bool &&
-        data.activeTheme in ['default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp'] &&
+        data.activeTheme in ['default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp', 'win7', 'win10', 'win11', 'wikidiota', 'stardew', 'tf2', 'genshin'] &&
         data.publicConfig == true &&
         isValidId(data.updatedBy) &&
         data.createdAt is timestamp &&
@@ -415,14 +415,14 @@ service cloud.firestore {
         data.shortcuts.size() <= 64 &&
         (data.shortcuts.size() == 0 || isValidDesktopShortcut(data.shortcuts[0])) &&
         data.wallpaperId in ['default', 'midnight', 'slate', 'emerald'] &&
-        (!('themeId' in data) || data.themeId in ['auto', 'default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp']) &&
+        (!('themeId' in data) || data.themeId in ['auto', 'default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp', 'win7', 'win10', 'win11', 'wikidiota', 'stardew', 'tf2', 'genshin']) &&
         data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isVerified() && isValidId(projectId) && (existing().published == true || isAdmin());
+      allow list: if isVerified() && (existing().published == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(projectId) &&
@@ -477,8 +477,8 @@ service cloud.firestore {
     }
 
     match /updates/{updateId} {
-      allow get: if isValidId(updateId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isVerified() && isValidId(updateId) && (existing().published == true || isAdmin());
+      allow list: if isVerified() && (existing().published == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(updateId) &&
@@ -594,8 +594,8 @@ service cloud.firestore {
     }
 
     match /json_files/{fileId} {
-      allow get: if isValidId(fileId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isVerified() && isValidId(fileId) && (existing().published == true || isAdmin());
+      allow list: if isVerified() && (existing().published == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(fileId) &&
@@ -648,8 +648,8 @@ service cloud.firestore {
 
     // Real-time site extensions: loaded before opening portal; managed strictly by the first administrator
     match /site_extensions/{extensionId} {
-      allow get: if isValidId(extensionId) && (existing().publicConfig == true || isBootstrappedAdmin());
-      allow list: if existing().publicConfig == true || isBootstrappedAdmin();
+      allow get: if isVerified() && isValidId(extensionId) && (existing().publicConfig == true || isBootstrappedAdmin());
+      allow list: if isVerified() && (existing().publicConfig == true || isBootstrappedAdmin());
 
       allow create: if isVerified() &&
         isValidId(extensionId) &&
@@ -678,8 +678,8 @@ service cloud.firestore {
 
     // Global administrator portal settings
     match /site_settings/{settingId} {
-      allow get: if isValidId(settingId) && (existing().publicConfig == true || isAdmin());
-      allow list: if existing().publicConfig == true || isAdmin();
+      allow get: if isVerified() && isValidId(settingId) && (existing().publicConfig == true || isAdmin());
+      allow list: if isVerified() && (existing().publicConfig == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(settingId) &&
@@ -708,8 +708,8 @@ service cloud.firestore {
 
     // Saved PDF report presets: publicly readable when publicPreset == true, managed by verified admins
     match /report_presets/{presetId} {
-      allow get: if isValidId(presetId) && (existing().publicPreset == true || isAdmin());
-      allow list: if existing().publicPreset == true || isAdmin();
+      allow get: if isVerified() && isValidId(presetId) && (existing().publicPreset == true || isAdmin());
+      allow list: if isVerified() && (existing().publicPreset == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(presetId) &&
@@ -740,8 +740,8 @@ service cloud.firestore {
 
     // Update categories: publicly readable when published == true; managed by verified admins
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isVerified() && isValidId(categoryId) && (existing().published == true || isAdmin());
+      allow list: if isVerified() && (existing().published == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(categoryId) &&
@@ -797,8 +797,8 @@ service cloud.firestore {
 
     // UID-shareable WazzimaGiygg Ecosystem pages: publicly readable when published == true
     match /ecosystem_pages/{shareId} {
-      allow get: if isValidId(shareId) && (existing().published == true || isAdmin());
-      allow list: if existing().published == true || isAdmin();
+      allow get: if isVerified() && isValidId(shareId) && (existing().published == true || isAdmin());
+      allow list: if isVerified() && (existing().published == true || isAdmin());
 
       allow create: if isVerified() &&
         isValidId(shareId) &&

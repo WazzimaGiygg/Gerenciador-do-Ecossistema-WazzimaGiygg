@@ -170,7 +170,21 @@ export interface AdminTotpStatusRecord {
   lastVerifiedAt: Timestamp | null;
 }
 
-export type SiteThemeId = 'default' | 'win1' | 'win31' | 'win95' | 'win98' | 'winme' | 'winxp';
+export type SiteThemeId =
+  | 'default'
+  | 'win1'
+  | 'win31'
+  | 'win95'
+  | 'win98'
+  | 'winme'
+  | 'winxp'
+  | 'win7'
+  | 'win10'
+  | 'win11'
+  | 'wikidiota'
+  | 'stardew'
+  | 'tf2'
+  | 'genshin';
 
 export type DesktopThemePreference = 'auto' | SiteThemeId;
 
