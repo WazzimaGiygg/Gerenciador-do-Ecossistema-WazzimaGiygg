@@ -2797,7 +2797,9 @@ export default function App() {
           <div className="flex items-center gap-3 text-rose-400">
             <ShieldCheck className="w-6 h-6 shrink-0" />
             <h1 className="text-lg font-bold tracking-tight">
-              Acesso Restrito · Proteção Anti-Rastreio
+              {trackingProtection.layer === 'iframe-ancestors-shield'
+                ? 'Acesso Restrito · Iframe Não Autorizado'
+                : 'Acesso Restrito · Proteção Anti-Rastreio'}
             </h1>
           </div>
           <p className="text-sm font-mono text-rose-200 bg-rose-950/60 border border-rose-500/30 rounded-lg px-3.5 py-2.5">

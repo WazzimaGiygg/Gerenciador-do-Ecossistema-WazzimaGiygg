@@ -14,7 +14,11 @@ const BLOCKED_ARCHIVE_REFERER_OR_ORIGIN =
 const BLOCKED_ARCHIVE_OR_PROBE_PATH =
   /^\/(?:web\/(?:\d{4,14}|\*)|save\/|spn2?\/|__wb\/|_static\/js\/wombat|cdx\/(?:search|api)|timemap\/|timegate\/|memento\/|\.well-known\/memento|wayback\/|replay\/|w\/(?:api|index|load)\.php|wikia\.php|__wikia\/|__wikidot\/)/i;
 
+const AI_STUDIO_FRAME_ANCESTORS_CSP =
+  "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com;";
+
 function applyAntiTrackingAndNoArchiveHeaders(res: ServerResponse): void {
+  res.setHeader('Content-Security-Policy', AI_STUDIO_FRAME_ANCESTORS_CSP);
   res.setHeader(
     'X-Robots-Tag',
     'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai'

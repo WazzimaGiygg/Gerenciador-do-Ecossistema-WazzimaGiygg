@@ -147,6 +147,29 @@ const TRACKING_PARAM_SET = new Set<string>(
   TRACKING_QUERY_PARAMS.map((p) => p.toLowerCase())
 );
 
+const ALLOWED_AI_STUDIO_FRAME_HOST_REGEX =
+  /^(?:aistudio\.google\.com|makersuite\.google\.com|(?:[a-z0-9-]+\.)+aistudio\.google\.com|(?:[a-z0-9-]+\.)+usercontent\.goog|(?:[a-z0-9-]+\.)+googleusercontent\.com)$/i;
+
+export function isAllowedAiStudioFrameOrigin(
+  originOrUrl: string,
+  currentOrigin?: string
+): boolean {
+  if (!originOrUrl || originOrUrl === 'null') return false;
+  if (currentOrigin && currentOrigin !== 'null' && originOrUrl === currentOrigin) {
+    return true;
+  }
+  try {
+    const parsed = new URL(originOrUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (currentOrigin && currentOrigin !== 'null' && parsed.origin === currentOrigin) {
+      return true;
+    }
+    return ALLOWED_AI_STUDIO_FRAME_HOST_REGEX.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export interface TrackingProtectionResult {
   allowed: boolean;
   reason: string | null;
@@ -243,6 +266,12 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
     title: 'Camada 10 · Bloqueio de Vazamento WebRTC & Popups Rastreadores',
     mechanism: 'Filtragem de servidores STUN/TURN externos em RTCPeerConnection + guardião em window.open',
     scope: 'Previne descoberta silenciosa de IP via ICE/WebRTC e abertura de janelas para rastreadores.',
+  },
+  {
+    id: 'iframe-ancestors-shield',
+    title: 'Camada 11 · Bloqueio de Incorporação em Iframe (Exceto Google AI Studio)',
+    mechanism: 'CSP frame-ancestors + validação estrita de window.top, ancestorOrigins e referrer para aistudio.google.com',
+    scope: 'Impede exibição do site dentro de iframes de terceiros, liberando apenas acesso direto e Google AI Studio.',
   },
 ];
 
@@ -854,6 +883,48 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
     }
   }
 
+  let isEmbeddedFrame = false;
+  try {
+    isEmbeddedFrame = window.self !== window.top;
+  } catch {
+    isEmbeddedFrame = true;
+  }
+
+  if (isEmbeddedFrame) {
+    let isSameOriginTop = false;
+    try {
+      isSameOriginTop = Boolean(
+        window.top && loc.origin !== 'null' && window.top.location.origin === loc.origin
+      );
+    } catch {
+      isSameOriginTop = false;
+    }
+
+    if (loc.ancestorOrigins && loc.ancestorOrigins.length > 0) {
+      for (let i = 0; i < loc.ancestorOrigins.length; i += 1) {
+        const ancestorOrigin = loc.ancestorOrigins[i];
+        if (!isAllowedAiStudioFrameOrigin(ancestorOrigin, loc.origin)) {
+          return {
+            allowed: false,
+            reason: `${CHRONUS_DENIED_MESSAGE} (Incorporação em iframe bloqueada: este site só pode ser exibido diretamente ou no Google AI Studio)`,
+            layer: 'iframe-ancestors-shield',
+            checkedAt,
+          };
+        }
+      }
+    } else if (!isSameOriginTop) {
+      const parentReferrer = typeof document !== 'undefined' ? document.referrer || '' : '';
+      if (!isAllowedAiStudioFrameOrigin(parentReferrer, loc.origin)) {
+        return {
+          allowed: false,
+          reason: `${CHRONUS_DENIED_MESSAGE} (Incorporação em iframe bloqueada: origem pai não autorizada fora do Google AI Studio)`,
+          layer: 'iframe-ancestors-shield',
+          checkedAt,
+        };
+      }
+    }
+  }
+
   if (hasWaybackGlobalInjection(win)) {
     return {
       allowed: false,
@@ -1173,10 +1244,11 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
     const isAiStudioFrame =
       window.self !== window.top &&
       ((ancestors &&
-        Array.from(ancestors).some((origin) =>
-          /aistudio\.google\.com|makersuite\.google\.com|usercontent\.goog/i.test(origin)
+        ancestors.length > 0 &&
+        Array.from(ancestors).every((origin) =>
+          isAllowedAiStudioFrameOrigin(origin, window.location.origin)
         )) ||
-        /aistudio\.google\.com|makersuite\.google\.com/i.test(document.referrer || ''));
+        isAllowedAiStudioFrameOrigin(document.referrer || '', window.location.origin));
 
     if (!isAiStudioFrame) {
       if (window.name && window.name !== OWN_WINDOW_MARKER) {
