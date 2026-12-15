@@ -1,4 +1,5 @@
 import {
+  AD_AND_ANALYTICS_TRACKER_DOMAIN_REGEX,
   ARCHIVE_PROBE_PATH_REGEX,
   ARCHIVE_RESTRICTED_DOMAIN_REGEX,
   ARCHIVE_UA_REGEX,
@@ -12,6 +13,7 @@ import {
   FANDOM_DOMAIN_REGEX,
   FANDOM_UA_REGEX,
   isArchiveQueryOrPath,
+  isGoogleServiceHostname,
   isGoogleServiceUserAgent,
   MALICIOUS_OR_DANGEROUS_DOMAIN_REGEX,
   MALICIOUS_PROBE_PATH_REGEX,
@@ -1409,22 +1411,51 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
     }
   }
 
-  // 9b. Channel 6: window.open popup tracker/archive firewall (never touches Google Auth popups)
+  // 9b. Channel 6: window.open popup tracker/archive firewall (never touches Google/Firebase Auth or blank opener popups)
   if (typeof window.open === 'function') {
     const originalWindowOpen = window.open.bind(window);
+    const isAuthOrSameOriginPopup = (rawTargetUrl: string): boolean => {
+      const trimmed = rawTargetUrl.trim();
+      if (!trimmed || trimmed.toLowerCase() === 'about:blank') {
+        return true;
+      }
+      try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.origin === window.location.origin) {
+          return true;
+        }
+        const host = parsed.hostname.toLowerCase();
+        return (
+          isGoogleServiceHostname(host) &&
+          !AD_AND_ANALYTICS_TRACKER_DOMAIN_REGEX.test(host)
+        );
+      } catch {
+        return false;
+      }
+    };
+
     const guardedWindowOpen = (
       url?: string | URL,
       target?: string,
       features?: string
     ): Window | null => {
       const urlStr = url ? (typeof url === 'string' ? url : url.toString()) : '';
-      if (urlStr && isKnownTrackerUrl(urlStr)) {
+      if (isAuthOrSameOriginPopup(urlStr)) {
+        if (features !== undefined) {
+          return originalWindowOpen(url, target, features);
+        }
+        if (target !== undefined) {
+          return originalWindowOpen(url, target);
+        }
+        return originalWindowOpen(url);
+      }
+      if (isKnownTrackerUrl(urlStr)) {
         state.trackersBlocked += 1;
         recordBlockedEvent('Popup Rastreador/Arquivo Bloqueado', urlStr);
         notifyListeners();
         return null;
       }
-      const cleaned = urlStr ? sanitizeOutboundUrl(urlStr) : '';
+      const cleaned = sanitizeOutboundUrl(urlStr);
       const relFeatures = features ? `${features},noopener,noreferrer` : 'noopener,noreferrer';
       return originalWindowOpen(cleaned || undefined, target, relFeatures);
     };

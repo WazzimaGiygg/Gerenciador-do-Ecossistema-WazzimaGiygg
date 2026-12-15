@@ -1278,8 +1278,23 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : 'Falha ao autenticar com o Google.';
-      if (!msg.includes('popup-closed-by-user')) {
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
+        // Ignora fechamento manual ou clique duplicado
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthMessage(
+          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site nas configurações da barra de endereço e tente entrar novamente.'
+        );
+      } else {
         setAuthMessage(msg);
       }
     } finally {
