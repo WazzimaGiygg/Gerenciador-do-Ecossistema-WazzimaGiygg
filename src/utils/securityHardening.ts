@@ -119,8 +119,8 @@ export function buildSecurityAuditReport(params: {
       passed: params.extensionsLoaded,
     },
     {
-      id: 'anti-tracking-8-layers',
-      label: 'Escudo Anti-Rastreio & Anti-Arquivo (8 Camadas)',
+      id: 'anti-tracking-10-layers',
+      label: 'Escudo Anti-Rastreio & Wayback Machine (10 Camadas)',
       detail: `${shield.linksHardened} link(s) blindado(s) · ${shield.trackersBlocked} bloqueio(s) · ${shield.nodesScrubbed} nó(s) saneado(s).`,
       passed: shield.initialized && shield.protectionStatus.allowed,
     },

@@ -49,7 +49,23 @@ User-agent: ReplayWeb
 Disallow: /
 User-agent: archive_bot
 Disallow: /
+User-agent: ArchiveBot
+Disallow: /
+User-agent: ArchiveTeam
+Disallow: /
+User-agent: archive-team
+Disallow: /
+User-agent: archive.today
+Disallow: /
+User-agent: archive.is
+Disallow: /
+User-agent: archive.ph
+Disallow: /
 User-agent: perma.cc
+Disallow: /
+User-agent: SingleFile
+Disallow: /
+User-agent: Monolith
 Disallow: /
 
 # Bloqueio de ferramentas, rastreadores e bots da Wikipedia, Wikimedia Foundation, MediaWiki, Fandom e Wikidot

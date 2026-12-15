@@ -17,6 +17,7 @@ import {
   sanitizeUrlString,
   subscribeAntiTracking,
 } from '../utils/antiTracking';
+import { checkRestrictedUrl } from '../lib/trackingNetworkRules';
 
 export type PrivacyModalTab = 'anti-tracking' | 'lgpd';
 
@@ -37,6 +38,7 @@ export const PrivacyShieldModal: React.FC<PrivacyShieldModalProps> = ({
   const [cleanResult, setCleanResult] = useState<{
     cleanedUrl: string;
     removedParams: string[];
+    restrictedCategory: string | null;
   } | null>(null);
   const [clearedMsg, setClearedMsg] = useState<string | null>(null);
 
@@ -46,10 +48,13 @@ export const PrivacyShieldModal: React.FC<PrivacyShieldModalProps> = ({
 
   const handleSanitizeTest = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = sanitizeUrlString(urlInput.trim());
+    const trimmed = urlInput.trim();
+    const res = sanitizeUrlString(trimmed);
+    const restriction = checkRestrictedUrl(trimmed);
     setCleanResult({
       cleanedUrl: res.cleanedUrl,
       removedParams: res.removedParams,
+      restrictedCategory: restriction.restricted ? restriction.category : null,
     });
   };
 
@@ -214,6 +219,11 @@ export const PrivacyShieldModal: React.FC<PrivacyShieldModalProps> = ({
                 </div>
                 {cleanResult && (
                   <div className="bg-white border border-slate-200 rounded p-2.5 space-y-1">
+                    {cleanResult.restrictedCategory && (
+                      <p className="text-[11px] font-semibold text-rose-700">
+                        Bloqueado pelas barreiras do site (categoria: {cleanResult.restrictedCategory})
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-500">
                       {cleanResult.removedParams.length > 0
                         ? `Removido(s): ${cleanResult.removedParams.join(', ')}`
@@ -360,9 +370,9 @@ export const PrivacyShieldModal: React.FC<PrivacyShieldModalProps> = ({
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-          <span className="text-slate-500">
-            Referrer-Policy: <span className="font-mono text-slate-700">no-referrer</span>
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500 font-mono text-[11px]">
+            X-Archive-Control: no-archive · Cache-Control: no-store · Referrer-Policy: no-referrer
           </span>
           <button
             type="button"

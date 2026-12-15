@@ -131,6 +131,15 @@ export const TRACKING_QUERY_PARAMS = [
   'ysclid',
   '_branch_match_id',
   '_openstat',
+  '_gl',
+  '_ga',
+  '_gid',
+  '_gcl_au',
+  '_gcl_aw',
+  '_gcl_dc',
+  '_fbp',
+  '_fbc',
+  'gad_source',
   'amp',
 ] as const;
 
@@ -222,6 +231,18 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
     title: 'Camada 8 · Isolamento de window.name e Higienização Local',
     mechanism: 'Descarte de payloads cross-site em window.name + limpeza de cookies/chaves não essenciais',
     scope: 'Bloqueia rastreamento entre abas e preserva apenas autenticação essencial do Firebase.',
+  },
+  {
+    id: 'http-server-403-nostore',
+    title: 'Camada 9 · Rejeição HTTP 403 & Cache-Control no-store no Servidor',
+    mechanism: 'Middleware de resposta 403 para bots/Memento/Referer de arquivo + Cache-Control: no-store',
+    scope: 'Impede que crawlers do Wayback Machine, SavePageNow e CommonCrawl recebam ou armazenem páginas.',
+  },
+  {
+    id: 'webrtc-windowopen-guard',
+    title: 'Camada 10 · Bloqueio de Vazamento WebRTC & Popups Rastreadores',
+    mechanism: 'Filtragem de servidores STUN/TURN externos em RTCPeerConnection + guardião em window.open',
+    scope: 'Previne descoberta silenciosa de IP via ICE/WebRTC e abertura de janelas para rastreadores.',
   },
 ];
 
@@ -463,7 +484,16 @@ function hasWaybackGlobalInjection(win: Record<string, unknown>): boolean {
     win.__archive_it !== undefined ||
     win.__wb_window !== undefined ||
     win.wb_playback !== undefined ||
-    win.$WB !== undefined
+    win.$WB !== undefined ||
+    win.WB_wombat_self !== undefined ||
+    win.WB_wombat_document !== undefined ||
+    win.WB_wombat_frames !== undefined ||
+    win.__wb_module_loaded !== undefined ||
+    win.____wb_pmw !== undefined ||
+    win.__wb_rewrite !== undefined ||
+    win.__archive_live_web !== undefined ||
+    win.archive_analytics !== undefined ||
+    win._wm_state !== undefined
   ) {
     return true;
   }
@@ -855,8 +885,9 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
       document.getElementById('wm-graph-anchor') ||
       document.getElementById('donato') ||
       document.getElementById('__wb_spinning_logo__') ||
+      document.getElementById('wm-ipp-style') ||
       document.querySelector(
-        '[id^="wm-ipp"], script[src*="web.archive.org"], script[src*="ait-client-rewrite"], script[src*="bundle-playback"], script[src*="/_static/js/wombat"], script[src*="pywb"], iframe[src*="web.archive.org"], iframe[src*="archive.today"], iframe[src*="archive.is"], iframe[src*="archive.ph"], iframe[src*="perma.cc"], script[src*="fandom.com"], script[src*="nocookie.net"], script[src*="wikidot.com"], script[src*="wdfiles.com"], script[src*="wikimedia.org"], script[src*=".onion"], iframe[src*=".onion"], link[rel~="onion-location" i], meta[http-equiv="onion-location" i], meta[name="onion-location" i]'
+        '[id^="wm-ipp"], [data-wb-orig-src], [data-wb-orig-href], link[href*="web.archive.org"], link[href*="/_static/css/"], script[src*="archive.org"], script[src*="archive-it.org"], script[src*="web.archive.org"], script[src*="ait-client-rewrite"], script[src*="bundle-playback"], script[src*="/_static/js/wombat"], script[src*="pywb"], script[src*="replayweb"], iframe[src*="web.archive.org"], iframe[src*="archive.today"], iframe[src*="archive.is"], iframe[src*="archive.ph"], iframe[src*="perma.cc"], script[src*="fandom.com"], script[src*="nocookie.net"], script[src*="wikidot.com"], script[src*="wdfiles.com"], script[src*="wikimedia.org"], script[src*=".onion"], iframe[src*=".onion"], link[rel~="onion-location" i], meta[http-equiv="onion-location" i], meta[name="onion-location" i]'
       )
     ) {
       return {
@@ -999,6 +1030,20 @@ function scrubTrackingDomNodes(root: ParentNode): void {
       form.removeAttribute('action');
       state.nodesScrubbed += 1;
     }
+  });
+
+  // Remove any injected Wayback Machine toolbar or rewrite attributes
+  root
+    .querySelectorAll('[id^="wm-ipp"], #wm-toolbar, #wm-graph-anchor, #donato, #__wb_spinning_logo__, style#wm-ipp-style')
+    .forEach((node) => {
+      node.remove();
+      state.trackersBlocked += 1;
+      state.nodesScrubbed += 1;
+    });
+  root.querySelectorAll('[data-wb-orig-src], [data-wb-orig-href]').forEach((node) => {
+    node.removeAttribute('data-wb-orig-src');
+    node.removeAttribute('data-wb-orig-href');
+    state.nodesScrubbed += 1;
   });
 
   if (root instanceof HTMLAnchorElement) {
@@ -1289,6 +1334,57 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
       safeOverrideProperty(window, 'WebSocket', GuardedWebSocket);
     } catch {
       // Ignore non-configurable WebSocket
+    }
+  }
+
+  // 9b. Channel 6: window.open popup tracker/archive firewall (never touches Google Auth popups)
+  if (typeof window.open === 'function') {
+    const originalWindowOpen = window.open.bind(window);
+    const guardedWindowOpen = (
+      url?: string | URL,
+      target?: string,
+      features?: string
+    ): Window | null => {
+      const urlStr = url ? (typeof url === 'string' ? url : url.toString()) : '';
+      if (urlStr && isKnownTrackerUrl(urlStr)) {
+        state.trackersBlocked += 1;
+        recordBlockedEvent('Popup Rastreador/Arquivo Bloqueado', urlStr);
+        notifyListeners();
+        return null;
+      }
+      const cleaned = urlStr ? sanitizeOutboundUrl(urlStr) : '';
+      const relFeatures = features ? `${features},noopener,noreferrer` : 'noopener,noreferrer';
+      return originalWindowOpen(cleaned || undefined, target, relFeatures);
+    };
+    safeOverrideProperty(window, 'open', guardedWindowOpen);
+  }
+
+  // 9c. Channel 7: WebRTC ICE/STUN/TURN IP-leak barrier
+  const winRtc = window as unknown as {
+    RTCPeerConnection?: typeof RTCPeerConnection;
+  };
+  if (typeof winRtc.RTCPeerConnection === 'function') {
+    const OriginalRtc = winRtc.RTCPeerConnection;
+    try {
+      const GuardedRtc = function (
+        this: RTCPeerConnection,
+        config?: RTCConfiguration
+      ) {
+        const sanitizedConfig: RTCConfiguration = {
+          ...(config || {}),
+          iceServers: [],
+        };
+        if (config?.iceServers && config.iceServers.length > 0) {
+          state.trackersBlocked += 1;
+          recordBlockedEvent('WebRTC STUN/TURN Neutralizado', 'iceServers removidos');
+          notifyListeners();
+        }
+        return new OriginalRtc(sanitizedConfig);
+      } as unknown as typeof RTCPeerConnection;
+      GuardedRtc.prototype = OriginalRtc.prototype;
+      safeOverrideProperty(window, 'RTCPeerConnection', GuardedRtc);
+    } catch {
+      // Ignore non-configurable RTCPeerConnection
     }
   }
 

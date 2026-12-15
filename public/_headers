@@ -18,8 +18,15 @@
   X-Robots-Tag: SavePageNow: noindex, noarchive, nofollow, nosnippet
   X-Robots-Tag: warcprox: noindex, noarchive, nofollow, nosnippet
   X-Robots-Tag: Brozzler: noindex, noarchive, nofollow, nosnippet
-  X-Archive-Control: no-archive
+  X-Robots-Tag: ArchiveTeam: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: ArchiveBot: noindex, noarchive, nofollow, nosnippet
+  X-Robots-Tag: Browsertrix: noindex, noarchive, nofollow, nosnippet
+  X-Archive-Control: no-archive, no-store, no-wayback
   X-No-Archive: 1
+  X-Wayback-Exclude: true
+  Cache-Control: no-store, no-cache, must-revalidate, private, max-age=0
+  Pragma: no-cache
+  Expires: 0
   Referrer-Policy: no-referrer
   Permissions-Policy: interest-cohort=(), browsing-topics=(), run-ad-auction=(), join-ad-interest-group=(), attribution-reporting=(), private-aggregation=(), shared-storage=(), camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=(), hid=(), serial=(), screen-wake-lock=(), idle-detection=(), display-capture=()
   X-Content-Type-Options: nosniff
