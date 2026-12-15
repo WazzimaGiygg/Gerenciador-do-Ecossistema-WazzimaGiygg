@@ -29,6 +29,7 @@ import {
   Minimize2,
   Minus,
   Newspaper,
+  Palette,
   Plus,
   Printer,
   RefreshCw,
@@ -62,13 +63,16 @@ import {
 import {
   BLUEPRINT_LIMITS,
   DesktopShortcutItem,
+  DesktopThemePreference,
   DesktopWallpaperId,
   ProjectRecord,
+  SiteThemeId,
   UpdateRecord,
 } from '../types';
 import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { PrivacyModalTab } from './PrivacyShieldModal';
 import { getAntiTrackingSnapshot } from '../utils/antiTracking';
+import { getSiteThemeDefinition, SITE_THEME_CATALOG } from '../utils/siteExtensions';
 
 export type DesktopInternalAppId =
   | 'sheet'
@@ -146,6 +150,9 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
 export interface DesktopWorkspaceViewProps {
   shortcuts: DesktopShortcutItem[];
   wallpaperId: DesktopWallpaperId;
+  activeThemeId: SiteThemeId;
+  desktopThemePref: DesktopThemePreference;
+  globalAdminThemeId: SiteThemeId;
   hasUnsavedChanges: boolean;
   saving: boolean;
   isAuthenticated: boolean;
@@ -165,6 +172,7 @@ export interface DesktopWorkspaceViewProps {
     nextShortcuts: DesktopShortcutItem[],
     nextWallpaperId?: DesktopWallpaperId
   ) => void;
+  onSelectDesktopTheme: (pref: DesktopThemePreference) => void;
   onForceSave: () => Promise<void>;
   onResetDefaults: () => void;
   onOpenPdfModal: () => void;
@@ -277,9 +285,23 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
   }
 }
 
+function renderWindowsFlagMark(sizeClass = 'w-3.5 h-3.5'): React.ReactNode {
+  return (
+    <svg viewBox="0 0 16 16" className={`${sizeClass} shrink-0`} aria-hidden="true">
+      <rect x="1" y="2" width="6" height="5" fill="#ea4335" />
+      <rect x="8" y="2" width="7" height="5" fill="#34a853" />
+      <rect x="1" y="8" width="6" height="6" fill="#4285f4" />
+      <rect x="8" y="8" width="7" height="6" fill="#fbbc05" />
+    </svg>
+  );
+}
+
 export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   shortcuts,
   wallpaperId,
+  activeThemeId,
+  desktopThemePref,
+  globalAdminThemeId,
   hasUnsavedChanges,
   saving,
   isAuthenticated,
@@ -296,6 +318,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   renderAppWindow,
   onActiveInternalAppChange,
   onChangeDesktopState,
+  onSelectDesktopTheme,
   onForceSave,
   onResetDefaults,
   onOpenPdfModal,
@@ -340,6 +363,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
 
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
+  const [themesModalOpen, setThemesModalOpen] = useState(false);
 
   // Dragging floating windows
   const dragSessionRef = useRef<{
@@ -451,6 +475,25 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     () => DESKTOP_WALLPAPERS.find((w) => w.id === wallpaperId) || DESKTOP_WALLPAPERS[0],
     [wallpaperId]
   );
+
+  const activeTheme = useMemo(
+    () => getSiteThemeDefinition(activeThemeId),
+    [activeThemeId]
+  );
+  const isRetroTheme = activeTheme.id !== 'default';
+  const isLightRetroMenu =
+    activeTheme.id === 'win1' ||
+    activeTheme.id === 'win31' ||
+    activeTheme.id === 'win95' ||
+    activeTheme.id === 'win98' ||
+    activeTheme.id === 'winme' ||
+    activeTheme.id === 'winxp';
+  const isLightTaskbar =
+    activeTheme.id === 'win1' ||
+    activeTheme.id === 'win31' ||
+    activeTheme.id === 'win95' ||
+    activeTheme.id === 'win98' ||
+    activeTheme.id === 'winme';
 
   const shortcutByCell = useMemo(() => {
     const map = new Map<string, DesktopShortcutItem>();
@@ -848,7 +891,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   return (
     <main
       aria-label="Desktop WazzimaGiygg Core"
-      className="h-dvh w-screen overflow-hidden flex flex-col isolate bg-slate-950"
+      data-desktop-theme={activeTheme.id}
+      style={isRetroTheme ? { fontFamily: activeTheme.fontFamily } : undefined}
+      className="desktop-shell h-dvh w-screen overflow-hidden flex flex-col isolate bg-slate-950"
     >
       {/* Main Full-Viewport Desktop Environment Container */}
       <div
@@ -857,7 +902,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           setOpenMenu(null);
           setContextMenu(null);
         }}
-        className={`relative w-full flex-1 overflow-hidden select-none flex flex-col ${currentWallpaper.surfaceClass}`}
+        style={isRetroTheme ? { background: activeTheme.desktopBackgroundCss } : undefined}
+        className={`relative w-full flex-1 overflow-hidden select-none flex flex-col ${
+          isRetroTheme ? '' : currentWallpaper.surfaceClass
+        }`}
       >
         {/* Optional Admin Announcement / Read-Only Notice Strip */}
         {((announcementText && !announcementDismissed) || readOnlyNoticeMode) && (
@@ -941,14 +989,36 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         }}
                         onContextMenu={(e) => handleDesktopContextMenu(e, { x, y }, icon)}
                         title={`${icon.title} — Clique para abrir ou arraste para mover`}
-                        className={`w-full h-full flex flex-col items-center justify-center gap-1 p-0.5 rounded hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer ${
-                          draggedShortcutId === icon.id ? 'opacity-50' : ''
-                        }`}
+                        className={`w-full h-full flex flex-col items-center justify-center gap-1 p-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer ${
+                          activeTheme.id === 'win1' || activeTheme.id === 'win31'
+                            ? 'hover:bg-black/15'
+                            : 'hover:bg-white/15'
+                        } ${draggedShortcutId === icon.id ? 'opacity-50' : ''}`}
                       >
-                        <span className="text-white drop-shadow">
+                        <span
+                          className={
+                            activeTheme.id === 'win31'
+                              ? 'text-slate-900 bg-white/85 p-1 border border-black'
+                              : activeTheme.id === 'win1'
+                              ? 'text-black bg-white p-1 border-2 border-black'
+                              : 'text-white drop-shadow'
+                          }
+                        >
                           {renderDesktopIcon(icon.iconKey, 'w-5 h-5')}
                         </span>
-                        <span className="text-[10px] leading-tight font-medium text-white bg-black/55 px-1 py-0.5 rounded max-w-full truncate">
+                        <span
+                          style={{
+                            backgroundColor: activeTheme.iconLabelBg,
+                            color: activeTheme.iconLabelText,
+                          }}
+                          className={`text-[10px] leading-tight font-medium px-1 py-0.5 max-w-full truncate ${
+                            activeTheme.id === 'win1'
+                              ? 'border border-black'
+                              : activeTheme.id === 'default' || activeTheme.id === 'winxp'
+                              ? 'rounded'
+                              : ''
+                          }`}
+                        >
                           {icon.title}
                         </span>
                       </button>
@@ -972,7 +1042,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 onContextMenu={(e) =>
                   handleDesktopContextMenu(e, { x: icon.x, y: icon.y }, icon)
                 }
-                className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-lg bg-white/10 border border-white/15 text-white hover:bg-white/20 cursor-pointer min-h-[76px]"
+                className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-lg cursor-pointer min-h-[76px] ${
+                  activeTheme.id === 'win31' || activeTheme.id === 'win1'
+                    ? 'bg-white/90 border-2 border-black text-black'
+                    : 'bg-white/10 border border-white/15 text-white hover:bg-white/20'
+                }`}
               >
                 {renderDesktopIcon(icon.iconKey, 'w-6 h-6')}
                 <span className="text-[11px] font-medium text-center line-clamp-2 leading-tight">
@@ -987,6 +1061,13 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             if (win.minimized) return null;
             const isActive = activeWindowId === win.id;
             const internalAppId = modeToInternalAppId(win.mode);
+            const winCtrlClass =
+              activeTheme.id === 'winxp'
+                ? 'w-6 h-6 rounded border border-white/70 bg-white/15 hover:bg-white/30 text-white flex items-center justify-center cursor-pointer'
+                : isRetroTheme
+                ? 'w-5 h-5 desktop-bevel-outset flex items-center justify-center cursor-pointer text-black'
+                : 'w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer';
+
             return (
               <div
                 key={win.id}
@@ -1003,6 +1084,8 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         width: '100%',
                         height: '100%',
                         zIndex: win.zIndex,
+                        backgroundColor: activeTheme.windowFrameBg,
+                        border: isRetroTheme ? activeTheme.windowBorderCss : undefined,
                       }
                     : {
                         top: `${win.y}px`,
@@ -1010,11 +1093,22 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         width: `${win.width}px`,
                         height: `${win.height}px`,
                         zIndex: win.zIndex,
+                        backgroundColor: activeTheme.windowFrameBg,
+                        border: isRetroTheme ? activeTheme.windowBorderCss : undefined,
+                        borderRadius: `${activeTheme.windowRadiusPx}px`,
                       }
                 }
-                className={`absolute flex flex-col bg-white text-slate-900 overflow-hidden shadow-2xl border transition-shadow ${
-                  win.maximized ? 'rounded-none' : 'rounded-xl resize min-w-[300px] min-h-[240px]'
-                } ${isActive ? 'border-sky-500 ring-1 ring-sky-400/50' : 'border-slate-700/60'}`}
+                className={`desktop-window absolute flex flex-col text-slate-900 overflow-hidden transition-shadow ${
+                  win.maximized
+                    ? 'rounded-none'
+                    : 'resize min-w-[300px] min-h-[240px]'
+                } ${
+                  isRetroTheme
+                    ? 'p-[2px]'
+                    : `shadow-2xl border ${
+                        isActive ? 'border-sky-500 ring-1 ring-sky-400/50' : 'border-slate-700/60'
+                      }`
+                }`}
               >
                 {/* Window Header (Draggable) */}
                 <div
@@ -1032,12 +1126,20 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     };
                   }}
                   onDoubleClick={() => handleToggleMaximizeWindow(win.id)}
-                  className={`px-3 py-2 flex items-center justify-between gap-2 select-none shrink-0 ${
+                  style={{
+                    background: isActive
+                      ? activeTheme.titlebarCss
+                      : activeTheme.inactiveTitlebarCss,
+                    color: isActive
+                      ? activeTheme.titleTextColor
+                      : activeTheme.inactiveTitleTextColor,
+                  }}
+                  className={`px-2.5 py-1.5 flex items-center justify-between gap-2 select-none shrink-0 ${
                     win.maximized ? '' : 'cursor-move'
                   } ${
-                    isActive
-                      ? 'bg-gradient-to-r from-[#005a9e] to-[#0078d7] text-white'
-                      : 'bg-slate-800 text-slate-200'
+                    activeTheme.id === 'win1' || activeTheme.id === 'win31'
+                      ? 'border-b border-black'
+                      : ''
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -1055,7 +1157,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         rel="noopener noreferrer nofollow"
                         referrerPolicy="no-referrer"
                         title="Abrir em nova guia caso o site bloqueie incorporação"
-                        className="px-2 py-1 text-[11px] font-medium bg-white/15 hover:bg-white/25 rounded text-white inline-flex items-center gap-1 no-underline"
+                        className={`px-2 py-0.5 text-[11px] font-medium inline-flex items-center gap-1 no-underline ${
+                          isLightTaskbar && isActive
+                            ? 'bg-white/20 hover:bg-white/30 text-white border border-white/30'
+                            : 'bg-white/15 hover:bg-white/25 rounded text-white'
+                        }`}
                       >
                         <ExternalLink className="w-3 h-3" />
                         <span className="hidden sm:inline">Nova guia</span>
@@ -1069,9 +1175,17 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       }}
                       title="Minimizar"
                       aria-label="Minimizar janela"
-                      className="w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                      style={
+                        isRetroTheme && activeTheme.id !== 'winxp'
+                          ? {
+                              backgroundColor: activeTheme.closeBtnBgCss,
+                              color: activeTheme.closeBtnTextColor,
+                            }
+                          : undefined
+                      }
+                      className={winCtrlClass}
                     >
-                      <Minus className="w-3.5 h-3.5" />
+                      <Minus className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
@@ -1081,9 +1195,17 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       }}
                       title={win.maximized ? 'Restaurar tamanho' : 'Maximizar'}
                       aria-label={win.maximized ? 'Restaurar janela' : 'Maximizar janela'}
-                      className="w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                      style={
+                        isRetroTheme && activeTheme.id !== 'winxp'
+                          ? {
+                              backgroundColor: activeTheme.closeBtnBgCss,
+                              color: activeTheme.closeBtnTextColor,
+                            }
+                          : undefined
+                      }
+                      className={winCtrlClass}
                     >
-                      <Square className="w-3 h-3" />
+                      <Square className="w-2.5 h-2.5" />
                     </button>
                     <button
                       type="button"
@@ -1093,9 +1215,28 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       }}
                       title="Fechar"
                       aria-label="Fechar janela"
-                      className="w-6 h-6 rounded bg-white/15 hover:bg-rose-600 flex items-center justify-center cursor-pointer"
+                      style={
+                        activeTheme.id === 'winxp'
+                          ? {
+                              background: activeTheme.closeBtnBgCss,
+                              color: activeTheme.closeBtnTextColor,
+                            }
+                          : isRetroTheme
+                          ? {
+                              backgroundColor: activeTheme.closeBtnBgCss,
+                              color: activeTheme.closeBtnTextColor,
+                            }
+                          : undefined
+                      }
+                      className={
+                        activeTheme.id === 'winxp'
+                          ? 'w-6 h-6 rounded border border-white flex items-center justify-center cursor-pointer shadow-xs'
+                          : isRetroTheme
+                          ? winCtrlClass
+                          : 'w-6 h-6 rounded bg-white/15 hover:bg-rose-600 flex items-center justify-center cursor-pointer'
+                      }
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-3 h-3" />
                     </button>
                   </div>
                 </div>
@@ -1213,8 +1354,18 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {contextMenu && (
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-            className="absolute z-50 w-60 bg-slate-900/95 text-slate-100 border border-white/15 rounded-lg shadow-2xl p-1.5 backdrop-blur-md text-xs"
+            style={{
+              left: `${contextMenu.x}px`,
+              top: `${contextMenu.y}px`,
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute z-50 w-64 shadow-2xl p-1.5 text-xs ${
+              isRetroTheme
+                ? ''
+                : 'rounded-lg backdrop-blur-md'
+            }`}
           >
             {contextMenu.targetShortcut ? (
               <>
@@ -1227,9 +1378,13 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       contextMenu.targetShortcut!.iconKey
                     )
                   }
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
                 >
-                  <AppWindow className="w-3.5 h-3.5 text-sky-400" />
+                  <AppWindow className="w-3.5 h-3.5 shrink-0" />
                   <span>Abrir</span>
                 </button>
                 {!contextMenu.targetShortcut.url.startsWith('internal://') && (
@@ -1239,17 +1394,29 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     rel="noopener noreferrer nofollow"
                     referrerPolicy="no-referrer"
                     onClick={() => setContextMenu(null)}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-slate-100 no-underline"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded no-underline ${
+                      isLightRetroMenu
+                        ? 'text-black hover:bg-[#000080] hover:text-white'
+                        : 'text-slate-100 hover:bg-white/10'
+                    }`}
                   >
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-300" />
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                     <span>Abrir em nova guia</span>
                   </a>
                 )}
-                <div className="my-1 border-t border-white/10" />
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
+                  }`}
+                />
                 <button
                   type="button"
                   onClick={() => handleRemoveShortcut(contextMenu.targetShortcut!.id)}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-rose-500/20 text-rose-300 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'text-rose-700 hover:bg-rose-700 hover:text-white'
+                      : 'text-rose-300 hover:bg-rose-500/20'
+                  }`}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Remover atalho</span>
@@ -1265,9 +1432,13 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     setContextMenu(null);
                     setCustomModalOpen(true);
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5 text-sky-400" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Adicionar Atalho Customizado</span>
                 </button>
                 <button
@@ -1276,12 +1447,35 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     setContextMenu(null);
                     setCatalogModalOpen(true);
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
                 >
-                  <Grid className="w-3.5 h-3.5 text-emerald-400" />
+                  <Grid className="w-3.5 h-3.5 shrink-0" />
                   <span>Adicionar dos Links Dinâmicos</span>
                 </button>
-                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setThemesModalOpen(true);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5 shrink-0" />
+                  <span>Temas do Desktop ({activeTheme.name})</span>
+                </button>
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
+                  }`}
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -1290,9 +1484,13 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       .then(() => showToast('Desktop atualizado e salvo.'))
                       .catch(() => showToast('Erro ao salvar desktop.', true));
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-slate-300" />
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                   <span>Salvar / Atualizar Desktop</span>
                 </button>
                 <button
@@ -1302,9 +1500,13 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     onResetDefaults();
                     showToast('Atalhos padrão restaurados.');
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'hover:bg-[#000080] hover:text-white'
+                      : 'hover:bg-white/10'
+                  }`}
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-slate-300" />
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>Restaurar Padrões</span>
                 </button>
               </>
@@ -1316,11 +1518,48 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'start' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-2.5 bottom-12 z-50 w-80 max-h-[75vh] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+            style={{
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute left-2.5 bottom-12 z-50 w-80 max-h-[75vh] overflow-hidden shadow-2xl flex ${
+              isRetroTheme ? '' : 'rounded-xl backdrop-blur-md'
+            }`}
           >
-            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
-              Aplicativos · Central de Updates
-            </p>
+            {/* Classic Windows Vertical Sidebar Banner on Win95/98/Me */}
+            {(activeTheme.id === 'win95' ||
+              activeTheme.id === 'win98' ||
+              activeTheme.id === 'winme') && (
+              <div
+                style={{ background: activeTheme.titlebarCss }}
+                className="w-7 shrink-0 flex items-end justify-center pb-3 text-white font-bold text-[11px] tracking-wider"
+              >
+                <span className="[writing-mode:vertical-rl] rotate-180 select-none">
+                  {activeTheme.name}
+                </span>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+              {activeTheme.id === 'winxp' && (
+                <div
+                  style={{ background: activeTheme.titlebarCss }}
+                  className="-mx-2 -mt-2 mb-2 px-3 py-2.5 text-white flex items-center justify-between gap-2"
+                >
+                  <span className="text-xs font-bold truncate">
+                    {userDisplayName || 'WazzimaGiygg Core'}
+                  </span>
+                  <span className="text-[10px] opacity-90">Windows XP</span>
+                </div>
+              )}
+              <p
+                className={`px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider ${
+                  isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+                }`}
+              >
+                Aplicativos · Central de Updates
+              </p>
             {(
               [
                 'sheet',
@@ -1337,9 +1576,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   key={`start-app-${appId}`}
                   type="button"
                   onClick={() => openInternalAppWindow(appId)}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                    isLightRetroMenu
+                      ? activeTheme.id === 'winxp'
+                        ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                        : 'group hover:bg-[#000080] hover:text-white'
+                      : 'rounded-lg hover:bg-white/10'
+                  }`}
                 >
-                  <span className="text-emerald-400 shrink-0">
+                  <span
+                    className={`shrink-0 ${
+                      isLightRetroMenu
+                        ? 'text-emerald-700 group-hover:text-white'
+                        : 'text-emerald-400'
+                    }`}
+                  >
                     {renderDesktopIcon(meta.iconKey, 'w-4 h-4')}
                   </span>
                   <span className="truncate">{meta.title}</span>
@@ -1353,9 +1604,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setOpenMenu(null);
                 onOpenPdfModal();
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                isLightRetroMenu
+                  ? activeTheme.id === 'winxp'
+                    ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                    : 'group hover:bg-[#000080] hover:text-white'
+                  : 'rounded-lg hover:bg-white/10'
+              }`}
             >
-              <Printer className="w-4 h-4 text-emerald-400 shrink-0" />
+              <Printer
+                className={`w-4 h-4 shrink-0 ${
+                  isLightRetroMenu
+                    ? 'text-emerald-700 group-hover:text-white'
+                    : 'text-emerald-400'
+                }`}
+              />
               <span className="truncate">Exportar Relatório PDF</span>
             </button>
             <button
@@ -1364,16 +1627,60 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setOpenMenu(null);
                 onOpenPrivacyModal('anti-tracking');
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                isLightRetroMenu
+                  ? activeTheme.id === 'winxp'
+                    ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                    : 'group hover:bg-[#000080] hover:text-white'
+                  : 'rounded-lg hover:bg-white/10'
+              }`}
             >
-              <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+              <Shield
+                className={`w-4 h-4 shrink-0 ${
+                  isLightRetroMenu
+                    ? 'text-emerald-700 group-hover:text-white'
+                    : 'text-emerald-400'
+                }`}
+              />
               <span className="truncate">Portal LGPD &amp; Anti-Rastreio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setThemesModalOpen(true);
+              }}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                isLightRetroMenu
+                  ? activeTheme.id === 'winxp'
+                    ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                    : 'group hover:bg-[#000080] hover:text-white'
+                  : 'rounded-lg hover:bg-white/10'
+              }`}
+            >
+              <Palette
+                className={`w-4 h-4 shrink-0 ${
+                  isLightRetroMenu
+                    ? 'text-sky-700 group-hover:text-white'
+                    : 'text-sky-400'
+                }`}
+              />
+              <span className="truncate">Temas do Desktop ({activeTheme.name})</span>
             </button>
 
             {isAdmin && (
               <>
-                <div className="my-1 border-t border-white/10" />
-                <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-amber-300">
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400/70' : 'border-white/10'
+                  }`}
+                />
+                <p
+                  className={`px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider ${
+                    isLightRetroMenu ? 'text-slate-600' : 'text-amber-300'
+                  }`}
+                >
                   Administração
                 </p>
                 {onOpenQuickInsert && (
@@ -1384,9 +1691,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       openInternalAppWindow('sheet');
                       onOpenQuickInsert();
                     }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                      isLightRetroMenu
+                        ? activeTheme.id === 'winxp'
+                          ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                          : 'group hover:bg-[#000080] hover:text-white'
+                        : 'rounded-lg hover:bg-white/10'
+                    }`}
                   >
-                    <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <Plus
+                      className={`w-4 h-4 shrink-0 ${
+                        isLightRetroMenu
+                          ? 'text-emerald-700 group-hover:text-white'
+                          : 'text-emerald-400'
+                      }`}
+                    />
                     <span>Inserir Novo Update</span>
                   </button>
                 )}
@@ -1397,9 +1716,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenCategoryModal();
                     }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                      isLightRetroMenu
+                        ? activeTheme.id === 'winxp'
+                          ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                          : 'group hover:bg-[#000080] hover:text-white'
+                        : 'rounded-lg hover:bg-white/10'
+                    }`}
                   >
-                    <Tag className="w-4 h-4 text-sky-400 shrink-0" />
+                    <Tag
+                      className={`w-4 h-4 shrink-0 ${
+                        isLightRetroMenu
+                          ? 'text-sky-700 group-hover:text-white'
+                          : 'text-sky-400'
+                      }`}
+                    />
                     <span>Gerenciar Categorias</span>
                   </button>
                 )}
@@ -1410,9 +1741,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenAdminModal();
                     }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                      isLightRetroMenu
+                        ? activeTheme.id === 'winxp'
+                          ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                          : 'group hover:bg-[#000080] hover:text-white'
+                        : 'rounded-lg hover:bg-white/10'
+                    }`}
                   >
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <ShieldCheck
+                      className={`w-4 h-4 shrink-0 ${
+                        isLightRetroMenu
+                          ? 'text-emerald-700 group-hover:text-white'
+                          : 'text-emerald-400'
+                      }`}
+                    />
                     <span>Admins &amp; TOTP</span>
                   </button>
                 )}
@@ -1423,17 +1766,31 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenSettingsModal();
                     }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                      isLightRetroMenu
+                        ? activeTheme.id === 'winxp'
+                          ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                          : 'group hover:bg-[#000080] hover:text-white'
+                        : 'rounded-lg hover:bg-white/10'
+                    }`}
                   >
-                    <Settings className="w-4 h-4 text-slate-300 shrink-0" />
-                    <span>Extensões &amp; Temas Windows</span>
+                    <Settings className="w-4 h-4 shrink-0" />
+                    <span>Extensões &amp; Config Global</span>
                   </button>
                 )}
               </>
             )}
 
-            <div className="my-1 border-t border-white/10" />
-            <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+            <div
+              className={`my-1 border-t ${
+                isLightRetroMenu ? 'border-slate-400/70' : 'border-white/10'
+              }`}
+            />
+            <p
+              className={`px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider ${
+                isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+              }`}
+            >
               Portal WazzimaGiygg
             </p>
             {DESKTOP_START_LINKS.map((item) => (
@@ -1441,15 +1798,31 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                  isLightRetroMenu
+                    ? activeTheme.id === 'winxp'
+                      ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                      : 'group hover:bg-[#000080] hover:text-white'
+                    : 'rounded-lg hover:bg-white/10'
+                }`}
               >
-                <span className="text-sky-400 shrink-0">
+                <span
+                  className={`shrink-0 ${
+                    isLightRetroMenu
+                      ? 'text-sky-700 group-hover:text-white'
+                      : 'text-sky-400'
+                  }`}
+                >
                   {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
                 </span>
                 <span className="truncate">{item.name}</span>
               </button>
             ))}
-            <div className="my-1 border-t border-white/10" />
+            <div
+              className={`my-1 border-t ${
+                isLightRetroMenu ? 'border-slate-400/70' : 'border-white/10'
+              }`}
+            />
             {isAuthenticated ? (
               <button
                 type="button"
@@ -1457,7 +1830,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   setOpenMenu(null);
                   onSignOut();
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-rose-300 text-left hover:bg-rose-500/20 cursor-pointer"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left cursor-pointer ${
+                  isLightRetroMenu
+                    ? 'text-rose-700 hover:bg-rose-100'
+                    : 'text-rose-300 hover:bg-rose-500/20'
+                }`}
               >
                 <LogOut className="w-4 h-4 shrink-0" />
                 <span>Sair do Sistema</span>
@@ -1469,21 +1846,37 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   setOpenMenu(null);
                   onSignIn();
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-emerald-300 text-left hover:bg-emerald-500/20 cursor-pointer"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left cursor-pointer ${
+                  isLightRetroMenu
+                    ? 'text-emerald-800 hover:bg-emerald-100'
+                    : 'text-emerald-300 hover:bg-emerald-500/20'
+                }`}
               >
                 <LogIn className="w-4 h-4 shrink-0" />
                 <span>Entrar com Google</span>
               </button>
             )}
+            </div>
           </div>
         )}
 
         {openMenu === 'wiki' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-24 sm:left-28 bottom-12 z-50 w-72 max-h-[380px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+            style={{
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute left-24 sm:left-28 bottom-12 z-50 w-72 max-h-[380px] overflow-y-auto shadow-2xl p-2 space-y-0.5 ${
+              isRetroTheme ? '' : 'rounded-xl backdrop-blur-md'
+            }`}
           >
-            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+            <p
+              className={`px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider ${
+                isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+              }`}
+            >
               Wiki Not Pédia · Suíte Editorial
             </p>
             {DESKTOP_WIKI_LINKS.map((item) => (
@@ -1491,9 +1884,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                  isLightRetroMenu
+                    ? activeTheme.id === 'winxp'
+                      ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                      : 'group hover:bg-[#000080] hover:text-white'
+                    : 'rounded-lg hover:bg-white/10'
+                }`}
               >
-                <span className="text-emerald-400 shrink-0">
+                <span
+                  className={`shrink-0 ${
+                    isLightRetroMenu
+                      ? 'text-emerald-700 group-hover:text-white'
+                      : 'text-emerald-400'
+                  }`}
+                >
                   {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
                 </span>
                 <span className="truncate">{item.name}</span>
@@ -1505,9 +1910,20 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'tools' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-36 sm:left-56 bottom-12 z-50 w-80 max-h-[400px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+            style={{
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute left-36 sm:left-56 bottom-12 z-50 w-80 max-h-[400px] overflow-y-auto shadow-2xl p-2 space-y-0.5 ${
+              isRetroTheme ? '' : 'rounded-xl backdrop-blur-md'
+            }`}
           >
-            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+            <p
+              className={`px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider ${
+                isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+              }`}
+            >
               Ferramentas &amp; Aplicativos
             </p>
             <button
@@ -1520,7 +1936,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   'live-updates'
                 )
               }
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 cursor-pointer"
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                isLightRetroMenu
+                  ? 'rounded bg-emerald-100 text-emerald-900 border border-emerald-300 hover:bg-emerald-700 hover:text-white font-medium'
+                  : 'rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200'
+              }`}
             >
               <Activity className="w-4 h-4 shrink-0" />
               <span>Monitor de Updates Ao Vivo ({updates.length})</span>
@@ -1530,9 +1950,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
+                  isLightRetroMenu
+                    ? activeTheme.id === 'winxp'
+                      ? 'group rounded hover:bg-[#316ac5] hover:text-white'
+                      : 'group hover:bg-[#000080] hover:text-white'
+                    : 'rounded-lg hover:bg-white/10'
+                }`}
               >
-                <span className="text-sky-400 shrink-0">
+                <span
+                  className={`shrink-0 ${
+                    isLightRetroMenu
+                      ? 'text-sky-700 group-hover:text-white'
+                      : 'text-sky-400'
+                  }`}
+                >
                   {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
                 </span>
                 <span className="truncate">{item.name}</span>
@@ -1544,31 +1976,68 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'notifications' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute right-12 bottom-12 z-50 w-80 max-h-[380px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-3 backdrop-blur-md space-y-2.5 text-xs"
+            style={{
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute right-12 bottom-12 z-50 w-80 max-h-[380px] overflow-y-auto shadow-2xl p-3 space-y-2.5 text-xs ${
+              isRetroTheme ? '' : 'rounded-xl backdrop-blur-md'
+            }`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="font-semibold text-white">Notificações do Desktop</span>
+            <div
+              className={`flex items-center justify-between border-b pb-2 ${
+                isLightRetroMenu ? 'border-slate-300' : 'border-white/10'
+              }`}
+            >
+              <span className="font-semibold">Notificações do Desktop</span>
               <button
                 type="button"
                 onClick={() => setUnreadNotifications(0)}
-                className="text-[11px] text-sky-400 hover:underline cursor-pointer"
+                className={`text-[11px] hover:underline cursor-pointer ${
+                  isLightRetroMenu ? 'text-blue-800' : 'text-sky-400'
+                }`}
               >
                 Marcar lidas
               </button>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1">
-              <p className="font-semibold text-emerald-400">Escudo Anti-Rastreio Ativo</p>
-              <p className="text-slate-300 leading-relaxed">
+            <div
+              className={`p-2.5 rounded-lg border space-y-1 ${
+                isLightRetroMenu
+                  ? 'bg-white border-slate-300 text-slate-800'
+                  : 'bg-white/5 border-white/10'
+              }`}
+            >
+              <p
+                className={`font-semibold ${
+                  isLightRetroMenu ? 'text-emerald-800' : 'text-emerald-400'
+                }`}
+              >
+                Escudo Anti-Rastreio Ativo
+              </p>
+              <p className={`leading-relaxed ${isLightRetroMenu ? 'text-slate-700' : 'text-slate-300'}`}>
                 {shieldSnapshot.linksHardened} link(s) protegido(s) ·{' '}
                 {shieldSnapshot.trackersBlocked} rastreador(es) bloqueado(s). Sem exposição de IP ou
                 geolocalização externa.
               </p>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1">
-              <p className="font-semibold text-sky-400">Central de Updates Sincronizada</p>
-              <p className="text-slate-300">
+            <div
+              className={`p-2.5 rounded-lg border space-y-1 ${
+                isLightRetroMenu
+                  ? 'bg-white border-slate-300 text-slate-800'
+                  : 'bg-white/5 border-white/10'
+              }`}
+            >
+              <p
+                className={`font-semibold ${
+                  isLightRetroMenu ? 'text-sky-800' : 'text-sky-400'
+                }`}
+              >
+                Central de Updates Sincronizada
+              </p>
+              <p className={isLightRetroMenu ? 'text-slate-700' : 'text-slate-300'}>
                 {projects.length} projeto(s) e {updates.length} update(s) disponíveis neste
                 ambiente.
               </p>
@@ -1577,12 +2046,22 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             {updates.slice(0, 2).map((u) => (
               <div
                 key={`notif-${u.id}`}
-                className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-0.5"
+                className={`p-2.5 rounded-lg border space-y-0.5 ${
+                  isLightRetroMenu
+                    ? 'bg-white border-slate-300 text-slate-800'
+                    : 'bg-white/5 border-white/10'
+                }`}
               >
-                <p className="font-mono text-[11px] text-emerald-300">
+                <p
+                  className={`font-mono text-[11px] ${
+                    isLightRetroMenu ? 'text-emerald-800 font-semibold' : 'text-emerald-300'
+                  }`}
+                >
                   {u.updateCode} · {u.projectName}
                 </p>
-                <p className="text-slate-300 line-clamp-2">{u.description}</p>
+                <p className={`line-clamp-2 ${isLightRetroMenu ? 'text-slate-700' : 'text-slate-300'}`}>
+                  {u.description}
+                </p>
               </div>
             ))}
           </div>
@@ -1591,9 +2070,20 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'user' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute right-2.5 bottom-12 z-50 w-72 bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-3 backdrop-blur-md space-y-3 text-xs"
+            style={{
+              backgroundColor: activeTheme.menuBg,
+              color: activeTheme.menuText,
+              border: activeTheme.menuBorderCss,
+            }}
+            className={`desktop-popup absolute right-2.5 bottom-12 z-50 w-80 max-h-[80vh] overflow-y-auto shadow-2xl p-3 space-y-3 text-xs ${
+              isRetroTheme ? '' : 'rounded-xl backdrop-blur-md'
+            }`}
           >
-            <div className="flex items-center gap-3 pb-2.5 border-b border-white/10">
+            <div
+              className={`flex items-center gap-3 pb-2.5 border-b ${
+                isLightRetroMenu ? 'border-slate-300' : 'border-white/10'
+              }`}
+            >
               {userPhotoUrl ? (
                 <img
                   src={userPhotoUrl}
@@ -1607,47 +2097,113 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 </div>
               )}
               <div className="min-w-0">
-                <p className="font-semibold text-white truncate">
-                  {userDisplayName || 'Visitante'}
-                </p>
-                <p className="text-[11px] text-slate-400 truncate">
+                <p className="font-semibold truncate">{userDisplayName || 'Visitante'}</p>
+                <p
+                  className={`text-[11px] truncate ${
+                    isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+                  }`}
+                >
                   {userEmail || 'Sessão local no navegador'}
                 </p>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] text-slate-400">Papel de parede do Desktop</p>
+              <div className="flex items-center justify-between gap-2">
+                <p
+                  className={`text-[11px] font-semibold ${
+                    isLightRetroMenu ? 'text-slate-700' : 'text-slate-300'
+                  }`}
+                >
+                  Tema Windows do Desktop
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setThemesModalOpen(true);
+                  }}
+                  className={`text-[11px] underline cursor-pointer ${
+                    isLightRetroMenu ? 'text-blue-800' : 'text-sky-400'
+                  }`}
+                >
+                  Pré-visualizar todos
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
-                {DESKTOP_WALLPAPERS.map((wp) => (
-                  <button
-                    key={wp.id}
-                    type="button"
-                    onClick={() => onChangeDesktopState(shortcuts, wp.id)}
-                    className={`px-2 py-1.5 rounded text-[11px] text-left border transition-colors cursor-pointer ${
-                      wallpaperId === wp.id
-                        ? 'bg-sky-600 text-white border-sky-400'
-                        : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
-                    }`}
-                  >
-                    {wp.label}
-                  </button>
-                ))}
+                {SITE_THEME_CATALOG.map((theme) => {
+                  const isCurrent = activeTheme.id === theme.id;
+                  return (
+                    <button
+                      key={`user-theme-${theme.id}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectDesktopTheme(theme.id);
+                        showToast(`Tema alterado para ${theme.name}.`);
+                      }}
+                      className={`px-2 py-1.5 rounded text-[11px] text-left border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                        isCurrent
+                          ? 'bg-sky-600 text-white border-sky-400 font-semibold'
+                          : isLightRetroMenu
+                          ? 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                          : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-xs border border-black/30 shrink-0"
+                        style={{ backgroundColor: theme.desktopColor }}
+                      />
+                      <span className="truncate">{theme.name}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="pt-1 border-t border-white/10 space-y-1">
+            {activeTheme.id === 'default' && (
+              <div className="space-y-1.5">
+                <p
+                  className={`text-[11px] ${
+                    isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+                  }`}
+                >
+                  Papel de parede (Modo Moderno)
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {DESKTOP_WALLPAPERS.map((wp) => (
+                    <button
+                      key={wp.id}
+                      type="button"
+                      onClick={() => onChangeDesktopState(shortcuts, wp.id)}
+                      className={`px-2 py-1.5 rounded text-[11px] text-left border transition-colors cursor-pointer ${
+                        wallpaperId === wp.id
+                          ? 'bg-sky-600 text-white border-sky-400'
+                          : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      {wp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`pt-1 border-t space-y-1 ${
+                isLightRetroMenu ? 'border-slate-300' : 'border-white/10'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => {
                   setOpenMenu(null);
                   void onForceSave()
-                    .then(() => showToast('Atalhos salvos.'))
+                    .then(() => showToast('Configurações e atalhos salvos.'))
                     .catch(() => showToast('Erro ao salvar.', true));
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-black/10 text-left cursor-pointer"
               >
-                <Save className="w-3.5 h-3.5 text-emerald-400" />
+                <Save className="w-3.5 h-3.5 text-emerald-500" />
                 <span>Salvar alterações ({hasUnsavedChanges ? 'pendente' : 'salvo'})</span>
               </button>
               {isAuthenticated ? (
@@ -1657,7 +2213,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     setOpenMenu(null);
                     onSignOut();
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-rose-500/20 text-rose-300 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'text-rose-700 hover:bg-rose-100'
+                      : 'text-rose-300 hover:bg-rose-500/20'
+                  }`}
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sair da conta</span>
@@ -1669,7 +2229,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     setOpenMenu(null);
                     onSignIn();
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-emerald-500/20 text-emerald-300 text-left cursor-pointer"
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left cursor-pointer ${
+                    isLightRetroMenu
+                      ? 'text-emerald-800 hover:bg-emerald-100'
+                      : 'text-emerald-300 hover:bg-emerald-500/20'
+                  }`}
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>Entrar com Google (Sincronizar)</span>
@@ -1679,35 +2243,59 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           </div>
         )}
 
-        {/* Bottom Taskbar (Authentic Full-Viewport Desktop Controls) */}
+        {/* Bottom Taskbar (Era-Authentic Full-Viewport Desktop Controls) */}
         <div
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
             handleShowOrMinimizeAll();
           }}
-          className="h-12 bg-slate-950/95 border-t border-white/15 px-2.5 flex items-center justify-between gap-2 text-white shrink-0 z-40"
+          style={{
+            background: activeTheme.taskbarBgCss,
+            borderTop: activeTheme.taskbarBorderTopCss,
+            color: activeTheme.taskbarTextColor,
+          }}
+          className="h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 z-40"
         >
           {/* Left: Start, Wiki Not Pédia, Ferramentas + Open Windows */}
           <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'start' ? null : 'start'))}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                openMenu === 'start'
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-white/10 hover:bg-white/15 text-white'
-              }`}
+              style={{
+                background:
+                  openMenu === 'start' && activeTheme.id === 'default'
+                    ? '#0284c7'
+                    : activeTheme.startBtnBgCss,
+                color: activeTheme.startBtnTextColor,
+                border: activeTheme.startBtnBorderCss,
+                borderRadius: `${activeTheme.startBtnRadiusPx}px`,
+              }}
+              className={`desktop-start-btn desktop-taskbar-btn ${
+                isRetroTheme && openMenu === 'start'
+                  ? 'desktop-bevel-pressed'
+                  : isRetroTheme
+                  ? 'desktop-bevel-outset'
+                  : ''
+              } inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors`}
             >
-              <AppWindow className="w-3.5 h-3.5" />
+              {isRetroTheme ? (
+                renderWindowsFlagMark('w-3.5 h-3.5')
+              ) : (
+                <AppWindow className="w-3.5 h-3.5" />
+              )}
               <span>Iniciar</span>
             </button>
 
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'wiki' ? null : 'wiki'))}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                openMenu === 'wiki'
+              className={`desktop-taskbar-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isLightTaskbar
+                  ? `desktop-bevel-outset text-black ${
+                      openMenu === 'wiki' ? 'desktop-bevel-pressed bg-white/70 font-semibold' : 'bg-white/25 hover:bg-white/50'
+                    }`
+                  : openMenu === 'wiki'
                   ? 'bg-sky-600 text-white'
                   : 'bg-white/10 hover:bg-white/15 text-slate-100'
               }`}
@@ -1720,8 +2308,12 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                openMenu === 'tools'
+              className={`desktop-taskbar-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isLightTaskbar
+                  ? `desktop-bevel-outset text-black ${
+                      openMenu === 'tools' ? 'desktop-bevel-pressed bg-white/70 font-semibold' : 'bg-white/25 hover:bg-white/50'
+                    }`
+                  : openMenu === 'tools'
                   ? 'bg-sky-600 text-white'
                   : 'bg-white/10 hover:bg-white/15 text-slate-100'
               }`}
@@ -1734,6 +2326,18 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             <div className="flex items-center gap-1 px-1 overflow-x-auto min-w-0">
               {windows.map((win) => {
                 const isActive = activeWindowId === win.id && !win.minimized;
+                const classicBtnClass = isLightTaskbar
+                  ? isActive
+                    ? 'desktop-bevel-pressed bg-[#e6e6e6] text-black font-bold border border-black/40'
+                    : win.minimized
+                    ? 'desktop-bevel-outset bg-black/5 text-slate-700'
+                    : 'desktop-bevel-outset bg-white/35 text-black hover:bg-white/55'
+                  : isActive
+                  ? 'bg-sky-600/85 text-white border border-sky-300/70 font-semibold'
+                  : win.minimized
+                  ? 'bg-white/5 text-slate-300 border border-white/10 hover:bg-white/15'
+                  : 'bg-white/15 text-white border border-white/20 hover:bg-white/25';
+
                 return (
                   <button
                     key={`tb-${win.id}`}
@@ -1744,13 +2348,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       handleTaskbarWindowClick(win);
                     }}
                     title={win.title}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium max-w-[170px] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      isActive
-                        ? 'bg-sky-600/80 text-white border border-sky-400/60'
-                        : win.minimized
-                        ? 'bg-white/5 text-slate-400 border border-white/10 hover:bg-white/10'
-                        : 'bg-white/10 text-slate-200 border border-white/15 hover:bg-white/15'
-                    }`}
+                    className={`desktop-taskbar-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] max-w-[170px] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${classicBtnClass}`}
                   >
                     <span className="shrink-0">
                       {renderDesktopIcon(win.iconKey, 'w-3 h-3')}
@@ -1766,15 +2364,37 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 type="button"
                 onClick={handleShowOrMinimizeAll}
                 title="Mostrar / Minimizar todas as janelas"
-                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-200 shrink-0 cursor-pointer"
+                className={`desktop-taskbar-btn p-1.5 rounded-md shrink-0 cursor-pointer ${
+                  isLightTaskbar
+                    ? 'desktop-bevel-outset bg-white/30 text-black hover:bg-white/50'
+                    : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                }`}
               >
                 <Layers className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Right: Quick Add, Catalog, Save, Fullscreen, Notifications + Clock & User */}
+          {/* Right: Themes, Quick Add, Catalog, Save, Fullscreen, Tray (Notifications + Clock & User) */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setThemesModalOpen(true);
+              }}
+              title={`Alterar tema do Desktop (Atual: ${activeTheme.name})`}
+              className={`desktop-taskbar-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                isLightTaskbar
+                  ? 'desktop-bevel-outset bg-white/35 hover:bg-white/60 text-black'
+                  : 'bg-white/12 hover:bg-white/20 text-white'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Temas</span>
+              <span className="hidden xl:inline font-mono opacity-80">· {activeTheme.name}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -1783,7 +2403,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setCustomModalOpen(true);
               }}
               title="Adicionar novo atalho no Desktop"
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-slate-100 whitespace-nowrap cursor-pointer"
+              className={`desktop-taskbar-btn hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                isLightTaskbar
+                  ? 'desktop-bevel-outset bg-white/30 hover:bg-white/55 text-black'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-100'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Atalho</span>
@@ -1793,7 +2417,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               type="button"
               onClick={() => setCatalogModalOpen(true)}
               title="Catálogo WazzimaGiygg"
-              className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-slate-100 whitespace-nowrap cursor-pointer"
+              className={`desktop-taskbar-btn hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                isLightTaskbar
+                  ? 'desktop-bevel-outset bg-white/30 hover:bg-white/55 text-black'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-100'
+              }`}
             >
               <Grid className="w-3.5 h-3.5" />
               <span>Catálogo</span>
@@ -1814,9 +2442,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     : 'Sincronizado no Firebase'
                   : 'Salvo localmente no navegador'
               }
-              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`desktop-taskbar-btn inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 hasUnsavedChanges
                   ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                  : isLightTaskbar
+                  ? 'desktop-bevel-outset bg-white/30 hover:bg-white/55 text-black'
                   : 'bg-white/10 hover:bg-white/20 text-slate-200'
               }`}
             >
@@ -1831,7 +2461,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               onClick={toggleBrowserFullscreen}
               title={isBrowserFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
               aria-label={isBrowserFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-              className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 cursor-pointer"
+              className={`desktop-taskbar-btn p-1.5 rounded-md cursor-pointer ${
+                isLightTaskbar
+                  ? 'desktop-bevel-outset bg-white/30 hover:bg-white/55 text-black'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-100'
+              }`}
             >
               {isBrowserFullscreen ? (
                 <Minimize2 className="w-3.5 h-3.5" />
@@ -1840,36 +2474,52 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenu((m) => (m === 'notifications' ? null : 'notifications'));
-                setUnreadNotifications(0);
-              }}
-              title="Notificações do sistema"
-              className="relative p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 cursor-pointer"
+            {/* System Tray */}
+            <div
+              style={{ background: activeTheme.trayBgCss }}
+              className={`desktop-tray-sunken flex items-center gap-1 px-1.5 py-0.5 ${
+                isRetroTheme ? '' : 'rounded-md'
+              }`}
             >
-              <Bell className="w-4 h-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-[10px] font-mono font-bold flex items-center justify-center">
-                  {unreadNotifications}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu((m) => (m === 'notifications' ? null : 'notifications'));
+                  setUnreadNotifications(0);
+                }}
+                title="Notificações do sistema"
+                className={`relative p-1 rounded cursor-pointer ${
+                  isLightTaskbar ? 'text-black hover:bg-black/10' : 'text-slate-100 hover:bg-white/15'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {unreadNotifications > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setOpenMenu((m) => (m === 'user' ? null : 'user'))}
-              title="Conta, papel de parede e salvamento"
-              className="px-2 py-1 rounded-md hover:bg-white/10 text-right leading-tight cursor-pointer"
-            >
-              <div className="text-[11px] font-mono font-semibold tabular-nums text-white">
-                {clockTimeStr}
-              </div>
-              <div className="text-[9.5px] font-mono tabular-nums text-slate-300">
-                {clockDateStr}
-              </div>
-            </button>
+              <button
+                type="button"
+                onClick={() => setOpenMenu((m) => (m === 'user' ? null : 'user'))}
+                title="Conta, temas, papel de parede e salvamento"
+                className={`px-1.5 py-0.5 rounded text-right leading-tight cursor-pointer ${
+                  isLightTaskbar ? 'hover:bg-black/10 text-black' : 'hover:bg-white/15 text-white'
+                }`}
+              >
+                <div className="text-[11px] font-mono font-semibold tabular-nums">
+                  {clockTimeStr}
+                </div>
+                <div
+                  className={`text-[9.5px] font-mono tabular-nums ${
+                    isLightTaskbar ? 'text-slate-700' : 'text-slate-200'
+                  }`}
+                >
+                  {clockDateStr}
+                </div>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -2073,6 +2723,181 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Themes Gallery Modal (Windows 1.0, 3.1, 95, 98, Me, XP & Modern) */}
+      {themesModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Temas do Desktop WazzimaGiygg"
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-3xl w-full max-h-[88dvh] flex flex-col overflow-hidden text-slate-900">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Palette className="w-5 h-5 text-sky-700 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
+                    Temas do Desktop · Windows 1.0 até XP
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate">
+                    Escolha o visual clássico ou moderno para a sua área de trabalho e janelas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThemesModalOpen(false)}
+                aria-label="Fechar janela de temas"
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600">
+                Tema ativo:{' '}
+                <strong className="text-slate-900">{activeTheme.name}</strong>
+                {desktopThemePref === 'auto' && ' (Seguindo padrão global do portal)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectDesktopTheme('auto');
+                  const globalDef = getSiteThemeDefinition(globalAdminThemeId);
+                  showToast(`Seguindo tema padrão do portal (${globalDef.name}).`);
+                }}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  desktopThemePref === 'auto'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Usar padrão do portal ({getSiteThemeDefinition(globalAdminThemeId).name})
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {SITE_THEME_CATALOG.map((theme) => {
+                const isSelected = activeTheme.id === theme.id;
+                return (
+                  <button
+                    key={`desk-theme-${theme.id}`}
+                    type="button"
+                    onClick={() => {
+                      onSelectDesktopTheme(theme.id);
+                      showToast(`Tema "${theme.name}" aplicado ao Desktop.`);
+                    }}
+                    className={`text-left border rounded-xl p-3 transition-all cursor-pointer space-y-2.5 ${
+                      isSelected
+                        ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/40'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    {/* Authentic Mini Desktop & Window Preview */}
+                    <div
+                      className="h-24 border border-slate-400 overflow-hidden flex flex-col justify-between relative"
+                      style={{
+                        background: theme.desktopBackgroundCss,
+                        borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
+                      }}
+                    >
+                      <div className="p-2 flex-1 flex items-center justify-center">
+                        <div
+                          className="w-4/5 h-14 overflow-hidden flex flex-col shadow-sm"
+                          style={{
+                            backgroundColor: theme.windowFrameBg,
+                            border: theme.windowBorderCss,
+                            borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
+                          }}
+                        >
+                          <div
+                            className="h-4 px-1.5 flex items-center justify-between text-[9px] font-bold"
+                            style={{
+                              background: theme.titlebarCss,
+                              color: theme.titleTextColor,
+                            }}
+                          >
+                            <span className="truncate">{theme.name}</span>
+                            <span
+                              className="px-1 leading-tight"
+                              style={{
+                                background: theme.closeBtnBgCss,
+                                color: theme.closeBtnTextColor,
+                              }}
+                              aria-hidden="true"
+                            >
+                              ×
+                            </span>
+                          </div>
+                          <div
+                            className="flex-1 m-[2px]"
+                            style={{ backgroundColor: theme.windowBg }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Mini Taskbar Preview */}
+                      <div
+                        className="h-4 px-1.5 flex items-center justify-between"
+                        style={{
+                          background: theme.taskbarBgCss,
+                          borderTop: theme.taskbarBorderTopCss,
+                          color: theme.taskbarTextColor,
+                        }}
+                      >
+                        <span
+                          className="px-1.5 text-[8px] font-bold leading-tight"
+                          style={{
+                            background: theme.startBtnBgCss,
+                            color: theme.startBtnTextColor,
+                            borderRadius: `${Math.min(6, theme.startBtnRadiusPx)}px`,
+                          }}
+                        >
+                          Iniciar
+                        </span>
+                        <span className="text-[8px] font-mono opacity-80">12:00</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">{theme.name}</span>
+                        {isSelected && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-800">
+                            <Check className="w-3 h-3" />
+                            Ativo
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-500">{theme.era}</p>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        {theme.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500">
+                {isAuthenticated
+                  ? 'Sincronizado na sua conta e no navegador.'
+                  : 'Salvo automaticamente neste navegador.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setThemesModalOpen(false)}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                Concluir
+              </button>
             </div>
           </div>
         </div>

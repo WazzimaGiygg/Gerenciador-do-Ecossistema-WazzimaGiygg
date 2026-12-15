@@ -380,25 +380,45 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                                       : 'border-slate-200 bg-white hover:border-slate-300'
                                   }`}
                                 >
-                                  {/* Authentic Mini Window Swatch */}
+                                  {/* Authentic Mini Window & Taskbar Swatch */}
                                   <div
-                                    className="h-11 rounded border border-slate-400 overflow-hidden flex flex-col"
-                                    style={{ backgroundColor: theme.desktopColor }}
+                                    className="h-12 rounded border border-slate-400 overflow-hidden flex flex-col justify-between"
+                                    style={{ background: theme.desktopBackgroundCss }}
                                   >
+                                    <div className="p-1 flex-1 flex items-center justify-center">
+                                      <div
+                                        className="w-full h-full flex flex-col overflow-hidden"
+                                        style={{
+                                          backgroundColor: theme.windowFrameBg,
+                                          border: theme.windowBorderCss,
+                                        }}
+                                      >
+                                        <div
+                                          className="h-3 px-1 flex items-center justify-between text-[8px] font-bold"
+                                          style={{
+                                            background: theme.titlebarCss,
+                                            color: theme.titleTextColor,
+                                          }}
+                                        >
+                                          <span className="truncate">{theme.name}</span>
+                                          <span aria-hidden="true">□ ×</span>
+                                        </div>
+                                        <div
+                                          className="flex-1"
+                                          style={{ backgroundColor: theme.windowBg }}
+                                        />
+                                      </div>
+                                    </div>
                                     <div
-                                      className="h-3.5 px-1.5 flex items-center justify-between text-[9px] font-bold"
+                                      className="h-2 w-full flex items-center px-1"
                                       style={{
-                                        background: theme.titlebarCss,
-                                        color: theme.titleTextColor,
+                                        background: theme.taskbarBgCss,
+                                        borderTop: theme.taskbarBorderTopCss,
                                       }}
                                     >
-                                      <span className="truncate">{theme.name}</span>
-                                      <span aria-hidden="true">□ ×</span>
-                                    </div>
-                                    <div className="flex-1 p-1 flex items-center justify-center">
-                                      <div
-                                        className="w-full h-full border border-slate-400"
-                                        style={{ backgroundColor: theme.windowBg }}
+                                      <span
+                                        className="h-1.5 w-3 rounded-[1px]"
+                                        style={{ background: theme.startBtnBgCss }}
                                       />
                                     </div>
                                   </div>

@@ -450,7 +450,7 @@
         "activeTheme": {
           "type": "string",
           "description": "Selected theme key when the themes extension is active.",
-          "enum": ["default", "win31", "win95", "win98", "winme"]
+          "enum": ["default", "win1", "win31", "win95", "win98", "winme", "winxp"]
         },
         "publicConfig": {
           "type": "boolean",
@@ -933,6 +933,11 @@
           "type": "string",
           "description": "Selected desktop wallpaper theme.",
           "enum": ["default", "midnight", "slate", "emerald"]
+        },
+        "themeId": {
+          "type": "string",
+          "description": "Optional user-selected Desktop OS theme preference.",
+          "enum": ["auto", "default", "win1", "win31", "win95", "win98", "winme", "winxp"]
         },
         "updatedAt": {
           "type": "string",

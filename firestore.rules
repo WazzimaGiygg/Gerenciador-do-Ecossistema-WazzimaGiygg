@@ -227,7 +227,7 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 300 &&
         data.category in ['themes', 'security', 'mobile', 'system'] &&
         data.enabled is bool &&
-        data.activeTheme in ['default', 'win31', 'win95', 'win98', 'winme'] &&
+        data.activeTheme in ['default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp'] &&
         data.publicConfig == true &&
         isValidId(data.updatedBy) &&
         data.createdAt is timestamp &&
@@ -409,12 +409,13 @@ service cloud.firestore {
 
     function isValidDesktopWorkspace(data) {
       return data.keys().hasAll(['uid', 'shortcuts', 'wallpaperId', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'shortcuts', 'wallpaperId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'shortcuts', 'wallpaperId', 'themeId', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.shortcuts is list &&
         data.shortcuts.size() <= 64 &&
         (data.shortcuts.size() == 0 || isValidDesktopShortcut(data.shortcuts[0])) &&
         data.wallpaperId in ['default', 'midnight', 'slate', 'emerald'] &&
+        (!('themeId' in data) || data.themeId in ['auto', 'default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp']) &&
         data.updatedAt is timestamp;
     }
 
@@ -844,7 +845,7 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'shortcuts', 'wallpaperId', 'updatedAt'
+          'shortcuts', 'wallpaperId', 'themeId', 'updatedAt'
         ]);
 
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;

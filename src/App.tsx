@@ -36,6 +36,7 @@ import {
   BLUEPRINT_LIMITS,
   CategoryColorToken,
   DesktopShortcutItem,
+  DesktopThemePreference,
   DesktopWallpaperId,
   EcosystemPageRecord,
   JsonFileRecord,
@@ -102,6 +103,7 @@ import {
   resolveActiveSiteTheme,
   resolveExtensionEnabled,
   SITE_THEMES_EXTENSION_ID,
+  VALID_DESKTOP_THEME_PREFS,
   VALID_SITE_THEME_IDS,
   WIKI_SECURITY_EXTENSION_ID,
 } from './utils/siteExtensions';
@@ -139,6 +141,12 @@ const VALID_DESKTOP_WALLPAPER_IDS = new Set(DESKTOP_WALLPAPERS.map((w) => w.id))
 
 function isValidWallpaperId(raw: unknown): raw is DesktopWallpaperId {
   return typeof raw === 'string' && VALID_DESKTOP_WALLPAPER_IDS.has(raw as DesktopWallpaperId);
+}
+
+function isValidDesktopThemePref(raw: unknown): raw is DesktopThemePreference {
+  return (
+    typeof raw === 'string' && VALID_DESKTOP_THEME_PREFS.has(raw as DesktopThemePreference)
+  );
 }
 
 function sanitizeDesktopShortcutList(rawList: unknown): DesktopShortcutItem[] {
@@ -180,33 +188,38 @@ function sanitizeDesktopShortcutList(rawList: unknown): DesktopShortcutItem[] {
 function loadGuestDesktopWorkspace(): {
   shortcuts: DesktopShortcutItem[];
   wallpaperId: DesktopWallpaperId;
+  themeId: DesktopThemePreference;
 } {
   if (typeof window === 'undefined') {
-    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
   }
   try {
     const raw = window.localStorage.getItem(GUEST_DESKTOP_STORAGE_KEY);
-    if (!raw) return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+    if (!raw) {
+      return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
+    }
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const shortcuts = Array.isArray(parsed.shortcuts)
       ? sanitizeDesktopShortcutList(parsed.shortcuts)
       : DEFAULT_DESKTOP_SHORTCUTS;
     const wallpaperId = isValidWallpaperId(parsed.wallpaperId) ? parsed.wallpaperId : 'default';
-    return { shortcuts, wallpaperId };
+    const themeId = isValidDesktopThemePref(parsed.themeId) ? parsed.themeId : 'auto';
+    return { shortcuts, wallpaperId, themeId };
   } catch {
-    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
   }
 }
 
 function saveGuestDesktopWorkspace(
   shortcuts: DesktopShortcutItem[],
-  wallpaperId: DesktopWallpaperId
+  wallpaperId: DesktopWallpaperId,
+  themeId: DesktopThemePreference
 ): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
       GUEST_DESKTOP_STORAGE_KEY,
-      JSON.stringify({ shortcuts, wallpaperId })
+      JSON.stringify({ shortcuts, wallpaperId, themeId })
     );
   } catch {
     // Ignore storage quota errors
@@ -339,6 +352,9 @@ export default function App() {
   );
   const [desktopWallpaperId, setDesktopWallpaperId] = useState<DesktopWallpaperId>(
     () => loadGuestDesktopWorkspace().wallpaperId
+  );
+  const [desktopThemePref, setDesktopThemePref] = useState<DesktopThemePreference>(
+    () => loadGuestDesktopWorkspace().themeId
   );
   const [desktopUnsaved, setDesktopUnsaved] = useState(false);
   const [desktopSaving, setDesktopSaving] = useState(false);
@@ -556,6 +572,8 @@ export default function App() {
   }, []);
 
   const activeSiteTheme = useMemo(() => resolveActiveSiteTheme(siteExtensions), [siteExtensions]);
+  const effectiveDesktopThemeId: SiteThemeId =
+    desktopThemePref === 'auto' ? activeSiteTheme : desktopThemePref;
   const securityExtensionEnabled = useMemo(
     () => resolveExtensionEnabled(siteExtensions, WIKI_SECURITY_EXTENSION_ID, true),
     [siteExtensions]
@@ -566,8 +584,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    applySiteThemeToDocument(activeSiteTheme);
-  }, [activeSiteTheme]);
+    applySiteThemeToDocument(effectiveDesktopThemeId);
+  }, [effectiveDesktopThemeId]);
 
   useEffect(() => {
     const strictActive =
@@ -1160,6 +1178,7 @@ export default function App() {
       const guest = loadGuestDesktopWorkspace();
       setDesktopShortcuts(guest.shortcuts);
       setDesktopWallpaperId(guest.wallpaperId);
+      setDesktopThemePref(guest.themeId);
       setDesktopUnsaved(false);
       return;
     }
@@ -1173,6 +1192,7 @@ export default function App() {
           const guest = loadGuestDesktopWorkspace();
           setDesktopShortcuts(guest.shortcuts);
           setDesktopWallpaperId(guest.wallpaperId);
+          setDesktopThemePref(guest.themeId);
           setDesktopUnsaved(false);
           return;
         }
@@ -1181,8 +1201,10 @@ export default function App() {
         const cleanWallpaper = isValidWallpaperId(data.wallpaperId)
           ? data.wallpaperId
           : 'default';
+        const cleanThemePref = isValidDesktopThemePref(data.themeId) ? data.themeId : 'auto';
         setDesktopShortcuts(cleanShortcuts);
         setDesktopWallpaperId(cleanWallpaper);
+        setDesktopThemePref(cleanThemePref);
         setDesktopUnsaved(false);
       })
       .catch((err) => {
@@ -1778,6 +1800,11 @@ export default function App() {
         await setDoc(extRef, payload);
         bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
       }
+      if (desktopThemePref !== 'auto') {
+        setDesktopThemePref('auto');
+        saveGuestDesktopWorkspace(desktopShortcuts, desktopWallpaperId, 'auto');
+        setDesktopUnsaved(true);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `site_extensions/${SITE_THEMES_EXTENSION_ID}`);
     }
@@ -2113,15 +2140,20 @@ export default function App() {
   const handleSaveDesktopWorkspace = useCallback(
     async (
       overrideShortcuts?: DesktopShortcutItem[],
-      overrideWallpaperId?: DesktopWallpaperId
+      overrideWallpaperId?: DesktopWallpaperId,
+      overrideThemePref?: DesktopThemePreference
     ) => {
       const cleanShortcuts = sanitizeDesktopShortcutList(overrideShortcuts ?? desktopShortcuts);
       const cleanWallpaper =
         overrideWallpaperId && isValidWallpaperId(overrideWallpaperId)
           ? overrideWallpaperId
           : desktopWallpaperId;
+      const cleanThemePref =
+        overrideThemePref && isValidDesktopThemePref(overrideThemePref)
+          ? overrideThemePref
+          : desktopThemePref;
 
-      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper);
+      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper, cleanThemePref);
 
       if (!user || !user.emailVerified) {
         setDesktopUnsaved(false);
@@ -2133,6 +2165,7 @@ export default function App() {
         uid: user.uid,
         shortcuts: cleanShortcuts,
         wallpaperId: cleanWallpaper,
+        themeId: cleanThemePref,
         updatedAt: serverTimestamp(),
       };
       try {
@@ -2145,32 +2178,57 @@ export default function App() {
         setDesktopSaving(false);
       }
     },
-    [desktopShortcuts, desktopWallpaperId, user, bumpTelemetry]
+    [desktopShortcuts, desktopWallpaperId, desktopThemePref, user, bumpTelemetry]
   );
 
   const handleChangeDesktopState = useCallback(
-    (nextShortcuts: DesktopShortcutItem[], nextWallpaperId?: DesktopWallpaperId) => {
+    (
+      nextShortcuts: DesktopShortcutItem[],
+      nextWallpaperId?: DesktopWallpaperId,
+      nextThemePref?: DesktopThemePreference
+    ) => {
       const cleanShortcuts = sanitizeDesktopShortcutList(nextShortcuts);
       const cleanWallpaper =
         nextWallpaperId && isValidWallpaperId(nextWallpaperId)
           ? nextWallpaperId
           : desktopWallpaperId;
+      const cleanThemePref =
+        nextThemePref && isValidDesktopThemePref(nextThemePref)
+          ? nextThemePref
+          : desktopThemePref;
       setDesktopShortcuts(cleanShortcuts);
       if (nextWallpaperId && isValidWallpaperId(nextWallpaperId)) {
         setDesktopWallpaperId(cleanWallpaper);
       }
-      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper);
+      if (nextThemePref && isValidDesktopThemePref(nextThemePref)) {
+        setDesktopThemePref(cleanThemePref);
+      }
+      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper, cleanThemePref);
       if (user && user.emailVerified) {
         setDesktopUnsaved(true);
       } else {
         setDesktopUnsaved(false);
       }
     },
-    [desktopWallpaperId, user]
+    [desktopWallpaperId, desktopThemePref, user]
+  );
+
+  const handleSelectDesktopTheme = useCallback(
+    (nextPref: DesktopThemePreference) => {
+      const cleanPref = isValidDesktopThemePref(nextPref) ? nextPref : 'auto';
+      setDesktopThemePref(cleanPref);
+      saveGuestDesktopWorkspace(desktopShortcuts, desktopWallpaperId, cleanPref);
+      if (user && user.emailVerified) {
+        setDesktopUnsaved(true);
+      } else {
+        setDesktopUnsaved(false);
+      }
+    },
+    [desktopShortcuts, desktopWallpaperId, user]
   );
 
   const handleResetDesktopDefaults = useCallback(() => {
-    handleChangeDesktopState(DEFAULT_DESKTOP_SHORTCUTS, 'default');
+    handleChangeDesktopState(DEFAULT_DESKTOP_SHORTCUTS, 'default', 'auto');
   }, [handleChangeDesktopState]);
 
   useEffect(() => {
@@ -2769,6 +2827,9 @@ export default function App() {
       <DesktopWorkspaceView
         shortcuts={desktopShortcuts}
         wallpaperId={desktopWallpaperId}
+        activeThemeId={effectiveDesktopThemeId}
+        desktopThemePref={desktopThemePref}
+        globalAdminThemeId={activeSiteTheme}
         hasUnsavedChanges={desktopUnsaved}
         saving={desktopSaving}
         isAuthenticated={Boolean(user && user.emailVerified)}
@@ -2789,6 +2850,7 @@ export default function App() {
         renderAppWindow={renderDesktopAppWindow}
         onActiveInternalAppChange={setFocusedInternalApp}
         onChangeDesktopState={handleChangeDesktopState}
+        onSelectDesktopTheme={handleSelectDesktopTheme}
         onForceSave={() => handleSaveDesktopWorkspace()}
         onResetDefaults={handleResetDesktopDefaults}
         onOpenPdfModal={() => setPdfModalOpen(true)}

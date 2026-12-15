@@ -170,7 +170,9 @@ export interface AdminTotpStatusRecord {
   lastVerifiedAt: Timestamp | null;
 }
 
-export type SiteThemeId = 'default' | 'win31' | 'win95' | 'win98' | 'winme';
+export type SiteThemeId = 'default' | 'win1' | 'win31' | 'win95' | 'win98' | 'winme' | 'winxp';
+
+export type DesktopThemePreference = 'auto' | SiteThemeId;
 
 export type SiteExtensionCategory = 'themes' | 'security' | 'mobile' | 'system';
 
@@ -297,6 +299,7 @@ export interface DesktopWorkspaceRecord {
   uid: string;
   shortcuts: DesktopShortcutItem[];
   wallpaperId: DesktopWallpaperId;
+  themeId?: DesktopThemePreference;
   updatedAt: Timestamp | null;
 }
 
