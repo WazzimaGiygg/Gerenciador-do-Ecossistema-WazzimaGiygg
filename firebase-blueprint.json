@@ -258,6 +258,49 @@
       },
       "required": ["uid", "email", "secret", "enabled", "enrolledAt", "lastVerifiedAt"]
     },
+    "UserTotp": {
+      "title": "UserTotp",
+      "description": "Mandatory Google Authenticator (TOTP) enrollment and verification record for every verified user on main login.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID of the authenticated user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google email of the user.",
+          "minLength": 5,
+          "maxLength": 128
+        },
+        "secret": {
+          "type": "string",
+          "description": "Base32 TOTP secret.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Z2-7]+$"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether Google Authenticator is active."
+        },
+        "enrolledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Google Authenticator was activated."
+        },
+        "lastVerifiedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest valid 6-digit TOTP verification."
+        }
+      },
+      "required": ["uid", "email", "secret", "enabled", "enrolledAt", "lastVerifiedAt"]
+    },
     "AdminTotpStatus": {
       "title": "AdminTotpStatus",
       "description": "Non-secret Google Authenticator activation status visible to administrators.",
@@ -972,6 +1015,10 @@
     "/admin_totp_status/{inviteEmail}": {
       "schema": { "$ref": "#/entities/AdminTotpStatus" },
       "description": "Non-secret Google Authenticator status per invited admin email."
+    },
+    "/user_totp/{userId}": {
+      "schema": { "$ref": "#/entities/UserTotp" },
+      "description": "Private mandatory Google Authenticator enrollment and verification state per user UID for main login."
     },
     "/json_files/{fileId}": {
       "schema": { "$ref": "#/entities/JsonFile" },

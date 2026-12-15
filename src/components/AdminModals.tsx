@@ -586,7 +586,7 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 truncate">{bootstrappedEmail}</p>
                 <p className="text-[11px] text-slate-500">
-                  Primeiro administrador · Isento de Google Autenticador
+                  Primeiro administrador · Login protegido por Google Autenticador
                 </p>
               </div>
               <span className="text-[11px] font-medium text-emerald-800 shrink-0">Principal</span>

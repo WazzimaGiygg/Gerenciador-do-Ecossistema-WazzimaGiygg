@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  KeyRound,
   LogIn,
   LogOut,
   Monitor,
@@ -369,10 +370,14 @@ export default function App() {
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
   const [totpStatuses, setTotpStatuses] = useState<AdminTotpStatusRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLogRecord[]>([]);
+  const [totpVerified, setTotpVerified] = useState(false);
   const [totpGate, setTotpGate] = useState<{
     mode: 'enroll' | 'verify';
     email: string;
     secret: string | null;
+    isAdminCandidate: boolean;
+    isInvitedAdmin: boolean;
+    hasUserTotpDoc: boolean;
   } | null>(null);
 
   const [dataLoading, setDataLoading] = useState(true);
@@ -442,7 +447,12 @@ export default function App() {
 
   const isGoogleAuthenticated = Boolean(user && user.emailVerified);
   const canAccessPortal =
-    trackingProtection.allowed && !mobileBlock.blocked && authReady && isGoogleAuthenticated;
+    trackingProtection.allowed &&
+    !mobileBlock.blocked &&
+    authReady &&
+    isGoogleAuthenticated &&
+    totpVerified &&
+    !totpGate;
 
   useEffect(() => {
     return installAntiTrackingWatchers((blockedResult) => {
@@ -665,7 +675,7 @@ export default function App() {
     []
   );
 
-  // 1. Auth readiness & Admin + Google Authenticator verification gate
+  // 1. Auth readiness & Mandatory Google + Google Authenticator (TOTP) verification gate
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
@@ -673,6 +683,7 @@ export default function App() {
 
       if (!currentUser) {
         setIsAdmin(false);
+        setTotpVerified(false);
         setTotpGate(null);
         setAuthReady(true);
         return;
@@ -681,57 +692,81 @@ export default function App() {
       const emailLower = (currentUser.email || '').toLowerCase();
       if (!currentUser.emailVerified || !emailLower) {
         setIsAdmin(false);
+        setTotpVerified(false);
         setTotpGate(null);
         setAuthReady(true);
         return;
       }
 
-      // First / primary administrator is exempt from Google Authenticator 2FA
-      if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
-        setIsAdmin(true);
-        setTotpGate(null);
-        setAuthReady(true);
-        return;
-      }
+      setAuthReady(false);
+      const isPrimary = emailLower === BOOTSTRAPPED_ADMIN_EMAIL;
 
       try {
-        const inviteSnap = await getDoc(doc(db, 'admin_invites', emailLower));
+        let isInvited = false;
+        if (!isPrimary) {
+          const inviteSnap = await getDoc(doc(db, 'admin_invites', emailLower));
+          bumpTelemetry({ reads: 1 });
+          isInvited = inviteSnap.exists();
+        }
+
+        const userTotpSnap = await getDoc(doc(db, 'user_totp', currentUser.uid));
         bumpTelemetry({ reads: 1 });
-        if (!inviteSnap.exists()) {
+
+        let activeTotpData: Record<string, unknown> | null =
+          userTotpSnap.exists() && userTotpSnap.data().enabled
+            ? (userTotpSnap.data() as Record<string, unknown>)
+            : null;
+
+        if (!activeTotpData && isInvited) {
+          const legacyAdminTotpSnap = await getDoc(doc(db, 'admin_totp', currentUser.uid));
+          bumpTelemetry({ reads: 1 });
+          if (legacyAdminTotpSnap.exists() && legacyAdminTotpSnap.data().enabled) {
+            activeTotpData = legacyAdminTotpSnap.data() as Record<string, unknown>;
+          }
+        }
+
+        if (!activeTotpData) {
           setIsAdmin(false);
-          setTotpGate(null);
+          setTotpVerified(false);
+          setTotpGate({
+            mode: 'enroll',
+            email: emailLower,
+            secret: null,
+            isAdminCandidate: isPrimary || isInvited,
+            isInvitedAdmin: isInvited,
+            hasUserTotpDoc: false,
+          });
           return;
         }
 
-        const totpSnap = await getDoc(doc(db, 'admin_totp', currentUser.uid));
-        bumpTelemetry({ reads: 1 });
-
-        if (!totpSnap.exists() || !totpSnap.data().enabled) {
-          setIsAdmin(false);
-          setTotpGate({ mode: 'enroll', email: emailLower, secret: null });
-          return;
-        }
-
-        const totpData = totpSnap.data();
-        const lastVerified = totpData.lastVerifiedAt as Timestamp | undefined;
+        const lastVerified = activeTotpData.lastVerifiedAt as Timestamp | undefined;
         const lastVerifiedMs = lastVerified ? lastVerified.toMillis() : 0;
         const withinTwelveHours = Date.now() - lastVerifiedMs < 12 * 60 * 60 * 1000;
         const sessionVerified = sessionStorage.getItem('totp_verified_uid') === currentUser.uid;
 
-        if (withinTwelveHours && sessionVerified) {
-          setIsAdmin(true);
+        if (withinTwelveHours && sessionVerified && userTotpSnap.exists()) {
+          setIsAdmin(isPrimary || isInvited);
+          setTotpVerified(true);
           setTotpGate(null);
         } else {
           setIsAdmin(false);
+          setTotpVerified(false);
           setTotpGate({
             mode: 'verify',
             email: emailLower,
-            secret: String(totpData.secret || ''),
+            secret: String(activeTotpData.secret || ''),
+            isAdminCandidate: isPrimary || isInvited,
+            isInvitedAdmin: isInvited,
+            hasUserTotpDoc: userTotpSnap.exists(),
           });
         }
       } catch {
         setIsAdmin(false);
+        setTotpVerified(false);
         setTotpGate(null);
+        setAuthMessage(
+          'Não foi possível validar sua sessão do Google Autenticador. Tente novamente ou reconecte sua conta Google.'
+        );
       } finally {
         setAuthReady(true);
       }
@@ -1304,7 +1339,9 @@ export default function App() {
 
   const handleSignOut = async () => {
     sessionStorage.removeItem('totp_verified_uid');
+    setTotpVerified(false);
     setTotpGate(null);
+    setIsAdmin(false);
     await signOut(auth);
     setShowQuickInsert(false);
     setCsvModalOpen(false);
@@ -1779,12 +1816,13 @@ export default function App() {
     if (!user || !isAdmin) return;
     const batch = writeBatch(db);
     if (uid) {
+      batch.delete(doc(db, 'user_totp', uid));
       batch.delete(doc(db, 'admin_totp', uid));
     }
     batch.delete(doc(db, 'admin_totp_status', email));
     try {
       await batch.commit();
-      bumpTelemetry({ deletes: uid ? 2 : 1 });
+      bumpTelemetry({ deletes: uid ? 3 : 1 });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `admin_totp_status/${email}`);
     }
@@ -2301,18 +2339,18 @@ export default function App() {
   }, [handleChangeDesktopState]);
 
   useEffect(() => {
-    if (!desktopUnsaved || !user || !user.emailVerified) return;
+    if (!desktopUnsaved || !canAccessPortal || !user) return;
     const timer = window.setTimeout(() => {
       void handleSaveDesktopWorkspace();
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [desktopUnsaved, user, handleSaveDesktopWorkspace]);
+  }, [desktopUnsaved, canAccessPortal, user, handleSaveDesktopWorkspace]);
 
   const handleCompleteTotpEnrollment = async (secret: string) => {
     if (!user || !totpGate) return;
     const emailLower = totpGate.email;
     const batch = writeBatch(db);
-    batch.set(doc(db, 'admin_totp', user.uid), {
+    batch.set(doc(db, 'user_totp', user.uid), {
       uid: user.uid,
       email: emailLower,
       secret,
@@ -2320,21 +2358,36 @@ export default function App() {
       enrolledAt: serverTimestamp(),
       lastVerifiedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'admin_totp_status', emailLower), {
-      email: emailLower,
-      uid: user.uid,
-      enabled: true,
-      enrolledAt: serverTimestamp(),
-      lastVerifiedAt: serverTimestamp(),
-    });
+    let writeCount = 1;
+
+    if (totpGate.isInvitedAdmin) {
+      batch.set(doc(db, 'admin_totp', user.uid), {
+        uid: user.uid,
+        email: emailLower,
+        secret,
+        enabled: true,
+        enrolledAt: serverTimestamp(),
+        lastVerifiedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'admin_totp_status', emailLower), {
+        email: emailLower,
+        uid: user.uid,
+        enabled: true,
+        enrolledAt: serverTimestamp(),
+        lastVerifiedAt: serverTimestamp(),
+      });
+      writeCount += 2;
+    }
+
     try {
       await batch.commit();
       sessionStorage.setItem('totp_verified_uid', user.uid);
+      setIsAdmin(totpGate.isAdminCandidate);
+      setTotpVerified(true);
       setTotpGate(null);
-      setIsAdmin(true);
-      bumpTelemetry({ writes: 2 });
+      bumpTelemetry({ writes: writeCount });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admin_totp/${user.uid}`);
+      handleFirestoreError(err, OperationType.WRITE, `user_totp/${user.uid}`);
     }
   };
 
@@ -2342,32 +2395,58 @@ export default function App() {
     if (!user || !totpGate) return;
     const emailLower = totpGate.email;
     const batch = writeBatch(db);
-    batch.update(doc(db, 'admin_totp', user.uid), {
-      lastVerifiedAt: serverTimestamp(),
-    });
-    const statusRef = doc(db, 'admin_totp_status', emailLower);
-    const statusSnap = await getDoc(statusRef);
-    if (statusSnap.exists()) {
-      batch.update(statusRef, {
+    const userTotpRef = doc(db, 'user_totp', user.uid);
+
+    if (totpGate.hasUserTotpDoc) {
+      batch.update(userTotpRef, {
         lastVerifiedAt: serverTimestamp(),
       });
-    } else {
-      batch.set(statusRef, {
-        email: emailLower,
+    } else if (totpGate.secret) {
+      batch.set(userTotpRef, {
         uid: user.uid,
+        email: emailLower,
+        secret: totpGate.secret,
         enabled: true,
         enrolledAt: serverTimestamp(),
         lastVerifiedAt: serverTimestamp(),
       });
     }
+
+    let readCount = 0;
+    let writeCount = 1;
+
+    if (totpGate.isInvitedAdmin) {
+      batch.update(doc(db, 'admin_totp', user.uid), {
+        lastVerifiedAt: serverTimestamp(),
+      });
+      const statusRef = doc(db, 'admin_totp_status', emailLower);
+      const statusSnap = await getDoc(statusRef);
+      readCount += 1;
+      if (statusSnap.exists()) {
+        batch.update(statusRef, {
+          lastVerifiedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(statusRef, {
+          email: emailLower,
+          uid: user.uid,
+          enabled: true,
+          enrolledAt: serverTimestamp(),
+          lastVerifiedAt: serverTimestamp(),
+        });
+      }
+      writeCount += 2;
+    }
+
     try {
       await batch.commit();
       sessionStorage.setItem('totp_verified_uid', user.uid);
+      setIsAdmin(totpGate.isAdminCandidate);
+      setTotpVerified(true);
       setTotpGate(null);
-      setIsAdmin(true);
-      bumpTelemetry({ reads: 1, writes: 2 });
+      bumpTelemetry({ reads: readCount, writes: writeCount });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `admin_totp/${user.uid}`);
+      handleFirestoreError(err, OperationType.UPDATE, `user_totp/${user.uid}`);
     }
   };
 
@@ -2885,7 +2964,63 @@ export default function App() {
     );
   }
 
-  if (!isGoogleAuthenticated) {
+  if (!isGoogleAuthenticated || !totpVerified || totpGate) {
+    if (isGoogleAuthenticated && totpGate) {
+      return (
+        <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+          <TotpAuthModal
+            embedded
+            mode={totpGate.mode}
+            email={totpGate.email}
+            existingSecret={totpGate.secret}
+            onCompleteEnrollment={handleCompleteTotpEnrollment}
+            onCompleteVerification={handleCompleteTotpVerification}
+            onSignOut={handleSignOut}
+          />
+        </main>
+      );
+    }
+
+    if (isGoogleAuthenticated && !totpVerified) {
+      return (
+        <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+          <section
+            role="alert"
+            className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-8 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-center gap-3 text-rose-400">
+              <ShieldAlert className="w-6 h-6 shrink-0" />
+              <h1 className="text-lg font-bold tracking-tight text-white">
+                Verificação Google Autenticador pendente
+              </h1>
+            </div>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              {authMessage ||
+                'É obrigatório concluir a validação de 6 dígitos no Google Autenticador antes de acessar o site.'}
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 rounded-lg hover:bg-emerald-300 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sair</span>
+              </button>
+            </div>
+          </section>
+        </main>
+      );
+    }
+
     const unverifiedAccount = Boolean(user && !user.emailVerified);
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
@@ -2895,12 +3030,24 @@ export default function App() {
               Central de Updates · WazzimaGiygg
             </p>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Login obrigatório com Google
+              Login obrigatório em 2 etapas
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Entre com uma conta Google verificada para acessar o ambiente Desktop, os relatórios
-              e as páginas do ecossistema.
+              Entre com sua conta Google verificada e confirme o código de 6 dígitos do{' '}
+              <strong className="text-white">Google Autenticador</strong> para acessar o ambiente
+              Desktop, relatórios e páginas do ecossistema.
             </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-slate-800/80 px-3 py-2 text-white font-semibold">
+              <LogIn className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>1. Conta Google</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-slate-400 font-medium">
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>2. Autenticador</span>
+            </div>
           </div>
 
           {unverifiedAccount && (
@@ -2971,8 +3118,8 @@ export default function App() {
 
           <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5">
-              <LogIn className="w-3.5 h-3.5 text-emerald-400" />
-              Autenticação via Firebase Auth
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              Google + Google Autenticador
             </span>
             <span>Somente Desktop</span>
           </div>
@@ -3168,17 +3315,6 @@ export default function App() {
           <PrivacyShieldModal
             initialTab={privacyModalState.tab}
             onClose={() => setPrivacyModalState((prev) => ({ ...prev, open: false }))}
-          />
-        )}
-
-        {user && totpGate && (
-          <TotpAuthModal
-            mode={totpGate.mode}
-            email={totpGate.email}
-            existingSecret={totpGate.secret}
-            onCompleteEnrollment={handleCompleteTotpEnrollment}
-            onCompleteVerification={handleCompleteTotpVerification}
-            onSignOut={handleSignOut}
           />
         )}
       </div>

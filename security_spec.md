@@ -15,6 +15,7 @@
 9. **Report Presets Governance**: `report_presets` documents may be read publicly only when `publicPreset == true`; creation, modification, and deletion are strictly restricted to verified admins, with bounded `categories` array (`<= 12` string items).
 10. **Categories Governance**: `categories` documents may be read publicly only when `published == true`; creation, modification, and deletion are strictly restricted to verified admins, enforcing slug regex, color allowlist, and length limits.
 11. **Update Presets Governance**: `update_presets` documents are restricted strictly to verified admins for reads and writes, enforcing strict schema fields, bounded lengths, and immutable `createdBy`/`createdAt`.
+12. **Mandatory Main Login Google Authenticator (TOTP)**: Every verified user (including administrators) must enroll and maintain a verified Google Authenticator session (`user_totp/{uid}`, valid for 12 hours) before reading or writing any portal collection.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Update Creation**: Anonymous visitor attempts `create` on `/updates/u1` with valid schema -> **PERMISSION_DENIED**.

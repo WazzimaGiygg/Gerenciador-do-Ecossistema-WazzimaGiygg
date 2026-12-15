@@ -135,10 +135,10 @@ export function buildSecurityAuditReport(params: {
     },
     {
       id: 'rbac-primary-admin',
-      label: 'Governança 1º Administrador & 2FA TOTP',
+      label: 'Login Principal com Google + Google Autenticador (2FA 12h)',
       detail: params.isPrimaryAdmin
-        ? 'Sessão do 1º administrador validada (controle exclusivo de projetos e extensões).'
-        : 'Sessão de administrador convidado validada via Google Authenticator (2FA 12h).',
+        ? 'Sessão do 1º administrador validada via Google + Google Autenticador (controle de projetos e extensões).'
+        : 'Sessão validada via Google + Google Autenticador (2FA 12h) no login principal.',
       passed: true,
     },
   ];

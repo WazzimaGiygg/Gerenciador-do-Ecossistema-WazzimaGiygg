@@ -51,11 +51,23 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // First/Bootstrapped administrator is exempt from Google Authenticator 2FA
-    // and holds exclusive permission to modify/delete existing projects and manage extensions
+    // Every verified user MUST also hold an active Google Authenticator session verified within 12 hours
+    function hasFreshUserTotpSession() {
+      return exists(/databases/$(database)/documents/user_totp/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.enabled == true &&
+        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt is timestamp &&
+        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt > request.time - duration.value(12, 'h');
+    }
+
+    function isPortalAuthenticated() {
+      return isVerified() && hasFreshUserTotpSession();
+    }
+
+    // First/Bootstrapped administrator holds exclusive permission to modify/delete existing projects and manage extensions
     function isBootstrappedAdmin() {
       return isVerified() &&
-        request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com';
+        request.auth.token.email == 'pedrohenriquecardonaperes@gmail.com' &&
+        hasFreshUserTotpSession();
     }
 
     function isInvitedAdminEmail() {
@@ -64,12 +76,8 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/admin_invites/$(request.auth.token.email));
     }
 
-    // Invited administrators MUST have activated Google Authenticator and verified within the last 12 hours
     function hasFreshTotpSession() {
-      return exists(/databases/$(database)/documents/admin_totp/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true &&
-        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt is timestamp &&
-        get(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt > request.time - duration.value(12, 'h');
+      return hasFreshUserTotpSession();
     }
 
     function isAdmin() {
@@ -141,6 +149,22 @@ service cloud.firestore {
     }
 
     function isValidAdminTotp(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'secret', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'secret', 'enabled', 'enrolledAt', 'lastVerifiedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidEmailId(data.email) &&
+        data.secret is string && data.secret.size() >= 16 && data.secret.size() <= 64 &&
+        data.secret.matches('^[A-Z2-7]+$') &&
+        data.enabled == true &&
+        data.enrolledAt is timestamp &&
+        data.lastVerifiedAt is timestamp;
+    }
+
+    function isValidUserTotp(data) {
       return data.keys().hasAll([
           'uid', 'email', 'secret', 'enabled', 'enrolledAt', 'lastVerifiedAt'
         ]) &&
@@ -421,10 +445,10 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /projects/{projectId} {
-      allow get: if isVerified() && isValidId(projectId) && (existing().published == true || isAdmin());
-      allow list: if isVerified() && (existing().published == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(projectId) && (existing().published == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().published == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(projectId) &&
         isValidProject(incoming()) &&
         incoming().createdBy == request.auth.uid &&
@@ -435,7 +459,7 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix));
 
       // Only the first (bootstrapped) administrator may alter or delete existing projects
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(projectId) &&
         isValidProject(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -453,14 +477,14 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerified() && isValidId(projectId) && isBootstrappedAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(projectId) && isBootstrappedAdmin();
     }
 
     match /project_prefixes/{prefixCode} {
-      allow get: if isValidPrefixId(prefixCode) && isVerified() && isAdmin();
-      allow list: if isVerified() && isAdmin();
+      allow get: if isValidPrefixId(prefixCode) && isPortalAuthenticated() && isAdmin();
+      allow list: if isPortalAuthenticated() && isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidPrefixId(prefixCode) &&
         isValidProjectPrefix(incoming()) &&
         incoming().prefix == prefixCode &&
@@ -471,16 +495,16 @@ service cloud.firestore {
 
       allow update: if false;
 
-      allow delete: if isVerified() &&
+      allow delete: if isPortalAuthenticated() &&
         isValidPrefixId(prefixCode) &&
         isBootstrappedAdmin();
     }
 
     match /updates/{updateId} {
-      allow get: if isVerified() && isValidId(updateId) && (existing().published == true || isAdmin());
-      allow list: if isVerified() && (existing().published == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(updateId) && (existing().published == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().published == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(updateId) &&
         isValidUpdateEntry(incoming()) &&
         incoming().authorId == request.auth.uid &&
@@ -489,7 +513,7 @@ service cloud.firestore {
         isAdmin() &&
         existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(updateId) &&
         isValidUpdateEntry(incoming()) &&
         incoming().authorId == existing().authorId &&
@@ -502,16 +526,16 @@ service cloud.firestore {
         isAdmin() &&
         existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
 
-      allow delete: if isVerified() && isValidId(updateId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(updateId) && isAdmin();
     }
 
     match /admin_invites/{inviteEmail} {
       allow get: if isVerified() &&
         isValidEmailId(inviteEmail) &&
         (request.auth.token.email == inviteEmail || isAdmin());
-      allow list: if isVerified() && isAdmin();
+      allow list: if isPortalAuthenticated() && isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidEmailId(inviteEmail) &&
         isValidAdminInvite(incoming()) &&
         incoming().email == inviteEmail &&
@@ -521,10 +545,39 @@ service cloud.firestore {
 
       allow update: if false;
 
-      allow delete: if isVerified() &&
+      allow delete: if isPortalAuthenticated() &&
         isValidEmailId(inviteEmail) &&
         inviteEmail != 'pedrohenriquecardonaperes@gmail.com' &&
         isAdmin();
+    }
+
+    match /user_totp/{userId} {
+      allow get: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserTotp(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().enrolledAt == request.time &&
+        incoming().lastVerifiedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserTotp(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().secret == existing().secret &&
+        incoming().enrolledAt == existing().enrolledAt &&
+        incoming().lastVerifiedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']);
+
+      allow delete: if isPortalAuthenticated() && isValidId(userId) && isAdmin();
     }
 
     match /admin_totp/{userId} {
@@ -556,14 +609,14 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']) &&
         isInvitedAdminEmail();
 
-      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(userId) && isAdmin();
     }
 
     match /admin_totp_status/{inviteEmail} {
       allow get: if isVerified() &&
         isValidEmailId(inviteEmail) &&
         (request.auth.token.email == inviteEmail || isAdmin());
-      allow list: if isVerified() && isAdmin();
+      allow list: if isPortalAuthenticated() && isAdmin();
 
       allow create: if isVerified() &&
         isValidEmailId(inviteEmail) &&
@@ -590,14 +643,14 @@ service cloud.firestore {
         isInvitedAdminEmail() &&
         existsAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid));
 
-      allow delete: if isVerified() && isValidEmailId(inviteEmail) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidEmailId(inviteEmail) && isAdmin();
     }
 
     match /json_files/{fileId} {
-      allow get: if isVerified() && isValidId(fileId) && (existing().published == true || isAdmin());
-      allow list: if isVerified() && (existing().published == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(fileId) && (existing().published == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().published == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(fileId) &&
         isValidJsonFile(incoming()) &&
         incoming().uploadedBy == request.auth.uid &&
@@ -605,7 +658,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(fileId) &&
         isValidJsonFile(incoming()) &&
         incoming().uploadedBy == existing().uploadedBy &&
@@ -617,14 +670,14 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidId(fileId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(fileId) && isAdmin();
     }
 
     match /usage_logs/{dateKey} {
-      allow get: if isVerified() && isValidDateKey(dateKey) && isAdmin();
-      allow list: if isVerified() && isAdmin();
+      allow get: if isPortalAuthenticated() && isValidDateKey(dateKey) && isAdmin();
+      allow list: if isPortalAuthenticated() && isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidDateKey(dateKey) &&
         isValidUsageLog(incoming()) &&
         incoming().dateKey == dateKey &&
@@ -632,7 +685,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidDateKey(dateKey) &&
         isValidUsageLog(incoming()) &&
         incoming().dateKey == existing().dateKey &&
@@ -643,15 +696,15 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidDateKey(dateKey) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidDateKey(dateKey) && isAdmin();
     }
 
     // Real-time site extensions: loaded before opening portal; managed strictly by the first administrator
     match /site_extensions/{extensionId} {
-      allow get: if isVerified() && isValidId(extensionId) && (existing().publicConfig == true || isBootstrappedAdmin());
-      allow list: if isVerified() && (existing().publicConfig == true || isBootstrappedAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(extensionId) && (existing().publicConfig == true || isBootstrappedAdmin());
+      allow list: if isPortalAuthenticated() && (existing().publicConfig == true || isBootstrappedAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(extensionId) &&
         isValidSiteExtension(incoming()) &&
         incoming().extensionId == extensionId &&
@@ -660,7 +713,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isBootstrappedAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(extensionId) &&
         isValidSiteExtension(incoming()) &&
         incoming().extensionId == existing().extensionId &&
@@ -673,22 +726,22 @@ service cloud.firestore {
         ]) &&
         isBootstrappedAdmin();
 
-      allow delete: if isVerified() && isValidId(extensionId) && isBootstrappedAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(extensionId) && isBootstrappedAdmin();
     }
 
     // Global administrator portal settings
     match /site_settings/{settingId} {
-      allow get: if isVerified() && isValidId(settingId) && (existing().publicConfig == true || isAdmin());
-      allow list: if isVerified() && (existing().publicConfig == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(settingId) && (existing().publicConfig == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().publicConfig == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(settingId) &&
         isValidSiteSettings(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
         isBootstrappedAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(settingId) &&
         isValidSiteSettings(incoming()) &&
         incoming().updatedBy == request.auth.uid &&
@@ -703,15 +756,15 @@ service cloud.firestore {
           (isAdmin() && incoming().strictSecurityMode == existing().strictSecurityMode)
         );
 
-      allow delete: if isVerified() && isValidId(settingId) && isBootstrappedAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(settingId) && isBootstrappedAdmin();
     }
 
     // Saved PDF report presets: publicly readable when publicPreset == true, managed by verified admins
     match /report_presets/{presetId} {
-      allow get: if isVerified() && isValidId(presetId) && (existing().publicPreset == true || isAdmin());
-      allow list: if isVerified() && (existing().publicPreset == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(presetId) && (existing().publicPreset == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().publicPreset == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(presetId) &&
         isValidReportPreset(incoming()) &&
         incoming().createdBy == request.auth.uid &&
@@ -719,7 +772,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(presetId) &&
         isValidReportPreset(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -735,15 +788,15 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidId(presetId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(presetId) && isAdmin();
     }
 
     // Update categories: publicly readable when published == true; managed by verified admins
     match /categories/{categoryId} {
-      allow get: if isVerified() && isValidId(categoryId) && (existing().published == true || isAdmin());
-      allow list: if isVerified() && (existing().published == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(categoryId) && (existing().published == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().published == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(categoryId) &&
         isValidSiteCategory(incoming()) &&
         incoming().createdBy == request.auth.uid &&
@@ -751,7 +804,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(categoryId) &&
         isValidSiteCategory(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -763,15 +816,15 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidId(categoryId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(categoryId) && isAdmin();
     }
 
     // Saved update presets/templates: strictly managed and read by verified admins
     match /update_presets/{presetId} {
-      allow get: if isVerified() && isValidId(presetId) && isAdmin();
-      allow list: if isVerified() && isAdmin();
+      allow get: if isPortalAuthenticated() && isValidId(presetId) && isAdmin();
+      allow list: if isPortalAuthenticated() && isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(presetId) &&
         isValidUpdatePreset(incoming()) &&
         incoming().createdBy == request.auth.uid &&
@@ -779,7 +832,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(presetId) &&
         isValidUpdatePreset(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -792,15 +845,15 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidId(presetId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(presetId) && isAdmin();
     }
 
     // UID-shareable WazzimaGiygg Ecosystem pages: publicly readable when published == true
     match /ecosystem_pages/{shareId} {
-      allow get: if isVerified() && isValidId(shareId) && (existing().published == true || isAdmin());
-      allow list: if isVerified() && (existing().published == true || isAdmin());
+      allow get: if isPortalAuthenticated() && isValidId(shareId) && (existing().published == true || isAdmin());
+      allow list: if isPortalAuthenticated() && (existing().published == true || isAdmin());
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(shareId) &&
         isValidEcosystemPage(incoming()) &&
         incoming().shareUid == shareId &&
@@ -809,7 +862,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(shareId) &&
         isValidEcosystemPage(incoming()) &&
         incoming().shareUid == existing().shareUid &&
@@ -823,22 +876,22 @@ service cloud.firestore {
         ]) &&
         isAdmin();
 
-      allow delete: if isVerified() && isValidId(shareId) && isAdmin();
+      allow delete: if isPortalAuthenticated() && isValidId(shareId) && isAdmin();
     }
 
     // Personal 16x16 desktop workspace shortcuts: private per authenticated user UID
     match /desktop/{userId} {
-      allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isPortalAuthenticated() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
 
-      allow create: if isVerified() &&
+      allow create: if isPortalAuthenticated() &&
         isValidId(userId) &&
         request.auth.uid == userId &&
         isValidDesktopWorkspace(incoming()) &&
         incoming().uid == userId &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
+      allow update: if isPortalAuthenticated() &&
         isValidId(userId) &&
         request.auth.uid == userId &&
         isValidDesktopWorkspace(incoming()) &&
@@ -848,7 +901,7 @@ service cloud.firestore {
           'shortcuts', 'wallpaperId', 'themeId', 'updatedAt'
         ]);
 
-      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isPortalAuthenticated() && isValidId(userId) && request.auth.uid == userId;
     }
   }
 }

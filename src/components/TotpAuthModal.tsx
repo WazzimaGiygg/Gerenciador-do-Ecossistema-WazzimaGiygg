@@ -7,6 +7,7 @@ interface TotpAuthModalProps {
   mode: 'enroll' | 'verify';
   email: string;
   existingSecret: string | null;
+  embedded?: boolean;
   onCompleteEnrollment: (secret: string) => Promise<void>;
   onCompleteVerification: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -16,6 +17,7 @@ export const TotpAuthModal: React.FC<TotpAuthModalProps> = ({
   mode,
   email,
   existingSecret,
+  embedded = false,
   onCompleteEnrollment,
   onCompleteVerification,
   onSignOut,
@@ -62,7 +64,9 @@ export const TotpAuthModal: React.FC<TotpAuthModalProps> = ({
     }
 
     if (!activeSecret) {
-      setError('Chave TOTP não encontrada. Solicite ao administrador principal o reset da sua 2FA.');
+      setError(
+        'Chave do Google Autenticador não encontrada para esta conta. Solicite o reset da 2FA ou tente sair e entrar novamente.'
+      );
       return;
     }
 
@@ -87,121 +91,244 @@ export const TotpAuthModal: React.FC<TotpAuthModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-700" />
-            <h2 className="text-base font-semibold text-slate-900">
+  const cardBody = (
+    <div
+      className={
+        embedded
+          ? 'bg-slate-900 border border-slate-800 rounded-xl w-full max-w-md overflow-hidden shadow-2xl text-slate-100'
+          : 'bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden'
+      }
+    >
+      <div
+        className={
+          embedded
+            ? 'px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3'
+            : 'px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3'
+        }
+      >
+        <div className="flex items-center gap-2.5">
+          <ShieldCheck
+            className={embedded ? 'w-5 h-5 text-emerald-400 shrink-0' : 'w-4 h-4 text-emerald-700 shrink-0'}
+          />
+          <div>
+            {embedded && (
+              <p className="text-[11px] font-medium text-emerald-400">
+                Central de Updates · Passo 2 de 2
+              </p>
+            )}
+            <h2
+              className={
+                embedded
+                  ? 'text-base font-bold text-white tracking-tight'
+                  : 'text-base font-semibold text-slate-900'
+              }
+            >
               {mode === 'enroll' ? 'Ativar Google Autenticador' : 'Verificação Google Autenticador'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 rounded-md cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sair</span>
-          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => void onSignOut()}
+          className={
+            embedded
+              ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:text-white bg-slate-800 border border-slate-700 rounded-md hover:bg-slate-700 cursor-pointer shrink-0'
+              : 'inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 rounded-md cursor-pointer shrink-0'
+          }
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>{embedded ? 'Trocar conta' : 'Sair'}</span>
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className={embedded ? 'p-6 space-y-5' : 'p-5 space-y-4'}>
+        {embedded && (
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-emerald-300 font-medium">
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span>1. Conta Google</span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-slate-800/80 px-3 py-2 text-white font-semibold">
+              <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>2. Autenticador</span>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={
+            embedded
+              ? 'bg-slate-950/70 border border-slate-800 rounded-lg px-3.5 py-2.5 text-xs text-slate-200 space-y-0.5'
+              : 'bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs text-slate-700 space-y-0.5'
+          }
+        >
+          <p className={embedded ? 'text-slate-400' : 'text-slate-500'}>Conta Google conectada:</p>
+          <p className={embedded ? 'font-mono font-semibold text-white truncate' : 'font-mono font-semibold text-slate-900 truncate'}>
+            {email}
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs text-slate-700 space-y-0.5">
-            <p className="text-slate-500">Administrador autenticado:</p>
-            <p className="font-mono font-semibold text-slate-900 truncate">{email}</p>
-          </div>
+        {mode === 'enroll' ? (
+          <div className="space-y-3">
+            <div
+              className={
+                embedded
+                  ? 'flex items-start gap-2.5 text-xs text-slate-300 leading-relaxed'
+                  : 'flex items-start gap-2.5 text-xs text-slate-600 leading-relaxed'
+              }
+            >
+              <Smartphone
+                className={embedded ? 'w-4 h-4 text-emerald-400 shrink-0 mt-0.5' : 'w-4 h-4 text-emerald-700 shrink-0 mt-0.5'}
+              />
+              <p>
+                Para concluir o login principal, ative o <strong>Google Autenticador</strong> na sua
+                conta. Escaneie o QR Code abaixo ou insira a chave manual no aplicativo.
+              </p>
+            </div>
 
-          {mode === 'enroll' ? (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2.5 text-xs text-slate-600 leading-relaxed">
-                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <p>
-                  Como novo administrador, você precisa ativar o <strong>Google Autenticador</strong> antes de acessar os controles de edição. Escaneie o QR Code ou insira a chave manual no app.
-                </p>
-              </div>
-
-              <div className="flex flex-col items-center justify-center bg-white border border-slate-200 rounded-lg p-4 space-y-3">
-                {qrDataUrl ? (
+            <div
+              className={
+                embedded
+                  ? 'flex flex-col items-center justify-center bg-slate-950/80 border border-slate-800 rounded-lg p-4 space-y-3'
+                  : 'flex flex-col items-center justify-center bg-white border border-slate-200 rounded-lg p-4 space-y-3'
+              }
+            >
+              {qrDataUrl ? (
+                <div className="bg-white p-2 rounded-lg">
                   <img
                     src={qrDataUrl}
                     alt="QR Code para Google Autenticador"
-                    className="w-44 h-44 rounded"
+                    className="w-40 h-40 rounded"
                   />
-                ) : (
-                  <div className="w-44 h-44 bg-slate-100 rounded animate-pulse" />
-                )}
-
-                <div className="w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="block text-[11px] text-slate-500">Chave manual (Base32):</span>
-                    <span className="font-mono text-xs font-semibold text-slate-900 break-all">
-                      {pendingSecret}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySecret()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded hover:bg-slate-200 shrink-0 cursor-pointer"
-                  >
-                    {copiedSecret ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Copiada</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copiar</span>
-                      </>
-                    )}
-                  </button>
                 </div>
+              ) : (
+                <div className="w-44 h-44 bg-slate-800 rounded animate-pulse" />
+              )}
+
+              <div
+                className={
+                  embedded
+                    ? 'w-full pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2'
+                    : 'w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2'
+                }
+              >
+                <div className="min-w-0">
+                  <span className={embedded ? 'block text-[11px] text-slate-400' : 'block text-[11px] text-slate-500'}>
+                    Chave manual (Base32):
+                  </span>
+                  <span className={embedded ? 'font-mono text-xs font-semibold text-white break-all' : 'font-mono text-xs font-semibold text-slate-900 break-all'}>
+                    {pendingSecret}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySecret()}
+                  className={
+                    embedded
+                      ? 'inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 rounded hover:bg-slate-700 shrink-0 cursor-pointer'
+                      : 'inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded hover:bg-slate-200 shrink-0 cursor-pointer'
+                  }
+                >
+                  {copiedSecret ? (
+                    <>
+                      <Check className={embedded ? 'w-3.5 h-3.5 text-emerald-400' : 'w-3.5 h-3.5 text-emerald-700'} />
+                      <span>Copiada</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
-          ) : (
-            <div className="flex items-start gap-2.5 text-xs text-slate-600 leading-relaxed">
-              <KeyRound className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-              <p>
-                Abra o <strong>Google Autenticador</strong> no seu dispositivo e digite o código atual de 6 dígitos para liberar o painel de administração.
-              </p>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Código de 6 dígitos (Google Autenticador)
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="000000"
-              className="w-full h-11 px-4 font-mono text-center text-lg tracking-[0.35em] font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 tabular-nums"
-              autoFocus
-              required
-            />
           </div>
-
-          {error && <p className="text-xs font-medium text-red-700">{error}</p>}
-
-          <button
-            type="submit"
-            disabled={submitting || code.length !== 6}
-            className="w-full h-10 px-4 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors cursor-pointer"
+        ) : (
+          <div
+            className={
+              embedded
+                ? 'flex items-start gap-2.5 text-xs text-slate-300 leading-relaxed'
+                : 'flex items-start gap-2.5 text-xs text-slate-600 leading-relaxed'
+            }
           >
-            {submitting
-              ? 'Verificando...'
-              : mode === 'enroll'
-              ? 'Ativar Google Autenticador e Entrar'
-              : 'Validar Código e Entrar'}
-          </button>
-        </form>
-      </div>
+            <KeyRound
+              className={embedded ? 'w-4 h-4 text-emerald-400 shrink-0 mt-0.5' : 'w-4 h-4 text-emerald-700 shrink-0 mt-0.5'}
+            />
+            <p>
+              Abra o <strong>Google Autenticador</strong> no seu dispositivo e digite o código atual
+              de 6 dígitos para concluir o login principal.
+            </p>
+          </div>
+        )}
+
+        <div>
+          <label
+            className={
+              embedded
+                ? 'block text-xs font-medium text-slate-300 mb-1.5'
+                : 'block text-xs font-medium text-slate-700 mb-1.5'
+            }
+          >
+            Código de 6 dígitos (Google Autenticador)
+          </label>
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="000000"
+            className={
+              embedded
+                ? 'w-full h-11 px-4 font-mono text-center text-lg tracking-[0.35em] font-semibold bg-slate-950 text-white border border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 tabular-nums placeholder:text-slate-600'
+                : 'w-full h-11 px-4 font-mono text-center text-lg tracking-[0.35em] font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 tabular-nums'
+            }
+            autoFocus
+            required
+          />
+        </div>
+
+        {error && (
+          <p
+            role="alert"
+            className={
+              embedded
+                ? 'text-xs font-medium text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg px-3 py-2'
+                : 'text-xs font-medium text-red-700'
+            }
+          >
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting || code.length !== 6}
+          className={
+            embedded
+              ? 'w-full min-h-[44px] px-4 text-sm font-semibold text-slate-950 bg-emerald-400 rounded-lg hover:bg-emerald-300 disabled:opacity-50 transition-colors cursor-pointer'
+              : 'w-full h-10 px-4 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors cursor-pointer'
+          }
+        >
+          {submitting
+            ? 'Verificando...'
+            : mode === 'enroll'
+            ? 'Ativar Google Autenticador e Entrar'
+            : 'Validar Código e Entrar'}
+        </button>
+      </form>
+    </div>
+  );
+
+  if (embedded) {
+    return cardBody;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+      {cardBody}
     </div>
   );
 };
