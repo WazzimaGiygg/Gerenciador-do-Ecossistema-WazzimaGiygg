@@ -148,6 +148,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const [sortOrder, setSortOrder] = useState<ReportSortOrder>('newest');
   const [orientation, setOrientation] = useState<ReportOrientation>('landscape');
   const [includeSummaryBanner, setIncludeSummaryBanner] = useState<boolean>(true);
+  const [reportLayout, setReportLayout] = useState<'table' | 'daily_narrative'>('table');
   const [reportTitle, setReportTitle] = useState<string>(DEFAULT_REPORT_TITLE);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetGroupFilter, setPresetGroupFilter] = useState<'all' | ReportPresetGroup>('all');
@@ -384,6 +385,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       orientation,
       includeSummaryBanner,
       reportTitle,
+      reportLayout,
     }),
     [
       periodMode,
@@ -401,6 +403,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       orientation,
       includeSummaryBanner,
       reportTitle,
+      reportLayout,
     ]
   );
 
@@ -475,6 +478,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     setSortOrder(opts.sortOrder);
     setOrientation(opts.orientation);
     setIncludeSummaryBanner(opts.includeSummaryBanner);
+    setReportLayout(opts.reportLayout === 'daily_narrative' ? 'daily_narrative' : 'table');
     setReportTitle(opts.reportTitle || DEFAULT_REPORT_TITLE);
     setActivePresetId(presetId);
     setStatusMessage(`Pré-definição "${presetLabel}" aplicada ao relatório.`);
@@ -1522,6 +1526,45 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 </label>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Estilo de Layout do PDF
+                </label>
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportLayout('table');
+                      setActivePresetId(null);
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      reportLayout === 'table'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Tabela Estruturada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportLayout('daily_narrative');
+                      setOrientation('portrait');
+                      setActivePresetId(null);
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      reportLayout === 'daily_narrative'
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Relatório Diário Detalhado (com descrições formatadas)
+                  </button>
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* Wikipedia-style Caixas de Informação (exclusivas do relatório PDF) */}
@@ -1805,7 +1848,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                               <span
                                 className={`px-1.5 py-0.5 text-[10px] font-mono border rounded ${toneTheme.badgeClass}`}
                               >
-                                Automática dos updates · Rodapé do PDF
+                                Automática dos updates · Acima da tabela no PDF
                               </span>
                             </div>
                             <p className="text-[11px] text-slate-800 leading-relaxed">{box.body}</p>
@@ -1904,8 +1947,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                           <td className="py-2 px-3 text-slate-700 truncate max-w-[140px]">
                             {item.projectName}
                           </td>
-                          <td className="py-2 px-3 text-slate-800 truncate max-w-[220px]">
-                            {item.description}
+                          <td className="py-2 px-3 text-slate-800 max-w-[220px]">
+                            <div className="truncate">{item.description}</div>
+                            {item.formattedDescription && item.formattedDescription.trim() && (
+                              <span className="inline-block mt-0.5 text-[10px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0 rounded">
+                                + Texto longo formatado
+                              </span>
+                            )}
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
                             <span

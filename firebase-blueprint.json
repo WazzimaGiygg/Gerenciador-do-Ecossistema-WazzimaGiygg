@@ -125,6 +125,11 @@
           "minLength": 1,
           "maxLength": 1000
         },
+        "formattedDescription": {
+          "type": "string",
+          "description": "Optional longer formatted description rendered in the Daily Report and detailed PDF.",
+          "maxLength": 4000
+        },
         "category": {
           "type": "string",
           "description": "Update classification (default or custom category name).",

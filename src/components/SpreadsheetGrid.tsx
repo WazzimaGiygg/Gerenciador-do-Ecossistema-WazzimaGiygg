@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  BookOpenText,
   BookmarkPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -32,6 +35,8 @@ import {
 } from '../utils/siteCategories';
 import { ResolvedUpdatePreset, resolvePresetDescription } from '../utils/updatePresets';
 import { WIKI_TONE_LIST } from '../utils/wikiInfoBoxes';
+import { sanitizeFormattedLongText } from '../utils/formattedText';
+import { FormattedDescriptionEditor, FormattedRichText } from './FormattedRichText';
 
 export type SortField = 'createdAt' | 'updateCode' | 'projectName';
 export type SortDirection = 'asc' | 'desc';
@@ -61,6 +66,7 @@ interface SpreadsheetGridProps {
     updateCode: string;
     projectId: string;
     description: string;
+    formattedDescription?: string;
     category: UpdateCategory;
     preset?: string;
     published: boolean;
@@ -71,6 +77,7 @@ interface SpreadsheetGridProps {
       updateCode: string;
       projectId: string;
       description: string;
+      formattedDescription?: string;
       category: UpdateCategory;
       preset?: string;
       published: boolean;
@@ -163,6 +170,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [clockNow, setClockNow] = useState<Date>(() => new Date());
   const [newProjectId, setNewProjectId] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newFormattedDescription, setNewFormattedDescription] = useState('');
+  const [showInsertFormatted, setShowInsertFormatted] = useState(false);
   const [newCategory, setNewCategory] = useState<UpdateCategory>('Sistema');
   const [newPresetId, setNewPresetId] = useState('');
   const [newPresetName, setNewPresetName] = useState('');
@@ -196,14 +205,28 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const [editCode, setEditCode] = useState('');
   const [editProjectId, setEditProjectId] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editFormattedDescription, setEditFormattedDescription] = useState('');
   const [editCategory, setEditCategory] = useState<UpdateCategory>('Sistema');
   const [editPresetName, setEditPresetName] = useState('');
   const [editPublished, setEditPublished] = useState(true);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [expandedDetailRowIds, setExpandedDetailRowIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showAllProjectTabs, setShowAllProjectTabs] = useState(false);
+
+  const toggleRowDetailExpand = (id: string) => {
+    setExpandedDetailRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
 
   const visibleTabProjects = useMemo(() => {
     if (showAllProjectTabs || !currentDateProjectIds) {
@@ -462,12 +485,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       return;
     }
 
+    const cleanFormatted = sanitizeFormattedLongText(
+      newFormattedDescription,
+      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
+    );
+
     setInserting(true);
     try {
       await onCreateUpdate({
         updateCode: trimmedCode,
         projectId: targetProjId,
         description: trimmedDesc,
+        formattedDescription: cleanFormatted,
         category: newCategory,
         preset: newPresetName.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX),
         published: newPublished,
@@ -475,6 +504,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       setNewCode('');
       setAutoCodeMode(true);
       setNewDescription('');
+      setNewFormattedDescription('');
+      setShowInsertFormatted(false);
       setNewPresetId('');
       setNewPresetName('');
       setShowPresetCreator(false);
@@ -492,6 +523,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     setEditCode(item.updateCode);
     setEditProjectId(item.projectId);
     setEditDescription(item.description);
+    setEditFormattedDescription(item.formattedDescription || '');
     setEditCategory(item.category);
     setEditPresetName(item.preset || '');
     setEditPublished(item.published);
@@ -518,12 +550,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       return;
     }
 
+    const cleanFormatted = sanitizeFormattedLongText(
+      editFormattedDescription,
+      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
+    );
+
     setSavingEdit(true);
     try {
       await onUpdateEntry(id, {
         updateCode: trimmedCode,
         projectId: editProjectId,
         description: trimmedDesc,
+        formattedDescription: cleanFormatted,
         category: editCategory,
         preset: editPresetName.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX),
         published: editPublished,
@@ -542,6 +580,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       updateCode: item.updateCode,
       projectId: item.projectId,
       description: item.description,
+      formattedDescription: item.formattedDescription || '',
       category: item.category,
       preset: item.preset || '',
       published: !item.published,
@@ -997,6 +1036,46 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Optional Formatted Long Description for Relatório Diário */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowInsertFormatted((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                      showInsertFormatted || newFormattedDescription.trim().length > 0
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <BookOpenText className="w-3.5 h-3.5" />
+                    <span>
+                      {showInsertFormatted
+                        ? 'Ocultar descrição formatada do Relatório Diário'
+                        : 'Adicionar descrição formatada (texto longo · Relatório Diário)'}
+                    </span>
+                    {newFormattedDescription.trim().length > 0 && (
+                      <span className="font-mono text-[10px] opacity-90">
+                        ({newFormattedDescription.trim().length} chars)
+                      </span>
+                    )}
+                    {showInsertFormatted ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                {showInsertFormatted && (
+                  <FormattedDescriptionEditor
+                    value={newFormattedDescription}
+                    onChange={setNewFormattedDescription}
+                    rows={4}
+                  />
+                )}
+              </div>
             </div>
           )}
 
@@ -1120,6 +1199,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       value={editDescription}
                       onChange={(e) => setEditDescription(e.target.value)}
                       className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded"
+                    />
+                    <FormattedDescriptionEditor
+                      value={editFormattedDescription}
+                      onChange={setEditFormattedDescription}
+                      rows={3}
+                      label="Texto longo formatado (Relatório Diário)"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <select
@@ -1286,6 +1371,28 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   <p className="text-xs text-slate-800 leading-relaxed break-words">
                     {item.description}
                   </p>
+
+                  {item.formattedDescription && item.formattedDescription.trim().length > 0 && (
+                    <div onClick={(e) => e.stopPropagation()} className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleRowDetailExpand(item.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        <BookOpenText className="w-3 h-3" />
+                        <span>
+                          {expandedDetailRowIds.has(item.id)
+                            ? 'Ocultar descrição detalhada'
+                            : 'Ler descrição detalhada (Relatório Diário)'}
+                        </span>
+                      </button>
+                      {expandedDetailRowIds.has(item.id) && (
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                          <FormattedRichText text={item.formattedDescription} compact />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -1577,6 +1684,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                               className="flex-1 h-7 px-2 text-[11px] bg-white border border-slate-300 rounded focus:outline-none"
                             />
                           </div>
+                          <FormattedDescriptionEditor
+                            value={editFormattedDescription}
+                            onChange={setEditFormattedDescription}
+                            rows={3}
+                            label="Texto longo formatado (Relatório Diário)"
+                          />
                           {editError && <p className="text-[11px] text-red-700">{editError}</p>}
                         </div>
                       </td>
@@ -1738,7 +1851,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         2
                       )}`}
                     >
-                      {item.description}
+                      <div className="space-y-1.5">
+                        <div>{item.description}</div>
+                        {item.formattedDescription && item.formattedDescription.trim().length > 0 && (
+                          <div onClick={(e) => e.stopPropagation()} className="space-y-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleRowDetailExpand(item.id)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                            >
+                              <BookOpenText className="w-3 h-3" />
+                              <span>
+                                {expandedDetailRowIds.has(item.id)
+                                  ? 'Ocultar detalhamento'
+                                  : 'Descrição detalhada'}
+                              </span>
+                            </button>
+                            {expandedDetailRowIds.has(item.id) && (
+                              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                                <FormattedRichText text={item.formattedDescription} compact />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     <td

@@ -16,6 +16,11 @@ import {
 import { ResolvedCategoryItem } from './siteCategories';
 import { ResolvedUpdatePreset } from './updatePresets';
 import { buildUpdateLinkedInfoBoxes, WIKI_INFOBOX_TONES } from './wikiInfoBoxes';
+import {
+  InlineSegment,
+  parseFormattedBlocks,
+  parseInlineSegments,
+} from './formattedText';
 
 export type PdfReportPeriodMode = ReportPeriodMode;
 
@@ -35,6 +40,7 @@ export interface PdfReportFilterOptions {
   orientation: ReportOrientation;
   includeSummaryBanner: boolean;
   reportTitle: string;
+  reportLayout?: 'table' | 'daily_narrative';
 }
 
 export interface ReportPresetResolutionContext {
@@ -86,6 +92,26 @@ function getOffsetIsoDate(baseIso: string, deltaDays: number): string {
 
 export const BUILTIN_REPORT_PRESETS: BuiltinReportPreset[] = [
   // --- Periódicos ---
+  {
+    id: 'builtin_daily_detailed',
+    name: 'Relatório Diário Detalhado (Hoje)',
+    description: 'Edição narrativa em A4 retrato com as descrições longas formatadas de cada update de hoje.',
+    group: 'period',
+    resolveOptions: (ctx) => ({
+      periodMode: 'day',
+      selectedDay: ctx.todayIso,
+      selectedMonth: ctx.currentMonth,
+      selectedYear: ctx.currentYear,
+      projectId: 'all',
+      categories: [],
+      publishScope: 'published',
+      sortOrder: 'newest',
+      orientation: 'portrait',
+      includeSummaryBanner: true,
+      reportTitle: 'Relatório Diário Detalhado — Central de Updates',
+      reportLayout: 'daily_narrative',
+    }),
+  },
   {
     id: 'builtin_daily_bulletin',
     name: 'Boletim Diário (Hoje)',
@@ -791,6 +817,236 @@ function drawWikiInfoBoxes(
   return cursorY;
 }
 
+function drawMixedInlineText(
+  doc: jsPDF,
+  segments: InlineSegment[],
+  startX: number,
+  startY: number,
+  maxWidth: number,
+  fontSize: number,
+  lineHeight: number,
+  pageHeight: number,
+  baseColor: [number, number, number] = [30, 41, 59]
+): number {
+  let cursorX = startX;
+  let cursorY = startY;
+
+  const setSegmentFont = (segType: InlineSegment['type']) => {
+    doc.setFontSize(fontSize);
+    if (segType === 'bold') {
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 23, 42);
+    } else if (segType === 'italic') {
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(...baseColor);
+    } else if (segType === 'code') {
+      doc.setFont('courier', 'normal');
+      doc.setTextColor(6, 95, 70);
+    } else {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...baseColor);
+    }
+  };
+
+  for (const seg of segments) {
+    const words = seg.value.split(/(\s+)/).filter((w) => w.length > 0);
+    for (const token of words) {
+      setSegmentFont(seg.type);
+      const tokenWidth = doc.getTextWidth(token);
+      if (cursorX > startX && cursorX + tokenWidth > startX + maxWidth) {
+        cursorY += lineHeight;
+        cursorX = startX;
+        if (cursorY > pageHeight - 16) {
+          doc.addPage();
+          cursorY = 16;
+        }
+        if (/^\s+$/.test(token)) {
+          continue;
+        }
+      }
+      doc.text(token, cursorX, cursorY);
+      cursorX += tokenWidth;
+    }
+  }
+
+  return cursorY + lineHeight;
+}
+
+function drawDailyNarrativeEntries(
+  doc: jsPDF,
+  filtered: UpdateRecord[],
+  startY: number,
+  marginX: number,
+  pageWidth: number,
+  pageHeight: number,
+  isPortrait: boolean,
+  categoryRgbMap: Map<string, [number, number, number]>
+): number {
+  const maxContentWidth = pageWidth - marginX * 2;
+  let cursorY = startY;
+
+  if (filtered.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Nenhum registro encontrado para este Relatório Diário.', marginX, cursorY + 4);
+    return cursorY + 12;
+  }
+
+  for (let i = 0; i < filtered.length; i++) {
+    const item = filtered[i];
+    if (cursorY > pageHeight - 32) {
+      doc.addPage();
+      cursorY = 16;
+    }
+
+    const catRgb = categoryRgbMap.get(item.category.trim().toLowerCase()) || [4, 120, 87];
+    const dtStr = formatDateTimePt(getUpdateDate(item));
+
+    // Entry header strip
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.rect(marginX, cursorY, maxContentWidth, 7.2, 'FD');
+
+    doc.setFillColor(...catRgb);
+    doc.rect(marginX, cursorY, 2.4, 7.2, 'F');
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(isPortrait ? 7.6 : 8.2);
+    doc.setTextColor(6, 95, 70);
+    doc.text(`#${i + 1}  ${item.updateCode}`, marginX + 4.5, cursorY + 4.8);
+
+    const codeEndOffset = marginX + 4.5 + doc.getTextWidth(`#${i + 1}  ${item.updateCode}`) + 4;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isPortrait ? 7.5 : 8);
+    doc.setTextColor(30, 41, 59);
+    doc.text(item.projectName.slice(0, isPortrait ? 34 : 50), codeEndOffset, cursorY + 4.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(...catRgb);
+    const statusText = `${item.category}  ·  ${item.published ? 'Publicado' : 'Rascunho'}  ·  ${dtStr}`;
+    doc.text(statusText, pageWidth - marginX - 3, cursorY + 4.8, { align: 'right' });
+
+    cursorY += 10.6;
+
+    // Short headline description
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isPortrait ? 8.8 : 9.4);
+    doc.setTextColor(15, 23, 42);
+    const headlineLines = doc.splitTextToSize(item.description, maxContentWidth - 4) as string[];
+    for (const line of headlineLines) {
+      if (cursorY > pageHeight - 16) {
+        doc.addPage();
+        cursorY = 16;
+      }
+      doc.text(line, marginX + 2, cursorY);
+      cursorY += 4.3;
+    }
+
+    // Long formatted description (when provided)
+    const longRaw = (item.formattedDescription || '').trim();
+    if (longRaw) {
+      cursorY += 1.0;
+      const blocks = parseFormattedBlocks(longRaw);
+      const bodyFontSize = isPortrait ? 7.8 : 8.3;
+      const bodyLineH = isPortrait ? 3.8 : 4.1;
+
+      for (const block of blocks) {
+        if (cursorY > pageHeight - 16) {
+          doc.addPage();
+          cursorY = 16;
+        }
+
+        if (block.type === 'heading') {
+          cursorY += 0.8;
+          cursorY = drawMixedInlineText(
+            doc,
+            parseInlineSegments(block.text),
+            marginX + 2,
+            cursorY,
+            maxContentWidth - 4,
+            block.level === 1 ? bodyFontSize + 1.0 : bodyFontSize + 0.4,
+            bodyLineH + 0.4,
+            pageHeight,
+            [6, 95, 70]
+          );
+          continue;
+        }
+
+        if (block.type === 'bullet') {
+          doc.setFillColor(4, 120, 87);
+          doc.circle(marginX + 4.2, cursorY - 1.1, 0.7, 'F');
+          cursorY = drawMixedInlineText(
+            doc,
+            parseInlineSegments(block.text),
+            marginX + 7.2,
+            cursorY,
+            maxContentWidth - 9.2,
+            bodyFontSize,
+            bodyLineH,
+            pageHeight
+          );
+          continue;
+        }
+
+        if (block.type === 'numbered') {
+          doc.setFont('courier', 'bold');
+          doc.setFontSize(bodyFontSize - 0.3);
+          doc.setTextColor(4, 120, 87);
+          doc.text(block.indexLabel, marginX + 2.6, cursorY);
+          cursorY = drawMixedInlineText(
+            doc,
+            parseInlineSegments(block.text),
+            marginX + 8.5,
+            cursorY,
+            maxContentWidth - 10.5,
+            bodyFontSize,
+            bodyLineH,
+            pageHeight
+          );
+          continue;
+        }
+
+        if (block.type === 'quote') {
+          const quoteStartY = cursorY - 2.6;
+          const nextY = drawMixedInlineText(
+            doc,
+            parseInlineSegments(block.text),
+            marginX + 6.5,
+            cursorY,
+            maxContentWidth - 9,
+            bodyFontSize,
+            bodyLineH,
+            pageHeight,
+            [51, 65, 85]
+          );
+          doc.setFillColor(4, 120, 87);
+          doc.rect(marginX + 3.2, quoteStartY, 1.0, Math.max(3.5, nextY - quoteStartY - 1.2), 'F');
+          cursorY = nextY;
+          continue;
+        }
+
+        cursorY = drawMixedInlineText(
+          doc,
+          parseInlineSegments(block.text),
+          marginX + 2,
+          cursorY,
+          maxContentWidth - 4,
+          bodyFontSize,
+          bodyLineH,
+          pageHeight
+        );
+      }
+    }
+
+    cursorY += 3.5;
+  }
+
+  return cursorY;
+}
+
 export function generateUpdatesPdfReport(
   updates: UpdateRecord[],
   projects: ProjectRecord[],
@@ -852,11 +1108,11 @@ export function generateUpdatesPdfReport(
       ? buildUpdateLinkedInfoBoxes(filtered, updatePresets || [])
       : [];
 
-  const topInfoBoxes = customInfoBoxes.filter((b) => (b.placement || 'top') === 'top');
-  const bottomInfoBoxes = [
-    ...customInfoBoxes.filter((b) => b.placement === 'bottom'),
+  const topInfoBoxes = [
+    ...customInfoBoxes.filter((b) => (b.placement || 'top') === 'top'),
     ...updateLinkedInfoBoxes,
   ];
+  const bottomInfoBoxes = customInfoBoxes.filter((b) => b.placement === 'bottom');
 
   const categoryRgbMap = new Map<string, [number, number, number]>();
   if (resolvedCategoryItems) {
@@ -1023,6 +1279,48 @@ export function generateUpdatesPdfReport(
         6: { cellWidth: 33, font: 'courier' },
       };
 
+  if (options.reportLayout === 'daily_narrative') {
+    const afterNarrativeY = drawDailyNarrativeEntries(
+      doc,
+      filtered,
+      tableStartY,
+      marginX,
+      pageWidth,
+      pageHeight,
+      isPortrait,
+      categoryRgbMap
+    );
+
+    if (bottomInfoBoxes.length > 0) {
+      drawWikiInfoBoxes(
+        doc,
+        bottomInfoBoxes,
+        afterNarrativeY + 2,
+        marginX,
+        pageWidth,
+        pageHeight,
+        isPortrait,
+        'Informações e Notas Complementares do Relatório (Pré-definições)'
+      );
+    }
+
+    const totalPages = doc.getNumberOfPages();
+    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+      doc.setPage(pageNum);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Central de Updates · Relatório Diário · ${periodLabel}`, marginX, pageHeight - 8);
+      doc.text(`Página ${pageNum} de ${totalPages}`, pageWidth - marginX, pageHeight - 8, {
+        align: 'right',
+      });
+    }
+
+    const baseName = buildReportFileName(options).replace(/^relatorio-updates-/, 'relatorio-diario-');
+    doc.save(baseName);
+    return { fileName: baseName, count: filtered.length };
+  }
+
   autoTable(doc, {
     startY: tableStartY,
     margin: { left: marginX, right: marginX, bottom: 16 },
@@ -1090,4 +1388,25 @@ export function generateUpdatesPdfReport(
   const fileName = buildReportFileName(options);
   doc.save(fileName);
   return { fileName, count: filtered.length };
+}
+
+export function generateDailyNarrativePdfReport(
+  updates: UpdateRecord[],
+  projects: ProjectRecord[],
+  options: Omit<PdfReportFilterOptions, 'reportLayout'>,
+  knownCategories?: string[],
+  resolvedCategoryItems?: ResolvedCategoryItem[],
+  updatePresets?: ResolvedUpdatePreset[]
+): { fileName: string; count: number } {
+  return generateUpdatesPdfReport(
+    updates,
+    projects,
+    {
+      ...options,
+      reportLayout: 'daily_narrative',
+    },
+    knownCategories,
+    resolvedCategoryItems,
+    updatePresets
+  );
 }

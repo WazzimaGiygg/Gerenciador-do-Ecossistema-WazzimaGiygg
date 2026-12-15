@@ -25,6 +25,7 @@ export const BLUEPRINT_LIMITS = {
   UPDATE_CODE_PATTERN: /^[A-Za-z0-9._-]+$/,
   UPDATE_DESC_MIN: 1,
   UPDATE_DESC_MAX: 1000,
+  UPDATE_FORMATTED_DESC_MAX: 4000,
   AUTHOR_NAME_MIN: 1,
   AUTHOR_NAME_MAX: 80,
   EMAIL_MIN: 5,
@@ -82,6 +83,7 @@ export interface UpdateRecord {
   projectId: string;
   projectName: string;
   description: string;
+  formattedDescription?: string;
   category: UpdateCategory;
   preset?: string;
   published: boolean;
@@ -251,4 +253,4 @@ export interface SiteCategoryRecord {
   updatedAt: Timestamp | null;
 }
 
-export type ActiveWorkspaceTab = 'sheet' | 'commits' | 'users' | 'firebase';
+export type ActiveWorkspaceTab = 'sheet' | 'daily' | 'commits' | 'users' | 'firebase';

@@ -113,14 +113,15 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'updateCode', 'projectId', 'projectName', 'description',
-          'category', 'preset', 'published', 'authorId', 'authorName',
-          'createdAt', 'updatedAt'
+          'formattedDescription', 'category', 'preset', 'published',
+          'authorId', 'authorName', 'createdAt', 'updatedAt'
         ]) &&
         data.updateCode is string && data.updateCode.size() >= 2 && data.updateCode.size() <= 64 &&
         data.updateCode.matches('^[A-Za-z0-9._-]+$') &&
         isValidId(data.projectId) &&
         data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100 &&
         data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        (!('formattedDescription' in data) || (data.formattedDescription is string && data.formattedDescription.size() <= 4000)) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
         (!('preset' in data) || (data.preset is string && data.preset.size() <= 80)) &&
         data.published is bool &&
@@ -443,7 +444,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'updateCode', 'projectId', 'projectName', 'description',
-          'category', 'preset', 'published', 'updatedAt'
+          'formattedDescription', 'category', 'preset', 'published', 'updatedAt'
         ]) &&
         isAdmin() &&
         existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  BookOpenText,
   Database,
   Download,
   FileText,
@@ -134,6 +135,8 @@ import {
   VALID_CATEGORY_COLORS,
 } from './utils/siteCategories';
 import { mergeUpdatePresets } from './utils/updatePresets';
+import { DailyReportView } from './components/DailyReportView';
+import { sanitizeFormattedLongText } from './utils/formattedText';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -566,6 +569,9 @@ export default function App() {
             projectId: String(data.projectId || ''),
             projectName: String(data.projectName || ''),
             description: String(data.description || ''),
+            formattedDescription: data.formattedDescription
+              ? String(data.formattedDescription).slice(0, BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX)
+              : '',
             category:
               String(data.category || 'Sistema')
                 .trim()
@@ -876,7 +882,9 @@ export default function App() {
         }
       }
       if (q) {
-        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${item.category} ${
+        const hay = `${item.updateCode} ${item.projectName} ${item.description} ${
+          item.formattedDescription || ''
+        } ${item.category} ${
           isAdmin ? item.preset || '' : ''
         }`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -920,6 +928,7 @@ export default function App() {
     updateCode: string;
     projectId: string;
     description: string;
+    formattedDescription?: string;
     category: UpdateCategory;
     preset?: string;
     published: boolean;
@@ -932,12 +941,17 @@ export default function App() {
       payload.preset || '',
       BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
     );
+    const cleanFormatted = sanitizeFormattedLongText(
+      payload.formattedDescription || '',
+      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
+    );
 
     const docPayload = {
       updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
       projectId: proj.id,
       projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
       description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+      ...(cleanFormatted ? { formattedDescription: cleanFormatted } : {}),
       category: payload.category,
       ...(cleanPreset ? { preset: cleanPreset } : {}),
       published: payload.published,
@@ -961,6 +975,7 @@ export default function App() {
       updateCode: string;
       projectId: string;
       description: string;
+      formattedDescription?: string;
       category: UpdateCategory;
       preset?: string;
       published: boolean;
@@ -974,12 +989,17 @@ export default function App() {
       payload.preset || '',
       BLUEPRINT_LIMITS.UPDATE_PRESET_NAME_MAX
     );
+    const cleanFormatted = sanitizeFormattedLongText(
+      payload.formattedDescription || '',
+      BLUEPRINT_LIMITS.UPDATE_FORMATTED_DESC_MAX
+    );
 
     const patch = {
       updateCode: payload.updateCode.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
       projectId: proj.id,
       projectName: proj.name.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
       description: payload.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
+      formattedDescription: cleanFormatted,
       category: payload.category,
       preset: cleanPreset,
       published: payload.published,
@@ -2140,6 +2160,9 @@ export default function App() {
                     setJsonUploadOpen(true);
                   } else if (activeTab === 'users') {
                     setUsersCreateTrigger((c) => c + 1);
+                  } else if (activeTab === 'daily') {
+                    setActiveTab('sheet');
+                    setShowQuickInsert(true);
                   } else {
                     setShowQuickInsert((prev) => !prev);
                     scrollToSection(sheetSectionRef);
@@ -2187,6 +2210,8 @@ export default function App() {
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
               {activeTab === 'sheet'
                 ? 'Planilha de Atualizações em Tempo Real'
+                : activeTab === 'daily'
+                ? 'Relatório Diário de Atualizações'
                 : activeTab === 'commits'
                 ? 'Commits em Tempo Real · WazzimaGiygg'
                 : activeTab === 'users'
@@ -2196,6 +2221,8 @@ export default function App() {
             <p className="text-sm text-slate-600 leading-relaxed">
               {activeTab === 'sheet'
                 ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
+                : activeTab === 'daily'
+                ? 'Consulte dia a dia as atualizações completas com textos longos formatados e exporte a edição diária em PDF.'
                 : activeTab === 'commits'
                 ? 'Monitore commits enviados em tempo real para todos os repositórios públicos de WazzimaGiygg no GitHub, inspecione arquivos alterados e promova registros para a planilha.'
                 : activeTab === 'users'
@@ -2218,6 +2245,18 @@ export default function App() {
               >
                 <Table2 className="w-3.5 h-3.5" />
                 Planilha
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('daily')}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'daily'
+                    ? 'bg-white text-emerald-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpenText className="w-3.5 h-3.5" />
+                Relatório Diário
               </button>
               <button
                 type="button"
@@ -2324,7 +2363,20 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'commits' ? (
+        {activeTab === 'daily' ? (
+          <DailyReportView
+            projects={projects}
+            updates={updates}
+            categories={visibleCategories}
+            updatePresets={resolvedUpdatePresets}
+            isAdmin={isAdmin}
+            onOpenInsertUpdate={() => {
+              setActiveTab('sheet');
+              setShowQuickInsert(true);
+            }}
+            onOpenPdfModal={() => setPdfModalOpen(true)}
+          />
+        ) : activeTab === 'commits' ? (
           <GitHubCommitsMonitor
             isAdmin={isAdmin}
             onPromoteCommitToUpdate={handlePromoteCommitToUpdate}
@@ -2407,6 +2459,15 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('daily')}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <BookOpenText className="w-3.5 h-3.5 text-emerald-700" />
+                    Relatório Diário
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setPdfModalOpen(true)}

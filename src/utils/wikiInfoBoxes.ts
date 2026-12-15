@@ -143,7 +143,7 @@ export const BUILTIN_REPORT_INFOBOXES: ReportInfoBox[] = [
     title: 'Conformidade de Segurança e Anti-Rastreio',
     body: 'Relatório gerado localmente sem envio de dados a terceiros, preservando o isolamento de credenciais e as camadas anti-rastreio do ecossistema.',
     metaLabel: 'Política: Zero Telemetria Externa  ·  Governança RBAC',
-    placement: 'bottom',
+    placement: 'top',
   },
   {
     id: 'wiki_verificado_ids',
@@ -152,7 +152,7 @@ export const BUILTIN_REPORT_INFOBOXES: ReportInfoBox[] = [
     title: 'Integridade dos Identificadores (ID Update)',
     body: 'Os códigos listados seguem o formato estruturado Prefixo.DiaHex.MêsHex.Horário.AnoHex com unicidade garantida por projeto no Firebase.',
     metaLabel: 'Validação: Padrão Oficial Central de Updates',
-    placement: 'bottom',
+    placement: 'top',
   },
   {
     id: 'wiki_ficha_metodologia',
@@ -231,7 +231,7 @@ export function buildUpdateLinkedInfoBoxes(
         0,
         BLUEPRINT_LIMITS.INFOBOX_META_MAX
       ),
-      placement: 'bottom',
+      placement: 'top',
     });
 
     if (boxes.length >= BLUEPRINT_LIMITS.INFOBOX_MAX_COUNT) {

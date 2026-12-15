@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpenText,
   Database,
   GitCommitHorizontal,
   Globe,
@@ -185,6 +186,18 @@ export const WikiFooter: React.FC<WikiFooterProps> = ({
             >
               <Table2 className="w-3 h-3" />
               <span>Planilha</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab('daily')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                activeTab === 'daily'
+                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpenText className="w-3 h-3" />
+              <span>Relatório Diário</span>
             </button>
             <button
               type="button"
