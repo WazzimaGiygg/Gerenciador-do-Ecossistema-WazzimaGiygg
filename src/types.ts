@@ -60,6 +60,10 @@ export const BLUEPRINT_LIMITS = {
   ECOSYSTEM_MOTTO_MAX: 160,
   ECOSYSTEM_BODY_MAX: 6000,
   ECOSYSTEM_FEATURED_MAX: 8,
+  DESKTOP_GRID_SIZE: 16,
+  DESKTOP_SHORTCUT_TITLE_MAX: 80,
+  DESKTOP_SHORTCUT_URL_MAX: 500,
+  DESKTOP_SHORTCUTS_MAX: 64,
 } as const;
 
 export const FIRESTORE_SPARK_QUOTAS = {
@@ -274,10 +278,33 @@ export interface EcosystemPageRecord {
   updatedAt: Timestamp | null;
 }
 
+export type DesktopWallpaperId = 'default' | 'midnight' | 'slate' | 'emerald';
+
+export type DesktopShortcutSource = 'default' | 'custom' | 'dynamic' | 'internal';
+
+export interface DesktopShortcutItem {
+  id: string;
+  title: string;
+  url: string;
+  iconKey: string;
+  x: number;
+  y: number;
+  source: DesktopShortcutSource;
+}
+
+export interface DesktopWorkspaceRecord {
+  id: string; // matches uid
+  uid: string;
+  shortcuts: DesktopShortcutItem[];
+  wallpaperId: DesktopWallpaperId;
+  updatedAt: Timestamp | null;
+}
+
 export type ActiveWorkspaceTab =
   | 'sheet'
   | 'daily'
   | 'ecosystem'
+  | 'desktop'
   | 'commits'
   | 'users'
   | 'firebase';

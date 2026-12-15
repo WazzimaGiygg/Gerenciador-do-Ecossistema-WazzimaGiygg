@@ -393,6 +393,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDesktopShortcut(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'title', 'url', 'iconKey', 'x', 'y', 'source']) &&
+        item.keys().hasOnly(['id', 'title', 'url', 'iconKey', 'x', 'y', 'source']) &&
+        isValidId(item.id) &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 80 &&
+        item.url is string && item.url.size() >= 1 && item.url.size() <= 500 &&
+        item.url.matches('^(https?://|internal://).*$') &&
+        item.iconKey is string && item.iconKey.size() <= 300 &&
+        item.x is number && item.x >= 0 && item.x <= 15 &&
+        item.y is number && item.y >= 0 && item.y <= 15 &&
+        item.source in ['default', 'custom', 'dynamic', 'internal'];
+    }
+
+    function isValidDesktopWorkspace(data) {
+      return data.keys().hasAll(['uid', 'shortcuts', 'wallpaperId', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'shortcuts', 'wallpaperId', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.shortcuts is list &&
+        data.shortcuts.size() <= 64 &&
+        (data.shortcuts.size() == 0 || isValidDesktopShortcut(data.shortcuts[0])) &&
+        data.wallpaperId in ['default', 'midnight', 'slate', 'emerald'] &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
@@ -798,6 +823,31 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isVerified() && isValidId(shareId) && isAdmin();
+    }
+
+    // Personal 16x16 desktop workspace shortcuts: private per authenticated user UID
+    match /desktop/{userId} {
+      allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidDesktopWorkspace(incoming()) &&
+        incoming().uid == userId &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidDesktopWorkspace(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'shortcuts', 'wallpaperId', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
   }
 }

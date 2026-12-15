@@ -1,0 +1,2082 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AppWindow,
+  Bell,
+  BookOpen,
+  Braces,
+  Check,
+  Database,
+  Edit3,
+  ExternalLink,
+  FileText,
+  FileUp,
+  GitCommitHorizontal,
+  Globe,
+  Grid,
+  Heart,
+  Image as ImageIcon,
+  KeyRound,
+  Layers,
+  LayoutGrid,
+  LayoutTemplate,
+  LifeBuoy,
+  Lock,
+  LogIn,
+  LogOut,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Minus,
+  Newspaper,
+  Plus,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Settings,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  Table2,
+  Tag,
+  Trash2,
+  User as UserIcon,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  ALL_DESKTOP_CATALOG_LINKS,
+  DESKTOP_START_LINKS,
+  DESKTOP_TOOLS_LINKS,
+  DESKTOP_WALLPAPERS,
+  DESKTOP_WIKI_LINKS,
+  DesktopMenuLink,
+  findEmptyGridPosition,
+  parseInternalAction,
+  sanitizeDesktopUrl,
+} from '../config/desktopCatalog';
+import {
+  BLUEPRINT_LIMITS,
+  DesktopShortcutItem,
+  DesktopWallpaperId,
+  ProjectRecord,
+  UpdateRecord,
+} from '../types';
+import { sanitizeTextForDisplay } from '../utils/securityHardening';
+import { PrivacyModalTab } from './PrivacyShieldModal';
+import { getAntiTrackingSnapshot } from '../utils/antiTracking';
+
+export type DesktopInternalAppId =
+  | 'sheet'
+  | 'daily'
+  | 'ecosystem'
+  | 'commits'
+  | 'users'
+  | 'firebase';
+
+export type DesktopWindowMode =
+  | 'iframe'
+  | 'live-updates'
+  | 'app-sheet'
+  | 'app-daily'
+  | 'app-ecosystem'
+  | 'app-commits'
+  | 'app-users'
+  | 'app-firebase';
+
+const INTERNAL_APP_META: Record<
+  DesktopInternalAppId,
+  { title: string; iconKey: string; mode: DesktopWindowMode }
+> = {
+  sheet: {
+    title: 'Planilha de Atualizações em Tempo Real',
+    iconKey: 'table',
+    mode: 'app-sheet',
+  },
+  daily: {
+    title: 'Relatório Diário de Atualizações',
+    iconKey: 'book-open',
+    mode: 'app-daily',
+  },
+  ecosystem: {
+    title: 'Ecossistema WazzimaGiygg (UID)',
+    iconKey: 'globe',
+    mode: 'app-ecosystem',
+  },
+  commits: {
+    title: 'Commits em Tempo Real · WazzimaGiygg',
+    iconKey: 'git-commit',
+    mode: 'app-commits',
+  },
+  users: {
+    title: 'Gestão Unificada de Usuários (3 Wikis)',
+    iconKey: 'users',
+    mode: 'app-users',
+  },
+  firebase: {
+    title: 'Banco & JSON · Firestore',
+    iconKey: 'database',
+    mode: 'app-firebase',
+  },
+};
+
+function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | null {
+  switch (mode) {
+    case 'app-sheet':
+      return 'sheet';
+    case 'app-daily':
+      return 'daily';
+    case 'app-ecosystem':
+      return 'ecosystem';
+    case 'app-commits':
+      return 'commits';
+    case 'app-users':
+      return 'users';
+    case 'app-firebase':
+      return 'firebase';
+    default:
+      return null;
+  }
+}
+
+export interface DesktopWorkspaceViewProps {
+  shortcuts: DesktopShortcutItem[];
+  wallpaperId: DesktopWallpaperId;
+  hasUnsavedChanges: boolean;
+  saving: boolean;
+  isAuthenticated: boolean;
+  isAdmin: boolean;
+  userDisplayName: string;
+  userEmail: string | null;
+  userPhotoUrl: string | null;
+  projects: ProjectRecord[];
+  updates: UpdateRecord[];
+  initialLaunchApp?: DesktopInternalAppId | null;
+  openAppSignal?: { app: DesktopInternalAppId; seq: number; maximized?: boolean } | null;
+  announcementText?: string | null;
+  readOnlyNoticeMode?: boolean;
+  renderAppWindow: (appId: DesktopInternalAppId) => React.ReactNode;
+  onActiveInternalAppChange?: (appId: DesktopInternalAppId | null) => void;
+  onChangeDesktopState: (
+    nextShortcuts: DesktopShortcutItem[],
+    nextWallpaperId?: DesktopWallpaperId
+  ) => void;
+  onForceSave: () => Promise<void>;
+  onResetDefaults: () => void;
+  onOpenPdfModal: () => void;
+  onOpenPrivacyModal: (tab: PrivacyModalTab) => void;
+  onOpenQuickInsert?: () => void;
+  onOpenCategoryModal?: () => void;
+  onOpenAdminModal?: () => void;
+  onOpenSettingsModal?: () => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+}
+
+interface FloatingWindowItem {
+  id: string;
+  title: string;
+  url: string;
+  iconKey: string;
+  mode: DesktopWindowMode;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  maximized: boolean;
+  zIndex: number;
+}
+
+type OpenMenuType = 'start' | 'wiki' | 'tools' | 'notifications' | 'user' | null;
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  targetCell: { x: number; y: number } | null;
+  targetShortcut: DesktopShortcutItem | null;
+}
+
+function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactNode {
+  if (/^https?:\/\//i.test(iconKey)) {
+    return (
+      <img
+        src={iconKey}
+        alt=""
+        className={`${className} object-contain rounded-sm`}
+        referrerPolicy="no-referrer"
+        onError={(e) => {
+          e.currentTarget.style.display = 'none';
+        }}
+      />
+    );
+  }
+  switch (iconKey) {
+    case 'table':
+      return <Table2 className={className} />;
+    case 'book-open':
+      return <BookOpen className={className} />;
+    case 'globe':
+      return <Globe className={className} />;
+    case 'git-commit':
+      return <GitCommitHorizontal className={className} />;
+    case 'users':
+      return <Users className={className} />;
+    case 'database':
+      return <Database className={className} />;
+    case 'key':
+      return <KeyRound className={className} />;
+    case 'edit':
+      return <Edit3 className={className} />;
+    case 'layout':
+      return <LayoutTemplate className={className} />;
+    case 'braces':
+      return <Braces className={className} />;
+    case 'library':
+      return <BookOpen className={className} />;
+    case 'file-text':
+      return <FileText className={className} />;
+    case 'lock':
+      return <Lock className={className} />;
+    case 'message':
+      return <MessageSquare className={className} />;
+    case 'settings':
+      return <Settings className={className} />;
+    case 'heart':
+      return <Heart className={className} />;
+    case 'shield':
+      return <Shield className={className} />;
+    case 'shield-alert':
+      return <ShieldAlert className={className} />;
+    case 'activity':
+      return <Activity className={className} />;
+    case 'search':
+      return <Search className={className} />;
+    case 'image':
+      return <ImageIcon className={className} />;
+    case 'file-up':
+      return <FileUp className={className} />;
+    case 'grid':
+      return <LayoutGrid className={className} />;
+    case 'wrench':
+      return <Wrench className={className} />;
+    case 'newspaper':
+      return <Newspaper className={className} />;
+    case 'life-buoy':
+      return <LifeBuoy className={className} />;
+    case 'user':
+      return <UserIcon className={className} />;
+    case 'printer':
+      return <Printer className={className} />;
+    default:
+      return <AppWindow className={className} />;
+  }
+}
+
+export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
+  shortcuts,
+  wallpaperId,
+  hasUnsavedChanges,
+  saving,
+  isAuthenticated,
+  isAdmin,
+  userDisplayName,
+  userEmail,
+  userPhotoUrl,
+  projects,
+  updates,
+  initialLaunchApp = null,
+  openAppSignal = null,
+  announcementText = null,
+  readOnlyNoticeMode = false,
+  renderAppWindow,
+  onActiveInternalAppChange,
+  onChangeDesktopState,
+  onForceSave,
+  onResetDefaults,
+  onOpenPdfModal,
+  onOpenPrivacyModal,
+  onOpenQuickInsert,
+  onOpenCategoryModal,
+  onOpenAdminModal,
+  onOpenSettingsModal,
+  onSignIn,
+  onSignOut,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const desktopAreaRef = useRef<HTMLDivElement | null>(null);
+  const zCounterRef = useRef<number>(20);
+  const initialLaunchHandledRef = useRef<boolean>(false);
+
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
+  const [windows, setWindows] = useState<FloatingWindowItem[]>([]);
+  const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<OpenMenuType>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  const [draggedShortcutId, setDraggedShortcutId] = useState<string | null>(null);
+  const [dragOverCell, setDragOverCell] = useState<string | null>(null);
+  const [shakeCell, setShakeCell] = useState<string | null>(null);
+
+  const [clockNow, setClockNow] = useState(() => new Date());
+  const [statusToast, setStatusToast] = useState<{ text: string; isError?: boolean } | null>(
+    null
+  );
+  const [unreadNotifications, setUnreadNotifications] = useState<number>(2);
+  const [liveFeedSearch, setLiveFeedSearch] = useState('');
+
+  // Modals inside Desktop
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customTargetCell, setCustomTargetCell] = useState<{ x: number; y: number } | null>(null);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customUrl, setCustomUrl] = useState('https://');
+  const [customIconKey, setCustomIconKey] = useState('globe');
+  const [customFormError, setCustomFormError] = useState<string | null>(null);
+
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
+
+  // Dragging floating windows
+  const dragSessionRef = useRef<{
+    windowId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const showToast = useCallback((text: string, isError = false) => {
+    setStatusToast({ text, isError });
+  }, []);
+
+  useEffect(() => {
+    if (!statusToast) return;
+    const timer = window.setTimeout(() => setStatusToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [statusToast]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Scoped keyboard shortcuts for Desktop workspace
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setContextMenu(null);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void onForceSave()
+          .then(() => showToast('Desktop salvo com sucesso.'))
+          .catch(() => showToast('Falha ao salvar desktop.', true));
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm' && activeWindowId) {
+        e.preventDefault();
+        setWindows((prev) =>
+          prev.map((w) => (w.id === activeWindowId ? { ...w, minimized: true } : w))
+        );
+        setActiveWindowId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeWindowId, onForceSave, showToast]);
+
+  // Global mouse drag handlers for floating windows
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      const sess = dragSessionRef.current;
+      if (!sess) return;
+      const areaRect = desktopAreaRef.current?.getBoundingClientRect();
+      const maxW = areaRect ? Math.max(240, areaRect.width - 140) : 960;
+      const maxH = areaRect ? Math.max(180, areaRect.height - 60) : 520;
+      const nextX = Math.max(0, Math.min(maxW, sess.origX + (e.clientX - sess.startClientX)));
+      const nextY = Math.max(0, Math.min(maxH, sess.origY + (e.clientY - sess.startClientY)));
+
+      setWindows((prev) =>
+        prev.map((w) =>
+          w.id === sess.windowId && !w.maximized ? { ...w, x: nextX, y: nextY } : w
+        )
+      );
+    };
+
+    const handleMouseUp = () => {
+      dragSessionRef.current = null;
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
+
+  // Sync browser fullscreen listener
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleBrowserFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => {
+        showToast('Tela cheia bloqueada pelo navegador.', true);
+      });
+    } else {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, [showToast]);
+
+  // Notify parent when active internal app changes (e.g. URL sync for Ecossistema)
+  useEffect(() => {
+    if (!onActiveInternalAppChange) return;
+    const activeWin = windows.find((w) => w.id === activeWindowId && !w.minimized);
+    onActiveInternalAppChange(activeWin ? modeToInternalAppId(activeWin.mode) : null);
+  }, [activeWindowId, onActiveInternalAppChange, windows]);
+
+  const currentWallpaper = useMemo(
+    () => DESKTOP_WALLPAPERS.find((w) => w.id === wallpaperId) || DESKTOP_WALLPAPERS[0],
+    [wallpaperId]
+  );
+
+  const shortcutByCell = useMemo(() => {
+    const map = new Map<string, DesktopShortcutItem>();
+    for (const s of shortcuts) {
+      map.set(`${s.x},${s.y}`, s);
+    }
+    return map;
+  }, [shortcuts]);
+
+  const bringWindowToFront = useCallback((windowId: string) => {
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    setActiveWindowId(windowId);
+    setWindows((prev) =>
+      prev.map((w) => (w.id === windowId ? { ...w, minimized: false, zIndex: nextZ } : w))
+    );
+  }, []);
+
+  const openInternalAppWindow = useCallback(
+    (appId: DesktopInternalAppId, forceMaximized?: boolean) => {
+      setOpenMenu(null);
+      setContextMenu(null);
+      const meta = INTERNAL_APP_META[appId];
+      const existing = windows.find((w) => w.mode === meta.mode);
+      if (existing) {
+        zCounterRef.current += 1;
+        const nextZ = zCounterRef.current;
+        setWindows((prev) =>
+          prev.map((w) =>
+            w.id === existing.id
+              ? {
+                  ...w,
+                  minimized: false,
+                  maximized: forceMaximized ?? w.maximized,
+                  zIndex: nextZ,
+                }
+              : w
+          )
+        );
+        setActiveWindowId(existing.id);
+        return;
+      }
+
+      zCounterRef.current += 1;
+      const offset = (windows.length % 5) * 24;
+      const areaWidth =
+        desktopAreaRef.current?.clientWidth ||
+        (typeof window !== 'undefined' ? window.innerWidth : 1200);
+      const areaHeight =
+        desktopAreaRef.current?.clientHeight ||
+        (typeof window !== 'undefined' ? window.innerHeight - 48 : 680);
+      const isNarrowViewport = areaWidth < 768;
+      const defaultW = Math.min(1140, Math.max(320, areaWidth - 56));
+      const defaultH = Math.min(680, Math.max(300, areaHeight - 44));
+
+      const winId = `win_app_${appId}`;
+      const nextWin: FloatingWindowItem = {
+        id: winId,
+        title: meta.title,
+        url: `internal://tab/${appId}`,
+        iconKey: meta.iconKey,
+        mode: meta.mode,
+        x: Math.max(12, Math.min(areaWidth - defaultW - 12, 32 + offset)),
+        y: Math.max(10, Math.min(areaHeight - defaultH - 10, 18 + offset)),
+        width: defaultW,
+        height: defaultH,
+        minimized: false,
+        maximized: Boolean(forceMaximized || isNarrowViewport),
+        zIndex: zCounterRef.current,
+      };
+
+      setWindows((prev) => [...prev, nextWin]);
+      setActiveWindowId(winId);
+    },
+    [windows]
+  );
+
+  const openWindowUrl = useCallback(
+    (
+      title: string,
+      rawUrl: string,
+      iconKey = 'globe',
+      mode: DesktopWindowMode = 'iframe'
+    ) => {
+      setOpenMenu(null);
+      setContextMenu(null);
+
+      if (mode === 'iframe') {
+        const internal = parseInternalAction(rawUrl);
+        if (internal) {
+          if (internal.kind === 'tab') {
+            if (internal.tab === 'desktop') return;
+            openInternalAppWindow(internal.tab);
+            return;
+          }
+          if (internal.action === 'pdf') {
+            onOpenPdfModal();
+            return;
+          }
+          if (internal.action === 'privacy') {
+            onOpenPrivacyModal('anti-tracking');
+            return;
+          }
+          if (internal.action === 'live-updates') {
+            mode = 'live-updates';
+          }
+        }
+      }
+
+      if (mode === 'live-updates') {
+        const existingLive = windows.find((w) => w.mode === 'live-updates');
+        if (existingLive) {
+          bringWindowToFront(existingLive.id);
+          return;
+        }
+      }
+
+      const safeUrl =
+        mode === 'live-updates' ? 'internal://live-updates' : sanitizeDesktopUrl(rawUrl);
+      if (!safeUrl) {
+        showToast('URL inválida ou bloqueada por segurança.', true);
+        return;
+      }
+
+      zCounterRef.current += 1;
+      const offset = (windows.length % 5) * 28;
+      const areaWidth = desktopAreaRef.current?.clientWidth || 1000;
+      const areaHeight = desktopAreaRef.current?.clientHeight || 560;
+      const isNarrowViewport = areaWidth < 768;
+      const defaultW = Math.min(920, Math.max(320, areaWidth - 72));
+      const defaultH = Math.min(580, Math.max(260, areaHeight - 56));
+
+      const winId = `win_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const nextWin: FloatingWindowItem = {
+        id: winId,
+        title: sanitizeTextForDisplay(title, BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_TITLE_MAX),
+        url: safeUrl,
+        iconKey,
+        mode,
+        x: Math.max(12, Math.min(areaWidth - defaultW - 12, 36 + offset)),
+        y: Math.max(12, Math.min(areaHeight - defaultH - 12, 24 + offset)),
+        width: defaultW,
+        height: defaultH,
+        minimized: false,
+        maximized: isNarrowViewport,
+        zIndex: zCounterRef.current,
+      };
+
+      setWindows((prev) => [...prev, nextWin]);
+      setActiveWindowId(winId);
+    },
+    [
+      bringWindowToFront,
+      onOpenPdfModal,
+      onOpenPrivacyModal,
+      openInternalAppWindow,
+      showToast,
+      windows,
+    ]
+  );
+
+  // Deep-link initial launch (e.g., ?eco=UID opens Ecossistema maximized inside Desktop)
+  useEffect(() => {
+    if (initialLaunchHandledRef.current || !initialLaunchApp) return;
+    initialLaunchHandledRef.current = true;
+    openInternalAppWindow(initialLaunchApp, initialLaunchApp === 'ecosystem');
+  }, [initialLaunchApp, openInternalAppWindow]);
+
+  // External open signal from parent (e.g., Commit promoted to Planilha, or Daily -> Planilha)
+  useEffect(() => {
+    if (!openAppSignal) return;
+    openInternalAppWindow(openAppSignal.app, openAppSignal.maximized);
+  }, [openAppSignal, openInternalAppWindow]);
+
+  const handleCloseWindow = (windowId: string) => {
+    setWindows((prev) => {
+      const remaining = prev.filter((w) => w.id !== windowId);
+      if (activeWindowId === windowId) {
+        const nextTop = remaining.filter((w) => !w.minimized).slice(-1)[0];
+        setActiveWindowId(nextTop ? nextTop.id : null);
+      }
+      return remaining;
+    });
+  };
+
+  const handleMinimizeWindow = (windowId: string) => {
+    setWindows((prev) =>
+      prev.map((w) => (w.id === windowId ? { ...w, minimized: true } : w))
+    );
+    if (activeWindowId === windowId) {
+      const nextVisible = windows.find((w) => !w.minimized && w.id !== windowId);
+      setActiveWindowId(nextVisible ? nextVisible.id : null);
+    }
+  };
+
+  const handleToggleMaximizeWindow = (windowId: string) => {
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    setWindows((prev) =>
+      prev.map((w) =>
+        w.id === windowId
+          ? { ...w, maximized: !w.maximized, minimized: false, zIndex: nextZ }
+          : w
+      )
+    );
+    setActiveWindowId(windowId);
+  };
+
+  const handleTaskbarWindowClick = (win: FloatingWindowItem) => {
+    if (win.minimized) {
+      bringWindowToFront(win.id);
+    } else if (activeWindowId === win.id) {
+      handleMinimizeWindow(win.id);
+    } else {
+      bringWindowToFront(win.id);
+    }
+  };
+
+  const handleShowOrMinimizeAll = () => {
+    if (windows.length === 0) return;
+    const allMinimized = windows.every((w) => w.minimized);
+    if (allMinimized) {
+      setWindows((prev) => prev.map((w) => ({ ...w, minimized: false })));
+      const last = windows[windows.length - 1];
+      if (last) setActiveWindowId(last.id);
+    } else {
+      setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
+      setActiveWindowId(null);
+    }
+  };
+
+  const handleDropOnCell = (targetX: number, targetY: number) => {
+    setDragOverCell(null);
+    if (!draggedShortcutId) return;
+
+    const existingAtTarget = shortcuts.find(
+      (s) => s.id !== draggedShortcutId && s.x === targetX && s.y === targetY
+    );
+    if (existingAtTarget) {
+      const cellKey = `${targetX},${targetY}`;
+      setShakeCell(cellKey);
+      window.setTimeout(() => setShakeCell(null), 500);
+      showToast('Esta célula da grade já possui um atalho.', true);
+      setDraggedShortcutId(null);
+      return;
+    }
+
+    const next = shortcuts.map((s) =>
+      s.id === draggedShortcutId ? { ...s, x: targetX, y: targetY } : s
+    );
+    onChangeDesktopState(next);
+    setDraggedShortcutId(null);
+  };
+
+  const handleRemoveShortcut = (shortcutId: string) => {
+    const next = shortcuts.filter((s) => s.id !== shortcutId);
+    onChangeDesktopState(next);
+    setContextMenu(null);
+    showToast('Atalho removido do desktop.');
+  };
+
+  const handleAddShortcut = (
+    title: string,
+    rawUrl: string,
+    iconKey: string,
+    source: DesktopShortcutItem['source'],
+    preferredCell?: { x: number; y: number } | null
+  ): boolean => {
+    if (shortcuts.length >= BLUEPRINT_LIMITS.DESKTOP_SHORTCUTS_MAX) {
+      showToast(
+        `Limite máximo de ${BLUEPRINT_LIMITS.DESKTOP_SHORTCUTS_MAX} atalhos atingido.`,
+        true
+      );
+      return false;
+    }
+
+    const safeUrl = sanitizeDesktopUrl(rawUrl);
+    if (!safeUrl) {
+      setCustomFormError('Informe uma URL válida iniciando com https:// ou http://.');
+      return false;
+    }
+
+    const cleanTitle = sanitizeTextForDisplay(
+      title,
+      BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_TITLE_MAX
+    );
+    if (!cleanTitle) {
+      setCustomFormError('Informe um título para o atalho.');
+      return false;
+    }
+
+    const preferredFree =
+      preferredCell &&
+      !shortcuts.some((s) => s.x === preferredCell.x && s.y === preferredCell.y)
+        ? preferredCell
+        : findEmptyGridPosition(shortcuts);
+
+    if (!preferredFree) {
+      showToast('Não há espaço livre na grade 16×16 do desktop.', true);
+      return false;
+    }
+
+    const nextShortcut: DesktopShortcutItem = {
+      id: `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      title: cleanTitle,
+      url: safeUrl,
+      iconKey: iconKey.slice(0, 300) || 'globe',
+      x: preferredFree.x,
+      y: preferredFree.y,
+      source,
+    };
+
+    onChangeDesktopState([...shortcuts, nextShortcut]);
+    showToast(`Atalho "${cleanTitle}" adicionado ao desktop.`);
+    return true;
+  };
+
+  const handleCreateCustomShortcutSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCustomFormError(null);
+    const added = handleAddShortcut(
+      customTitle,
+      customUrl,
+      customIconKey,
+      'custom',
+      customTargetCell
+    );
+    if (added) {
+      setCustomModalOpen(false);
+      setCustomTargetCell(null);
+      setCustomTitle('');
+      setCustomUrl('https://');
+      setCustomIconKey('globe');
+    }
+  };
+
+  const handleDesktopContextMenu = (
+    e: React.MouseEvent,
+    cellCoords: { x: number; y: number } | null,
+    shortcut: DesktopShortcutItem | null
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOpenMenu(null);
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const relX = rect ? Math.min(e.clientX - rect.left, rect.width - 230) : e.clientX;
+    const relY = rect ? Math.min(e.clientY - rect.top, rect.height - 200) : e.clientY;
+
+    setContextMenu({
+      x: Math.max(8, relX),
+      y: Math.max(8, relY),
+      targetCell: cellCoords,
+      targetShortcut: shortcut,
+    });
+  };
+
+  const shieldSnapshot = useMemo(() => getAntiTrackingSnapshot(), []);
+
+  const filteredCatalogLinks = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    if (!q) return ALL_DESKTOP_CATALOG_LINKS;
+    return ALL_DESKTOP_CATALOG_LINKS.filter(
+      (link) =>
+        link.name.toLowerCase().includes(q) ||
+        link.description.toLowerCase().includes(q) ||
+        link.url.toLowerCase().includes(q)
+    );
+  }, [catalogSearch]);
+
+  const filteredLiveUpdates = useMemo(() => {
+    const q = liveFeedSearch.trim().toLowerCase();
+    const list = q
+      ? updates.filter((u) =>
+          `${u.updateCode} ${u.projectName} ${u.description} ${u.category}`
+            .toLowerCase()
+            .includes(q)
+        )
+      : updates;
+    return list.slice(0, 40);
+  }, [liveFeedSearch, updates]);
+
+  const clockTimeStr = clockNow.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const clockDateStr = clockNow.toLocaleDateString('pt-BR', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+
+  return (
+    <main
+      aria-label="Desktop WazzimaGiygg Core"
+      className="h-dvh w-screen overflow-hidden flex flex-col isolate bg-slate-950"
+    >
+      {/* Main Full-Viewport Desktop Environment Container */}
+      <div
+        ref={containerRef}
+        onClick={() => {
+          setOpenMenu(null);
+          setContextMenu(null);
+        }}
+        className={`relative w-full flex-1 overflow-hidden select-none flex flex-col ${currentWallpaper.surfaceClass}`}
+      >
+        {/* Optional Admin Announcement / Read-Only Notice Strip */}
+        {((announcementText && !announcementDismissed) || readOnlyNoticeMode) && (
+          <div className="bg-slate-950/75 backdrop-blur-xs border-b border-white/10 px-3 py-1.5 flex items-center justify-between gap-3 text-[11px] text-slate-200 z-20 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="truncate">
+                {announcementText && !announcementDismissed
+                  ? announcementText
+                  : 'Modo de auditoria e acompanhamento institucional ativo · Registros publicados são somente leitura para visitantes.'}
+              </span>
+            </div>
+            {announcementText && !announcementDismissed && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAnnouncementDismissed(true);
+                }}
+                aria-label="Dispensar aviso"
+                className="p-0.5 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 16x16 Interactive Grid Surface + Floating Windows */}
+        <div
+          ref={desktopAreaRef}
+          onContextMenu={(e) => handleDesktopContextMenu(e, null, null)}
+          className="relative flex-1 overflow-hidden"
+        >
+          {/* Desktop Grid (16x16 on md+, responsive auto-fill grid on mobile) */}
+          <div className="hidden md:grid grid-cols-[repeat(16,minmax(0,1fr))] grid-rows-[repeat(16,minmax(0,1fr))] w-full h-full p-2.5 gap-0.5">
+            {Array.from({ length: BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE }).map((_, y) =>
+              Array.from({ length: BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE }).map((__, x) => {
+                const key = `${x},${y}`;
+                const icon = shortcutByCell.get(key) || null;
+                const isDragOver = dragOverCell === key;
+                const isShake = shakeCell === key;
+
+                return (
+                  <div
+                    key={key}
+                    onContextMenu={(e) => handleDesktopContextMenu(e, { x, y }, icon)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverCell !== key) setDragOverCell(key);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverCell === key) setDragOverCell(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropOnCell(x, y);
+                    }}
+                    className={`relative rounded transition-colors flex items-center justify-center ${
+                      isDragOver
+                        ? 'bg-sky-500/35 ring-1 ring-sky-300/60'
+                        : currentWallpaper.gridLineClass
+                    } ${isShake ? 'animate-pulse bg-rose-500/30' : ''}`}
+                  >
+                    {icon && (
+                      <button
+                        type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedShortcutId(icon.id);
+                          e.dataTransfer.setData('text/plain', icon.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedShortcutId(null);
+                          setDragOverCell(null);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openWindowUrl(icon.title, icon.url, icon.iconKey);
+                        }}
+                        onContextMenu={(e) => handleDesktopContextMenu(e, { x, y }, icon)}
+                        title={`${icon.title} — Clique para abrir ou arraste para mover`}
+                        className={`w-full h-full flex flex-col items-center justify-center gap-1 p-0.5 rounded hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer ${
+                          draggedShortcutId === icon.id ? 'opacity-50' : ''
+                        }`}
+                      >
+                        <span className="text-white drop-shadow">
+                          {renderDesktopIcon(icon.iconKey, 'w-5 h-5')}
+                        </span>
+                        <span className="text-[10px] leading-tight font-medium text-white bg-black/55 px-1 py-0.5 rounded max-w-full truncate">
+                          {icon.title}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Mobile / Tablet Responsive Grid Fallback */}
+          <div className="md:hidden grid grid-cols-3 sm:grid-cols-4 gap-2.5 p-3 overflow-y-auto h-full content-start">
+            {shortcuts.map((icon) => (
+              <button
+                key={`mob-${icon.id}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openWindowUrl(icon.title, icon.url, icon.iconKey);
+                }}
+                onContextMenu={(e) =>
+                  handleDesktopContextMenu(e, { x: icon.x, y: icon.y }, icon)
+                }
+                className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-lg bg-white/10 border border-white/15 text-white hover:bg-white/20 cursor-pointer min-h-[76px]"
+              >
+                {renderDesktopIcon(icon.iconKey, 'w-6 h-6')}
+                <span className="text-[11px] font-medium text-center line-clamp-2 leading-tight">
+                  {icon.title}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* Floating Windows Layer */}
+          {windows.map((win) => {
+            if (win.minimized) return null;
+            const isActive = activeWindowId === win.id;
+            const internalAppId = modeToInternalAppId(win.mode);
+            return (
+              <div
+                key={win.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  bringWindowToFront(win.id);
+                }}
+                onContextMenu={(e) => e.stopPropagation()}
+                style={
+                  win.maximized
+                    ? {
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: '100%',
+                        zIndex: win.zIndex,
+                      }
+                    : {
+                        top: `${win.y}px`,
+                        left: `${win.x}px`,
+                        width: `${win.width}px`,
+                        height: `${win.height}px`,
+                        zIndex: win.zIndex,
+                      }
+                }
+                className={`absolute flex flex-col bg-white text-slate-900 overflow-hidden shadow-2xl border transition-shadow ${
+                  win.maximized ? 'rounded-none' : 'rounded-xl resize min-w-[300px] min-h-[240px]'
+                } ${isActive ? 'border-sky-500 ring-1 ring-sky-400/50' : 'border-slate-700/60'}`}
+              >
+                {/* Window Header (Draggable) */}
+                <div
+                  onMouseDown={(e) => {
+                    if (win.maximized) return;
+                    if ((e.target as HTMLElement).closest('button, a')) return;
+                    e.stopPropagation();
+                    bringWindowToFront(win.id);
+                    dragSessionRef.current = {
+                      windowId: win.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origX: win.x,
+                      origY: win.y,
+                    };
+                  }}
+                  onDoubleClick={() => handleToggleMaximizeWindow(win.id)}
+                  className={`px-3 py-2 flex items-center justify-between gap-2 select-none shrink-0 ${
+                    win.maximized ? '' : 'cursor-move'
+                  } ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#005a9e] to-[#0078d7] text-white'
+                      : 'bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="shrink-0">
+                      {renderDesktopIcon(win.iconKey, 'w-4 h-4')}
+                    </span>
+                    <span className="text-xs font-semibold truncate">{win.title}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {win.mode === 'iframe' && (
+                      <a
+                        href={win.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        title="Abrir em nova guia caso o site bloqueie incorporação"
+                        className="px-2 py-1 text-[11px] font-medium bg-white/15 hover:bg-white/25 rounded text-white inline-flex items-center gap-1 no-underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span className="hidden sm:inline">Nova guia</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleMinimizeWindow(win.id);
+                      }}
+                      title="Minimizar"
+                      aria-label="Minimizar janela"
+                      className="w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleMaximizeWindow(win.id);
+                      }}
+                      title={win.maximized ? 'Restaurar tamanho' : 'Maximizar'}
+                      aria-label={win.maximized ? 'Restaurar janela' : 'Maximizar janela'}
+                      className="w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseWindow(win.id);
+                      }}
+                      title="Fechar"
+                      aria-label="Fechar janela"
+                      className="w-6 h-6 rounded bg-white/15 hover:bg-rose-600 flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Window Content Body */}
+                {internalAppId ? (
+                  <div className="flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-5 select-text min-h-0">
+                    {renderAppWindow(internalAppId)}
+                  </div>
+                ) : win.mode === 'live-updates' ? (
+                  <div className="flex-1 overflow-y-auto p-4 bg-slate-50 space-y-3 select-text">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900">
+                          Monitor de Updates Sincronizados ({updates.length})
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          {projects.length} projeto(s) ativo(s) · clique para abrir na Planilha
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="search"
+                          value={liveFeedSearch}
+                          onChange={(e) => setLiveFeedSearch(e.target.value)}
+                          placeholder="Filtrar updates..."
+                          className="h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => openInternalAppWindow('sheet')}
+                          className="h-8 px-3 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+                        >
+                          Ir para Planilha
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+                      {filteredLiveUpdates.length === 0 ? (
+                        <p className="p-4 text-xs text-slate-500">
+                          Nenhum update correspondente encontrado.
+                        </p>
+                      ) : (
+                        filteredLiveUpdates.map((item) => (
+                          <div
+                            key={item.id}
+                            className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-semibold text-emerald-800">
+                                  {item.updateCode}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-slate-900">
+                                  {item.projectName}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-500">{item.category}</span>
+                              </div>
+                              <p className="text-slate-700 leading-snug">{item.description}</p>
+                            </div>
+                            <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
+                              {item.createdAt
+                                ? item.createdAt.toDate().toLocaleDateString('pt-BR')
+                                : 'Agora'}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col bg-white min-h-0">
+                    <div className="px-3 py-1 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                      <span className="font-mono truncate">{win.url}</span>
+                      <a
+                        href={win.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        Abrir externamente
+                      </a>
+                    </div>
+                    <iframe
+                      src={win.url}
+                      title={win.title}
+                      referrerPolicy="no-referrer"
+                      sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+                      className="w-full flex-1 border-0 bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Status Toast inside Desktop */}
+        {statusToast && (
+          <div
+            role="status"
+            className={`absolute bottom-14 right-4 z-40 px-3.5 py-2 rounded-lg text-xs font-medium text-white shadow-lg ${
+              statusToast.isError ? 'bg-rose-600' : 'bg-emerald-700'
+            }`}
+          >
+            {statusToast.text}
+          </div>
+        )}
+
+        {/* Scoped Desktop Context Menu */}
+        {contextMenu && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+            className="absolute z-50 w-60 bg-slate-900/95 text-slate-100 border border-white/15 rounded-lg shadow-2xl p-1.5 backdrop-blur-md text-xs"
+          >
+            {contextMenu.targetShortcut ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openWindowUrl(
+                      contextMenu.targetShortcut!.title,
+                      contextMenu.targetShortcut!.url,
+                      contextMenu.targetShortcut!.iconKey
+                    )
+                  }
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                >
+                  <AppWindow className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Abrir</span>
+                </button>
+                {!contextMenu.targetShortcut.url.startsWith('internal://') && (
+                  <a
+                    href={contextMenu.targetShortcut.url}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    referrerPolicy="no-referrer"
+                    onClick={() => setContextMenu(null)}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-slate-100 no-underline"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-300" />
+                    <span>Abrir em nova guia</span>
+                  </a>
+                )}
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveShortcut(contextMenu.targetShortcut!.id)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-rose-500/20 text-rose-300 text-left cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remover atalho</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomTargetCell(contextMenu.targetCell);
+                    setCustomFormError(null);
+                    setContextMenu(null);
+                    setCustomModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Adicionar Atalho Customizado</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setCatalogModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                >
+                  <Grid className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Adicionar dos Links Dinâmicos</span>
+                </button>
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    void onForceSave()
+                      .then(() => showToast('Desktop atualizado e salvo.'))
+                      .catch(() => showToast('Erro ao salvar desktop.', true));
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-300" />
+                  <span>Salvar / Atualizar Desktop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    onResetDefaults();
+                    showToast('Atalhos padrão restaurados.');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded hover:bg-white/10 text-left cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-slate-300" />
+                  <span>Restaurar Padrões</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Taskbar Popups (Start, Wiki Not Pédia, Ferramentas, Notificações, Usuário) */}
+        {openMenu === 'start' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-2.5 bottom-12 z-50 w-80 max-h-[75vh] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+          >
+            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Aplicativos · Central de Updates
+            </p>
+            {(
+              [
+                'sheet',
+                'daily',
+                'ecosystem',
+                'commits',
+                'users',
+                'firebase',
+              ] as DesktopInternalAppId[]
+            ).map((appId) => {
+              const meta = INTERNAL_APP_META[appId];
+              return (
+                <button
+                  key={`start-app-${appId}`}
+                  type="button"
+                  onClick={() => openInternalAppWindow(appId)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="text-emerald-400 shrink-0">
+                    {renderDesktopIcon(meta.iconKey, 'w-4 h-4')}
+                  </span>
+                  <span className="truncate">{meta.title}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenPdfModal();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate">Exportar Relatório PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenPrivacyModal('anti-tracking');
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate">Portal LGPD &amp; Anti-Rastreio</span>
+            </button>
+
+            {isAdmin && (
+              <>
+                <div className="my-1 border-t border-white/10" />
+                <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-amber-300">
+                  Administração
+                </p>
+                {onOpenQuickInsert && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      openInternalAppWindow('sheet');
+                      onOpenQuickInsert();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Inserir Novo Update</span>
+                  </button>
+                )}
+                {onOpenCategoryModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenCategoryModal();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                  >
+                    <Tag className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>Gerenciar Categorias</span>
+                  </button>
+                )}
+                {onOpenAdminModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenAdminModal();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Admins &amp; TOTP</span>
+                  </button>
+                )}
+                {onOpenSettingsModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenSettingsModal();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-slate-300 shrink-0" />
+                    <span>Extensões &amp; Temas Windows</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            <div className="my-1 border-t border-white/10" />
+            <p className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Portal WazzimaGiygg
+            </p>
+            {DESKTOP_START_LINKS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <span className="text-sky-400 shrink-0">
+                  {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
+                </span>
+                <span className="truncate">{item.name}</span>
+              </button>
+            ))}
+            <div className="my-1 border-t border-white/10" />
+            {isAuthenticated ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onSignOut();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-rose-300 text-left hover:bg-rose-500/20 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>Sair do Sistema</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onSignIn();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-emerald-300 text-left hover:bg-emerald-500/20 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4 shrink-0" />
+                <span>Entrar com Google</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {openMenu === 'wiki' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-24 sm:left-28 bottom-12 z-50 w-72 max-h-[380px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+          >
+            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Wiki Not Pédia · Suíte Editorial
+            </p>
+            {DESKTOP_WIKI_LINKS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <span className="text-emerald-400 shrink-0">
+                  {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
+                </span>
+                <span className="truncate">{item.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'tools' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-36 sm:left-56 bottom-12 z-50 w-80 max-h-[400px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-2 backdrop-blur-md space-y-0.5"
+          >
+            <p className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Ferramentas &amp; Aplicativos
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                openWindowUrl(
+                  'Monitor de Updates Ao Vivo',
+                  'internal://live-updates',
+                  'activity',
+                  'live-updates'
+                )
+              }
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 cursor-pointer"
+            >
+              <Activity className="w-4 h-4 shrink-0" />
+              <span>Monitor de Updates Ao Vivo ({updates.length})</span>
+            </button>
+            {DESKTOP_TOOLS_LINKS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <span className="text-sky-400 shrink-0">
+                  {renderDesktopIcon(item.iconKey, 'w-4 h-4')}
+                </span>
+                <span className="truncate">{item.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'notifications' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-12 bottom-12 z-50 w-80 max-h-[380px] overflow-y-auto bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-3 backdrop-blur-md space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <span className="font-semibold text-white">Notificações do Desktop</span>
+              <button
+                type="button"
+                onClick={() => setUnreadNotifications(0)}
+                className="text-[11px] text-sky-400 hover:underline cursor-pointer"
+              >
+                Marcar lidas
+              </button>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1">
+              <p className="font-semibold text-emerald-400">Escudo Anti-Rastreio Ativo</p>
+              <p className="text-slate-300 leading-relaxed">
+                {shieldSnapshot.linksHardened} link(s) protegido(s) ·{' '}
+                {shieldSnapshot.trackersBlocked} rastreador(es) bloqueado(s). Sem exposição de IP ou
+                geolocalização externa.
+              </p>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1">
+              <p className="font-semibold text-sky-400">Central de Updates Sincronizada</p>
+              <p className="text-slate-300">
+                {projects.length} projeto(s) e {updates.length} update(s) disponíveis neste
+                ambiente.
+              </p>
+            </div>
+
+            {updates.slice(0, 2).map((u) => (
+              <div
+                key={`notif-${u.id}`}
+                className="p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-0.5"
+              >
+                <p className="font-mono text-[11px] text-emerald-300">
+                  {u.updateCode} · {u.projectName}
+                </p>
+                <p className="text-slate-300 line-clamp-2">{u.description}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'user' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-2.5 bottom-12 z-50 w-72 bg-slate-900/95 text-slate-100 border border-white/15 rounded-xl shadow-2xl p-3 backdrop-blur-md space-y-3 text-xs"
+          >
+            <div className="flex items-center gap-3 pb-2.5 border-b border-white/10">
+              {userPhotoUrl ? (
+                <img
+                  src={userPhotoUrl}
+                  alt={userDisplayName}
+                  className="w-10 h-10 rounded-full border border-white/20 shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-sky-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                  {(userDisplayName || 'W').charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="font-semibold text-white truncate">
+                  {userDisplayName || 'Visitante'}
+                </p>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {userEmail || 'Sessão local no navegador'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-slate-400">Papel de parede do Desktop</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {DESKTOP_WALLPAPERS.map((wp) => (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    onClick={() => onChangeDesktopState(shortcuts, wp.id)}
+                    className={`px-2 py-1.5 rounded text-[11px] text-left border transition-colors cursor-pointer ${
+                      wallpaperId === wp.id
+                        ? 'bg-sky-600 text-white border-sky-400'
+                        : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    {wp.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-1 border-t border-white/10 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  void onForceSave()
+                    .then(() => showToast('Atalhos salvos.'))
+                    .catch(() => showToast('Erro ao salvar.', true));
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/10 text-left cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Salvar alterações ({hasUnsavedChanges ? 'pendente' : 'salvo'})</span>
+              </button>
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onSignOut();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-rose-500/20 text-rose-300 text-left cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sair da conta</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onSignIn();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-emerald-500/20 text-emerald-300 text-left cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Entrar com Google (Sincronizar)</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Taskbar (Authentic Full-Viewport Desktop Controls) */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            handleShowOrMinimizeAll();
+          }}
+          className="h-12 bg-slate-950/95 border-t border-white/15 px-2.5 flex items-center justify-between gap-2 text-white shrink-0 z-40"
+        >
+          {/* Left: Start, Wiki Not Pédia, Ferramentas + Open Windows */}
+          <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'start' ? null : 'start'))}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                openMenu === 'start'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-white/10 hover:bg-white/15 text-white'
+              }`}
+            >
+              <AppWindow className="w-3.5 h-3.5" />
+              <span>Iniciar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'wiki' ? null : 'wiki'))}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                openMenu === 'wiki'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-white/10 hover:bg-white/15 text-slate-100'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Wiki Not Pédia</span>
+              <span className="sm:hidden">Wiki</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                openMenu === 'tools'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-white/10 hover:bg-white/15 text-slate-100'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Ferramentas</span>
+            </button>
+
+            {/* Open / Minimized Window Tabs */}
+            <div className="flex items-center gap-1 px-1 overflow-x-auto min-w-0">
+              {windows.map((win) => {
+                const isActive = activeWindowId === win.id && !win.minimized;
+                return (
+                  <button
+                    key={`tb-${win.id}`}
+                    type="button"
+                    onClick={() => handleTaskbarWindowClick(win)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      handleTaskbarWindowClick(win);
+                    }}
+                    title={win.title}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium max-w-[170px] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-sky-600/80 text-white border border-sky-400/60'
+                        : win.minimized
+                        ? 'bg-white/5 text-slate-400 border border-white/10 hover:bg-white/10'
+                        : 'bg-white/10 text-slate-200 border border-white/15 hover:bg-white/15'
+                    }`}
+                  >
+                    <span className="shrink-0">
+                      {renderDesktopIcon(win.iconKey, 'w-3 h-3')}
+                    </span>
+                    <span className="truncate">{win.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {windows.length > 0 && (
+              <button
+                type="button"
+                onClick={handleShowOrMinimizeAll}
+                title="Mostrar / Minimizar todas as janelas"
+                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-200 shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Right: Quick Add, Catalog, Save, Fullscreen, Notifications + Clock & User */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCustomTargetCell(null);
+                setCustomFormError(null);
+                setCustomModalOpen(true);
+              }}
+              title="Adicionar novo atalho no Desktop"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-slate-100 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Atalho</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCatalogModalOpen(true)}
+              title="Catálogo WazzimaGiygg"
+              className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-slate-100 whitespace-nowrap cursor-pointer"
+            >
+              <Grid className="w-3.5 h-3.5" />
+              <span>Catálogo</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                void onForceSave()
+                  .then(() => showToast('Desktop salvo com sucesso.'))
+                  .catch(() => showToast('Erro ao salvar desktop.', true))
+              }
+              title={
+                isAuthenticated
+                  ? hasUnsavedChanges
+                    ? 'Salvar alterações no Firebase'
+                    : 'Sincronizado no Firebase'
+                  : 'Salvo localmente no navegador'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                hasUnsavedChanges
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-200'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">
+                {saving ? 'Salvando...' : hasUnsavedChanges ? 'Salvar' : 'Salvo'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleBrowserFullscreen}
+              title={isBrowserFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+              aria-label={isBrowserFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+              className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 cursor-pointer"
+            >
+              {isBrowserFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu((m) => (m === 'notifications' ? null : 'notifications'));
+                setUnreadNotifications(0);
+              }}
+              title="Notificações do sistema"
+              className="relative p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-[10px] font-mono font-bold flex items-center justify-center">
+                  {unreadNotifications}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'user' ? null : 'user'))}
+              title="Conta, papel de parede e salvamento"
+              className="px-2 py-1 rounded-md hover:bg-white/10 text-right leading-tight cursor-pointer"
+            >
+              <div className="text-[11px] font-mono font-semibold tabular-nums text-white">
+                {clockTimeStr}
+              </div>
+              <div className="text-[9.5px] font-mono tabular-nums text-slate-300">
+                {clockDateStr}
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Add Custom Shortcut Modal */}
+      {customModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Adicionar novo atalho no Desktop"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Adicionar Novo Atalho</h3>
+              <button
+                type="button"
+                onClick={() => setCustomModalOpen(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCustomShortcutSubmit} className="p-5 space-y-3.5">
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Título do Atalho
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  maxLength={BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_TITLE_MAX}
+                  required
+                  placeholder="Ex.: Portal WazzimaGiygg"
+                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  URL (https://...)
+                </label>
+                <input
+                  type="text"
+                  value={customUrl}
+                  onChange={(e) => setCustomUrl(e.target.value)}
+                  maxLength={BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_URL_MAX}
+                  required
+                  placeholder="https://wazzimagiygg.com/..."
+                  className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Ícone do Atalho
+                </label>
+                <select
+                  value={customIconKey}
+                  onChange={(e) => setCustomIconKey(e.target.value)}
+                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                >
+                  <option value="globe">Globo / Portal</option>
+                  <option value="book-open">Enciclopédia / Livro</option>
+                  <option value="file-text">Documento</option>
+                  <option value="key">Criptografia / Chave</option>
+                  <option value="shield">Privacidade / LGPD</option>
+                  <option value="database">Banco de Dados</option>
+                  <option value="wrench">Ferramenta</option>
+                  <option value="message">Chat / Contato</option>
+                </select>
+              </div>
+
+              {customFormError && (
+                <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                  {customFormError}
+                </p>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCustomModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
+                >
+                  Salvar Atalho
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Dynamic Catalog Modal (Add from Repository Links or Open Directly) */}
+      {catalogModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Catálogo de Links do Ecossistema WazzimaGiygg"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Catálogo de Links · WazzimaGiygg Core
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Adicione ferramentas oficiais ao Desktop ou abra diretamente em uma janela.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogModalOpen(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
+              <input
+                type="search"
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder="Buscar ferramenta, portal ou módulo..."
+                className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
+              {filteredCatalogLinks.map((link: DesktopMenuLink) => {
+                const alreadyAdded = shortcuts.some((s) => s.url === link.url);
+                return (
+                  <div
+                    key={link.id}
+                    className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span className="mt-0.5 text-emerald-700 shrink-0">
+                        {renderDesktopIcon(link.iconKey, 'w-4 h-4')}
+                      </span>
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-semibold text-slate-900">{link.name}</p>
+                        <p className="text-[11px] text-slate-600">{link.description}</p>
+                        <p className="text-[10.5px] font-mono text-slate-400 truncate">
+                          {link.url}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatalogModalOpen(false);
+                          openWindowUrl(link.name, link.url, link.iconKey);
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                      >
+                        Abrir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={alreadyAdded}
+                        onClick={() => {
+                          handleAddShortcut(
+                            link.name,
+                            link.url,
+                            link.iconKey,
+                            link.url.startsWith('internal://') ? 'internal' : 'dynamic'
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer ${
+                          alreadyAdded
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                            : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                        }`}
+                      >
+                        {alreadyAdded ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            No Desktop
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3.5 h-3.5" />
+                            Fixar
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

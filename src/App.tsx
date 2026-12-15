@@ -17,40 +17,26 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
-  BookOpenText,
-  Database,
-  Download,
-  FileText,
-  FileUp,
-  GitCommitHorizontal,
-  Globe,
-  LogOut,
-  Plus,
   Puzzle,
   RefreshCw,
-  Search,
-  Settings,
   ShieldAlert,
   ShieldCheck,
-  Table2,
-  Tag,
-  Users,
 } from 'lucide-react';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
-  FIREBASE_META,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from './firebase';
 import {
-  ActiveWorkspaceTab,
   AdminInviteRecord,
   AdminTotpStatusRecord,
   BLUEPRINT_LIMITS,
   CategoryColorToken,
+  DesktopShortcutItem,
+  DesktopWallpaperId,
   EcosystemPageRecord,
   JsonFileRecord,
   ProjectRecord,
@@ -79,7 +65,7 @@ import {
   saveDailySessionTelemetry,
   SessionTelemetry,
 } from './utils/firebaseTelemetry';
-import { SortDirection, SortField, SpreadsheetGrid } from './components/SpreadsheetGrid';
+import { SortDirection, SortField } from './components/SpreadsheetGrid';
 import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
 import { JsonUploadModal } from './components/JsonUploadModal';
@@ -89,14 +75,11 @@ import { GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
 import { PdfExportModal } from './components/PdfExportModal';
 import { UnifiedUsersManager } from './components/UnifiedUsersManager';
-import { WikiFooter } from './components/WikiFooter';
 import { PrivacyModalTab, PrivacyShieldModal } from './components/PrivacyShieldModal';
-import { DatePeriodFilterBar } from './components/DatePeriodFilterBar';
 import {
   collectAvailableYears,
   createDefaultDateFilter,
   DateFilterValue,
-  formatDateShortPt,
   formatIsoDatePt,
   isDateFilterActive,
   matchesCurrentDateScope,
@@ -130,7 +113,6 @@ import { AdminSettingsModal } from './components/AdminSettingsModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 import {
   DEFAULT_CATEGORY_SEEDS,
-  getColorTheme,
   normalizeCategorySlug,
   ResolvedCategoryItem,
   resolveMergedCategories,
@@ -139,14 +121,104 @@ import {
 import { mergeUpdatePresets } from './utils/updatePresets';
 import { DailyReportView } from './components/DailyReportView';
 import { EcosystemPageView } from './components/EcosystemPageView';
+import {
+  DesktopInternalAppId,
+  DesktopWorkspaceView,
+} from './components/DesktopWorkspaceView';
+import { SpreadsheetWindowContent } from './components/SpreadsheetWindowContent';
+import {
+  DEFAULT_DESKTOP_SHORTCUTS,
+  DESKTOP_WALLPAPERS,
+  sanitizeDesktopUrl,
+} from './config/desktopCatalog';
 import { sanitizeFormattedLongText } from './utils/formattedText';
 
-function parseEcosystemRouteFromLocation(): {
-  openEcosystem: boolean;
+const GUEST_DESKTOP_STORAGE_KEY = 'wzm_desktop_workspace_v1';
+const VALID_DESKTOP_SOURCES = new Set(['default', 'custom', 'dynamic', 'internal']);
+const VALID_DESKTOP_WALLPAPER_IDS = new Set(DESKTOP_WALLPAPERS.map((w) => w.id));
+
+function isValidWallpaperId(raw: unknown): raw is DesktopWallpaperId {
+  return typeof raw === 'string' && VALID_DESKTOP_WALLPAPER_IDS.has(raw as DesktopWallpaperId);
+}
+
+function sanitizeDesktopShortcutList(rawList: unknown): DesktopShortcutItem[] {
+  if (!Array.isArray(rawList)) return DEFAULT_DESKTOP_SHORTCUTS;
+  const seenIds = new Set<string>();
+  const clean: DesktopShortcutItem[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawId = String(obj.id || '').trim();
+    if (!rawId || !BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(rawId) || rawId.length > 64) continue;
+    if (seenIds.has(rawId)) continue;
+    const url = sanitizeDesktopUrl(String(obj.url || ''));
+    if (!url) continue;
+    const title = sanitizeTextForDisplay(
+      String(obj.title || 'Atalho'),
+      BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_TITLE_MAX
+    );
+    if (!title) continue;
+    const iconKey = String(obj.iconKey || 'globe')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 40) || 'globe';
+    const xRaw = typeof obj.x === 'number' && Number.isFinite(obj.x) ? Math.floor(obj.x) : 0;
+    const yRaw = typeof obj.y === 'number' && Number.isFinite(obj.y) ? Math.floor(obj.y) : 0;
+    const x = Math.max(0, Math.min(BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE - 1, xRaw));
+    const y = Math.max(0, Math.min(BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE - 1, yRaw));
+    const rawSource = String(obj.source || 'custom');
+    const source = VALID_DESKTOP_SOURCES.has(rawSource)
+      ? (rawSource as DesktopShortcutItem['source'])
+      : 'custom';
+    seenIds.add(rawId);
+    clean.push({ id: rawId, title, url, iconKey, x, y, source });
+    if (clean.length >= BLUEPRINT_LIMITS.DESKTOP_SHORTCUTS_MAX) break;
+  }
+  return clean;
+}
+
+function loadGuestDesktopWorkspace(): {
+  shortcuts: DesktopShortcutItem[];
+  wallpaperId: DesktopWallpaperId;
+} {
+  if (typeof window === 'undefined') {
+    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+  }
+  try {
+    const raw = window.localStorage.getItem(GUEST_DESKTOP_STORAGE_KEY);
+    if (!raw) return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const shortcuts = Array.isArray(parsed.shortcuts)
+      ? sanitizeDesktopShortcutList(parsed.shortcuts)
+      : DEFAULT_DESKTOP_SHORTCUTS;
+    const wallpaperId = isValidWallpaperId(parsed.wallpaperId) ? parsed.wallpaperId : 'default';
+    return { shortcuts, wallpaperId };
+  } catch {
+    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default' };
+  }
+}
+
+function saveGuestDesktopWorkspace(
+  shortcuts: DesktopShortcutItem[],
+  wallpaperId: DesktopWallpaperId
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      GUEST_DESKTOP_STORAGE_KEY,
+      JSON.stringify({ shortcuts, wallpaperId })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function parseWorkspaceRouteFromLocation(): {
+  initialLaunchApp: DesktopInternalAppId | null;
   shareUid: string | null;
 } {
   if (typeof window === 'undefined') {
-    return { openEcosystem: false, shareUid: null };
+    return { initialLaunchApp: null, shareUid: null };
   }
   try {
     const url = new URL(window.location.href);
@@ -156,18 +228,30 @@ function parseEcosystemRouteFromLocation(): {
       ''
     ).trim();
     if (rawEco && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(rawEco) && rawEco.length <= 128) {
-      return { openEcosystem: true, shareUid: rawEco };
+      return {
+        initialLaunchApp: 'ecosystem',
+        shareUid: rawEco,
+      };
     }
     const tabParam = (url.searchParams.get('tab') || '').trim().toLowerCase();
     if (tabParam === 'ecossistema' || tabParam === 'ecosystem') {
-      return { openEcosystem: true, shareUid: null };
+      return { initialLaunchApp: 'ecosystem', shareUid: null };
+    }
+    if (
+      tabParam === 'sheet' ||
+      tabParam === 'daily' ||
+      tabParam === 'commits' ||
+      tabParam === 'users' ||
+      tabParam === 'firebase'
+    ) {
+      return { initialLaunchApp: tabParam, shareUid: null };
     }
     const hash = window.location.hash || '';
     const hashMatch = hash.match(/^#\/ecossistema(?:\/([a-zA-Z0-9_-]{1,128}))?$/i);
     if (hashMatch) {
       const hashUid = hashMatch[1] || null;
       return {
-        openEcosystem: true,
+        initialLaunchApp: 'ecosystem',
         shareUid:
           hashUid && BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(hashUid) ? hashUid : null,
       };
@@ -175,7 +259,7 @@ function parseEcosystemRouteFromLocation(): {
   } catch {
     // Ignore malformed URLs safely
   }
-  return { openEcosystem: false, shareUid: null };
+  return { initialLaunchApp: null, shareUid: null };
 }
 
 function parseEcosystemDoc(id: string, data: Record<string, unknown>): EcosystemPageRecord {
@@ -227,11 +311,19 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ActiveWorkspaceTab>(() =>
-    parseEcosystemRouteFromLocation().openEcosystem ? 'ecosystem' : 'sheet'
+  const [initialLaunchApp] = useState<DesktopInternalAppId | null>(
+    () => parseWorkspaceRouteFromLocation().initialLaunchApp
   );
+  const [focusedInternalApp, setFocusedInternalApp] = useState<DesktopInternalAppId | null>(
+    () => parseWorkspaceRouteFromLocation().initialLaunchApp
+  );
+  const [openAppSignal, setOpenAppSignal] = useState<{
+    app: DesktopInternalAppId;
+    seq: number;
+    maximized?: boolean;
+  } | null>(null);
   const [activeEcosystemShareUid, setActiveEcosystemShareUid] = useState<string | null>(
-    () => parseEcosystemRouteFromLocation().shareUid
+    () => parseWorkspaceRouteFromLocation().shareUid
   );
   const [ecosystemPages, setEcosystemPages] = useState<EcosystemPageRecord[]>([]);
   const [targetedEcosystemPage, setTargetedEcosystemPage] =
@@ -240,6 +332,16 @@ export default function App() {
     'idle' | 'loading' | 'loaded' | 'not-found'
   >('idle');
   const [ecosystemCreateTrigger, setEcosystemCreateTrigger] = useState(0);
+
+  // Desktop workspace state (Firestore /desktop/{uid} for verified users, localStorage for visitors)
+  const [desktopShortcuts, setDesktopShortcuts] = useState<DesktopShortcutItem[]>(
+    () => loadGuestDesktopWorkspace().shortcuts
+  );
+  const [desktopWallpaperId, setDesktopWallpaperId] = useState<DesktopWallpaperId>(
+    () => loadGuestDesktopWorkspace().wallpaperId
+  );
+  const [desktopUnsaved, setDesktopUnsaved] = useState(false);
+  const [desktopSaving, setDesktopSaving] = useState(false);
 
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [updates, setUpdates] = useState<UpdateRecord[]>([]);
@@ -478,9 +580,6 @@ export default function App() {
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
   const initialSnapshotDoneRef = useRef(false);
   const [recentlyArrivedIds, setRecentlyArrivedIds] = useState<Set<string>>(new Set());
-
-  const sheetSectionRef = useRef<HTMLElement | null>(null);
-  const projectsSectionRef = useRef<HTMLElement | null>(null);
 
   if (fatalError) {
     throw fatalError;
@@ -921,13 +1020,29 @@ export default function App() {
     return unsubscribe;
   }, [authReady, isAdmin, captureFirestoreError]);
 
-  // 8. Real-time Shareable Ecosystem Pages listener + UID deep-link routing
+  const requestOpenDesktopApp = useCallback(
+    (app: DesktopInternalAppId, maximized?: boolean) => {
+      setOpenAppSignal((prev) => ({
+        app,
+        seq: (prev?.seq || 0) + 1,
+        maximized,
+      }));
+    },
+    []
+  );
+
+  // 8. Real-time Shareable Ecosystem Pages listener + UID / Desktop deep-link routing
   useEffect(() => {
     const syncFromLocation = () => {
-      const parsed = parseEcosystemRouteFromLocation();
-      if (parsed.openEcosystem) {
-        setActiveTab('ecosystem');
-        setActiveEcosystemShareUid(parsed.shareUid);
+      const parsed = parseWorkspaceRouteFromLocation();
+      if (parsed.initialLaunchApp) {
+        requestOpenDesktopApp(
+          parsed.initialLaunchApp,
+          parsed.initialLaunchApp === 'ecosystem'
+        );
+        if (parsed.initialLaunchApp === 'ecosystem') {
+          setActiveEcosystemShareUid(parsed.shareUid);
+        }
       }
     };
     window.addEventListener('popstate', syncFromLocation);
@@ -936,13 +1051,13 @@ export default function App() {
       window.removeEventListener('popstate', syncFromLocation);
       window.removeEventListener('hashchange', syncFromLocation);
     };
-  }, []);
+  }, [requestOpenDesktopApp]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const url = new URL(window.location.href);
-      if (activeTab === 'ecosystem') {
+      if (focusedInternalApp === 'ecosystem') {
         url.searchParams.delete('ecosystem');
         if (activeEcosystemShareUid) {
           url.searchParams.set('eco', activeEcosystemShareUid);
@@ -954,7 +1069,7 @@ export default function App() {
       } else {
         url.searchParams.delete('eco');
         url.searchParams.delete('ecosystem');
-        if (url.searchParams.get('tab') === 'ecossistema') {
+        if (url.searchParams.get('tab')) {
           url.searchParams.delete('tab');
         }
       }
@@ -962,7 +1077,7 @@ export default function App() {
     } catch {
       // Ignore history errors inside restricted frames
     }
-  }, [activeTab, activeEcosystemShareUid]);
+  }, [focusedInternalApp, activeEcosystemShareUid]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -1037,6 +1152,48 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, activeEcosystemShareUid, ecosystemPages, isAdmin, bumpTelemetry]);
+
+  // 9. Desktop Workspace loader (/desktop/{uid} for verified users, localStorage for visitors)
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || !user.emailVerified) {
+      const guest = loadGuestDesktopWorkspace();
+      setDesktopShortcuts(guest.shortcuts);
+      setDesktopWallpaperId(guest.wallpaperId);
+      setDesktopUnsaved(false);
+      return;
+    }
+
+    let cancelled = false;
+    getDoc(doc(db, 'desktop', user.uid))
+      .then((snap) => {
+        if (cancelled) return;
+        bumpTelemetry({ reads: 1 });
+        if (!snap.exists()) {
+          const guest = loadGuestDesktopWorkspace();
+          setDesktopShortcuts(guest.shortcuts);
+          setDesktopWallpaperId(guest.wallpaperId);
+          setDesktopUnsaved(false);
+          return;
+        }
+        const data = snap.data() as Record<string, unknown>;
+        const cleanShortcuts = sanitizeDesktopShortcutList(data.shortcuts);
+        const cleanWallpaper = isValidWallpaperId(data.wallpaperId)
+          ? data.wallpaperId
+          : 'default';
+        setDesktopShortcuts(cleanShortcuts);
+        setDesktopWallpaperId(cleanWallpaper);
+        setDesktopUnsaved(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        captureFirestoreError(err, OperationType.GET, `desktop/${user.uid}`);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, bumpTelemetry, captureFirestoreError]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -1953,6 +2110,77 @@ export default function App() {
     }
   };
 
+  const handleSaveDesktopWorkspace = useCallback(
+    async (
+      overrideShortcuts?: DesktopShortcutItem[],
+      overrideWallpaperId?: DesktopWallpaperId
+    ) => {
+      const cleanShortcuts = sanitizeDesktopShortcutList(overrideShortcuts ?? desktopShortcuts);
+      const cleanWallpaper =
+        overrideWallpaperId && isValidWallpaperId(overrideWallpaperId)
+          ? overrideWallpaperId
+          : desktopWallpaperId;
+
+      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper);
+
+      if (!user || !user.emailVerified) {
+        setDesktopUnsaved(false);
+        return;
+      }
+
+      setDesktopSaving(true);
+      const payload = {
+        uid: user.uid,
+        shortcuts: cleanShortcuts,
+        wallpaperId: cleanWallpaper,
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await setDoc(doc(db, 'desktop', user.uid), payload);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
+        setDesktopUnsaved(false);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `desktop/${user.uid}`);
+      } finally {
+        setDesktopSaving(false);
+      }
+    },
+    [desktopShortcuts, desktopWallpaperId, user, bumpTelemetry]
+  );
+
+  const handleChangeDesktopState = useCallback(
+    (nextShortcuts: DesktopShortcutItem[], nextWallpaperId?: DesktopWallpaperId) => {
+      const cleanShortcuts = sanitizeDesktopShortcutList(nextShortcuts);
+      const cleanWallpaper =
+        nextWallpaperId && isValidWallpaperId(nextWallpaperId)
+          ? nextWallpaperId
+          : desktopWallpaperId;
+      setDesktopShortcuts(cleanShortcuts);
+      if (nextWallpaperId && isValidWallpaperId(nextWallpaperId)) {
+        setDesktopWallpaperId(cleanWallpaper);
+      }
+      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper);
+      if (user && user.emailVerified) {
+        setDesktopUnsaved(true);
+      } else {
+        setDesktopUnsaved(false);
+      }
+    },
+    [desktopWallpaperId, user]
+  );
+
+  const handleResetDesktopDefaults = useCallback(() => {
+    handleChangeDesktopState(DEFAULT_DESKTOP_SHORTCUTS, 'default');
+  }, [handleChangeDesktopState]);
+
+  useEffect(() => {
+    if (!desktopUnsaved || !user || !user.emailVerified) return;
+    const timer = window.setTimeout(() => {
+      void handleSaveDesktopWorkspace();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [desktopUnsaved, user, handleSaveDesktopWorkspace]);
+
   const handleCompleteTotpEnrollment = async (secret: string) => {
     if (!user || !totpGate) return;
     const emailLower = totpGate.email;
@@ -2134,13 +2362,6 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const scrollToSection = (ref: React.RefObject<HTMLElement | null>) => {
-    setActiveTab('sheet');
-    setTimeout(() => {
-      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 30);
-  };
-
   const handlePromoteCommitToUpdate = async (commit: GitHubCommitEntry) => {
     if (!user || !isAdmin) return;
     const matchedProj = projects.find(
@@ -2287,13 +2508,172 @@ export default function App() {
   const currentDatePt = formatIsoDatePt(currentDateKey);
   const currentDayMonthPt = currentDatePt.slice(0, 5);
 
-  const syncedTimeLabel = liveSyncedAt
-    ? new Intl.DateTimeFormat('pt-BR', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      }).format(liveSyncedAt)
-    : 'Conectando';
+  const renderDesktopAppWindow = (appId: DesktopInternalAppId): React.ReactNode => {
+    switch (appId) {
+      case 'daily':
+        return (
+          <DailyReportView
+            projects={projects}
+            updates={updates}
+            categories={visibleCategories}
+            updatePresets={resolvedUpdatePresets}
+            isAdmin={isAdmin}
+            onOpenInsertUpdate={() => {
+              requestOpenDesktopApp('sheet');
+              setShowQuickInsert(true);
+            }}
+            onOpenPdfModal={() => setPdfModalOpen(true)}
+          />
+        );
+      case 'ecosystem':
+        return (
+          <EcosystemPageView
+            pages={ecosystemPages}
+            activeShareUid={activeEcosystemShareUid}
+            sharedEditionFetchStatus={targetedEcosystemStatus}
+            resolvedSharedEdition={targetedEcosystemPage}
+            projects={projects}
+            updates={updates}
+            categories={visibleCategories}
+            isAdmin={isAdmin}
+            currentAuthorName={getAuthorDisplayName()}
+            onSelectShareUid={(uid) => setActiveEcosystemShareUid(uid)}
+            onSaveEcosystemPage={handleSaveEcosystemPage}
+            onDeleteEcosystemPage={handleDeleteEcosystemPage}
+            onNavigateToProject={(projectId) => {
+              setActiveProjectId(projectId);
+              requestOpenDesktopApp('sheet');
+            }}
+            onNavigateToSheet={() => {
+              requestOpenDesktopApp('sheet');
+            }}
+            onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
+            externalCreateTrigger={ecosystemCreateTrigger}
+          />
+        );
+      case 'commits':
+        return (
+          <GitHubCommitsMonitor
+            isAdmin={isAdmin}
+            onPromoteCommitToUpdate={handlePromoteCommitToUpdate}
+            externalRefreshTrigger={commitsRefreshTrigger}
+          />
+        );
+      case 'users':
+        return (
+          <UnifiedUsersManager
+            isAdmin={isAdmin}
+            currentActor={
+              user && isAdmin
+                ? {
+                    uid: user.uid,
+                    name: getAuthorDisplayName(),
+                    email: user.email || '',
+                  }
+                : null
+            }
+            onRecordTelemetry={bumpTelemetry}
+            onSignIn={() => void handleSignIn()}
+            externalCreateTrigger={usersCreateTrigger}
+          />
+        );
+      case 'firebase':
+        return (
+          <DatabaseManagementPanel
+            isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
+            projects={projects}
+            updates={updates}
+            jsonFiles={jsonFiles}
+            adminInvites={adminInvites}
+            usageLogs={usageLogs}
+            telemetry={telemetry}
+            browserMemory={browserMemory}
+            onRefreshMemory={() => setBrowserMemory(readBrowserMemory())}
+            onSyncUsageToFirestore={handleSyncUsageToFirestore}
+            onResetSessionTelemetry={handleResetSessionTelemetry}
+            onOpenJsonUpload={() => setJsonUploadOpen(true)}
+            onDeleteDocument={handleDeleteManagedDocument}
+            onRecordTelemetry={bumpTelemetry}
+            onImportJsonToLocalStore={handleSaveJsonFile}
+            syncingUsage={syncingUsage}
+            onSignIn={() => void handleSignIn()}
+          />
+        );
+      case 'sheet':
+      default:
+        return (
+          <SpreadsheetWindowContent
+            projects={projects}
+            updates={updates}
+            filteredUpdates={filteredUpdates}
+            visibleCategories={visibleCategories}
+            resolvedUpdatePresets={resolvedUpdatePresets}
+            categoryStats={categoryStats}
+            visibleProjectSummaryRows={visibleProjectSummaryRows}
+            dataLoading={dataLoading}
+            isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
+            userEmail={user?.email || null}
+            activeProjectId={activeProjectId}
+            onSelectProject={setActiveProjectId}
+            currentDateProjectIds={currentDateProjectIds}
+            currentDayMonthPt={currentDayMonthPt}
+            currentDatePt={currentDatePt}
+            currentDateKey={currentDateKey}
+            projectDateScope={projectDateScope}
+            onSelectProjectDateScope={(scope, userInitiated) => {
+              if (userInitiated) {
+                userSelectedProjectScopeRef.current = true;
+              }
+              setProjectDateScope(scope);
+            }}
+            mobileOptimized={mobileExtensionEnabled}
+            searchQuery={searchQuery}
+            onChangeSearchQuery={setSearchQuery}
+            categoryFilter={categoryFilter}
+            onChangeCategoryFilter={setCategoryFilter}
+            dateFilter={dateFilter}
+            onChangeDateFilter={setDateFilter}
+            availableUpdateYears={availableUpdateYears}
+            sortField={sortField}
+            sortDirection={sortDirection}
+            onToggleSort={handleToggleSort}
+            showQuickInsert={showQuickInsert}
+            onToggleQuickInsert={setShowQuickInsert}
+            onCreateUpdate={handleCreateUpdate}
+            onUpdateEntry={handleUpdateEntry}
+            onDeleteEntry={handleDeleteEntry}
+            onSaveUpdatePreset={handleSaveUpdatePreset}
+            onDeleteUpdatePreset={handleDeleteUpdatePreset}
+            onQuickCreateCategory={handleQuickCreateCategory}
+            onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
+            onEditProject={(proj) => {
+              if (isPrimaryAdmin) {
+                setProjectModalState({ open: true, project: proj });
+              }
+            }}
+            onSeedInitialData={handleSeedInitialData}
+            seeding={seeding}
+            recentlyArrivedIds={recentlyArrivedIds}
+            onResetFilters={() => {
+              setActiveProjectId('all');
+              setSearchQuery('');
+              setCategoryFilter('all');
+              setDateFilter((prev) => ({ ...prev, mode: 'all' }));
+            }}
+            onOpenDailyReport={() => requestOpenDesktopApp('daily')}
+            onOpenPdfModal={() => setPdfModalOpen(true)}
+            onExportCsv={handleExportCsv}
+            onOpenCsvModal={() => setCsvModalOpen(true)}
+            onOpenCategoryModal={() => setCategoryModalOpen(true)}
+            onOpenAdminModal={() => setAdminModalOpen(true)}
+            onOpenSettingsModal={() => setSettingsModalOpen(true)}
+            onSignOut={() => void handleSignOut()}
+          />
+        );
+    }
+  };
 
   if (!trackingProtection.allowed) {
     return (
@@ -2369,982 +2749,158 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col overflow-x-hidden">
-      {/* Global Admin Announcement Bar (if enabled in site_settings) */}
-      {siteSettings?.announcementEnabled && siteSettings.announcementText && (
-        <div className="bg-emerald-900 text-emerald-50 text-xs px-3 sm:px-6 py-2 text-center border-b border-emerald-800">
-          <span>{siteSettings.announcementText}</span>
+    <div className="h-dvh w-screen overflow-hidden relative bg-slate-950 text-slate-900">
+      {authMessage && (
+        <div
+          role="alert"
+          className="fixed top-3 right-3 z-[120] max-w-sm bg-rose-950/95 border border-rose-500/50 text-rose-100 rounded-lg px-4 py-2.5 text-xs shadow-2xl flex items-center justify-between gap-3"
+        >
+          <span>{authMessage}</span>
+          <button
+            type="button"
+            onClick={() => setAuthMessage(null)}
+            className="text-rose-300 hover:text-white font-semibold cursor-pointer"
+          >
+            Fechar
+          </button>
         </div>
       )}
 
-      {/* 3-Zone Top Bar Contract */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1380px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
-          {/* Zone 1: Single text element wordmark */}
-          <a
-            href="#planilha"
-            onClick={(e) => {
-              e.preventDefault();
-              scrollToSection(sheetSectionRef);
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display"
-          >
-            Central de Updates
-          </a>
-
-          {/* Zone 2: Concise single-line nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <button
-              type="button"
-              onClick={() => scrollToSection(sheetSectionRef)}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'sheet' ? 'text-slate-900 font-semibold' : ''
-              }`}
-            >
-              Planilha
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection(projectsSectionRef)}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Projetos
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('ecosystem')}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'ecosystem' ? 'text-emerald-800 font-semibold' : ''
-              }`}
-            >
-              Ecossistema
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('commits')}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'commits' ? 'text-emerald-800 font-semibold' : ''
-              }`}
-            >
-              Commits
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('users')}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'users' ? 'text-emerald-800 font-semibold' : ''
-              }`}
-            >
-              Usuários
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('firebase')}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'firebase' ? 'text-emerald-800 font-semibold' : ''
-              }`}
-            >
-              Banco &amp; JSON
-            </button>
-          </nav>
-
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center shrink-0">
-            {activeTab === 'commits' ? (
-              <button
-                type="button"
-                onClick={() => setCommitsRefreshTrigger((c) => c + 1)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span>Atualizar Commits</span>
-              </button>
-            ) : isAdmin ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeTab === 'firebase') {
-                    setJsonUploadOpen(true);
-                  } else if (activeTab === 'users') {
-                    setUsersCreateTrigger((c) => c + 1);
-                  } else if (activeTab === 'ecosystem') {
-                    setEcosystemCreateTrigger((c) => c + 1);
-                  } else if (activeTab === 'daily') {
-                    setActiveTab('sheet');
-                    setShowQuickInsert(true);
-                  } else {
-                    setShowQuickInsert((prev) => !prev);
-                    scrollToSection(sheetSectionRef);
-                  }
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>
-                  {activeTab === 'firebase'
-                    ? 'Novo JSON'
-                    : activeTab === 'users'
-                    ? 'Novo Usuário'
-                    : activeTab === 'ecosystem'
-                    ? 'Nova Edição UID'
-                    : 'Novo Update'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={authLoading}
-                onClick={() => void handleSignIn()}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {authLoading ? 'Conectando...' : 'Entrar como Admin'}
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Container */}
-      <main className="flex-1 max-w-[1380px] w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {siteSettings?.readOnlyNoticeMode && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg px-3.5 py-2 text-xs text-blue-950 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-            <span>
-              Modo de auditoria e acompanhamento institucional ativo · Registros publicados são
-              somente leitura para visitantes.
-            </span>
-          </div>
-        )}
-        {/* Intro & Workspace Mode Switcher */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-              {activeTab === 'sheet'
-                ? 'Planilha de Atualizações em Tempo Real'
-                : activeTab === 'daily'
-                ? 'Relatório Diário de Atualizações'
-                : activeTab === 'ecosystem'
-                ? 'Ecossistema WazzimaGiygg'
-                : activeTab === 'commits'
-                ? 'Commits em Tempo Real · WazzimaGiygg'
-                : activeTab === 'users'
-                ? 'Gestão Unificada de Usuários · Ecossistema Wiki'
-                : `Gestão de Espaço, Uso e JSON · ${FIREBASE_META.projectId}`}
-            </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {activeTab === 'sheet'
-                ? 'Acompanhe novos IDs de updates e alterações por projeto conforme são registradas no Firebase pelos administradores.'
-                : activeTab === 'daily'
-                ? 'Consulte dia a dia as atualizações completas com textos longos formatados e exporte a edição diária em PDF.'
-                : activeTab === 'ecosystem'
-                ? 'Explore a arquitetura, os repositórios, as diretrizes de privacidade e publique edições compartilháveis por link UID.'
-                : activeTab === 'commits'
-                ? 'Monitore commits enviados em tempo real para todos os repositórios públicos de WazzimaGiygg no GitHub, inspecione arquivos alterados e promova registros para a planilha.'
-                : activeTab === 'users'
-                ? 'Centralize usuários, cargos, grupos burocráticos e bloqueios dos bancos Firebase de Wiki-alternative, Wiki-WazzimaGiygg-World e NotMediaWiki-Beta-.'
-                : 'Monitore espaço ocupado por coleção, memória ativa, leituras, gravações e todos os documentos JSON armazenados no Firestore.'}
-            </p>
-          </div>
-
-          <div className="flex flex-col sm:items-end gap-2 max-w-full">
-            {/* Clean Segmented Workspace Switcher (Mobile & Desktop quick switch) */}
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-end max-w-full">
-              <button
-                type="button"
-                onClick={() => setActiveTab('sheet')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'sheet'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Table2 className="w-3.5 h-3.5" />
-                Planilha
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('daily')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'daily'
-                    ? 'bg-white text-emerald-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <BookOpenText className="w-3.5 h-3.5" />
-                Relatório Diário
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('ecosystem')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'ecosystem'
-                    ? 'bg-white text-emerald-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5" />
-                Ecossistema
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('commits')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'commits'
-                    ? 'bg-white text-emerald-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <GitCommitHorizontal className="w-3.5 h-3.5" />
-                Commits GitHub
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('users')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'users'
-                    ? 'bg-white text-emerald-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                Usuários (3 Wikis)
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('firebase')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activeTab === 'firebase'
-                    ? 'bg-white text-emerald-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Database className="w-3.5 h-3.5" />
-                Banco &amp; JSON
-              </button>
-            </div>
-
-            {isAdmin && activeTab !== 'sheet' && (
-              <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
-                <button
-                  type="button"
-                  onClick={() => setCategoryModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  Categorias
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdminModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Admins
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                  Extensões &amp; Config
-                </button>
-              </div>
-            )}
-
-            {/* Clean Unboxed Metadata */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-              <span className="text-slate-700 font-sans font-medium">Sincronizado em tempo real</span>
-              <span aria-hidden="true">·</span>
-              <span>{projects.length} projeto(s)</span>
-              <span aria-hidden="true">·</span>
-              <span>{updates.length} update(s)</span>
-              <span aria-hidden="true">·</span>
-              <span>{jsonFiles.length} JSON(s)</span>
-              <span aria-hidden="true">·</span>
-              <span>Leitura {syncedTimeLabel}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Signed-in Status & Non-Admin Notice */}
-        {authMessage && (
-          <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 text-xs text-red-800">
-            {authMessage}
-          </div>
-        )}
-
-        {user && !isAdmin && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
-            <span>
-              Sessão conectada como <strong className="font-semibold">{user.email}</strong> (somente leitura — apenas administradores autorizados podem inserir dados).
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="inline-flex items-center gap-1.5 px-3 py-1 font-medium text-amber-950 bg-white border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Sair
-            </button>
-          </div>
-        )}
-
-        {activeTab === 'daily' ? (
-          <DailyReportView
-            projects={projects}
-            updates={updates}
-            categories={visibleCategories}
-            updatePresets={resolvedUpdatePresets}
-            isAdmin={isAdmin}
-            onOpenInsertUpdate={() => {
-              setActiveTab('sheet');
-              setShowQuickInsert(true);
-            }}
-            onOpenPdfModal={() => setPdfModalOpen(true)}
-          />
-        ) : activeTab === 'ecosystem' ? (
-          <EcosystemPageView
-            pages={ecosystemPages}
-            activeShareUid={activeEcosystemShareUid}
-            sharedEditionFetchStatus={targetedEcosystemStatus}
-            resolvedSharedEdition={targetedEcosystemPage}
-            projects={projects}
-            updates={updates}
-            categories={visibleCategories}
-            isAdmin={isAdmin}
-            currentAuthorName={getAuthorDisplayName()}
-            onSelectShareUid={(uid) => setActiveEcosystemShareUid(uid)}
-            onSaveEcosystemPage={handleSaveEcosystemPage}
-            onDeleteEcosystemPage={handleDeleteEcosystemPage}
-            onNavigateToProject={(projectId) => {
-              setActiveProjectId(projectId);
-              setActiveTab('sheet');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onNavigateToSheet={() => {
-              setActiveTab('sheet');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
-            externalCreateTrigger={ecosystemCreateTrigger}
-          />
-        ) : activeTab === 'commits' ? (
-          <GitHubCommitsMonitor
-            isAdmin={isAdmin}
-            onPromoteCommitToUpdate={handlePromoteCommitToUpdate}
-            externalRefreshTrigger={commitsRefreshTrigger}
-          />
-        ) : activeTab === 'users' ? (
-          <UnifiedUsersManager
-            isAdmin={isAdmin}
-            currentActor={
-              user && isAdmin
-                ? {
-                    uid: user.uid,
-                    name: getAuthorDisplayName(),
-                    email: user.email || '',
-                  }
-                : null
-            }
-            onRecordTelemetry={bumpTelemetry}
-            onSignIn={() => void handleSignIn()}
-            externalCreateTrigger={usersCreateTrigger}
-          />
-        ) : activeTab === 'firebase' ? (
-          <DatabaseManagementPanel
-            isAdmin={isAdmin}
-            isPrimaryAdmin={isPrimaryAdmin}
-            projects={projects}
-            updates={updates}
-            jsonFiles={jsonFiles}
-            adminInvites={adminInvites}
-            usageLogs={usageLogs}
-            telemetry={telemetry}
-            browserMemory={browserMemory}
-            onRefreshMemory={() => setBrowserMemory(readBrowserMemory())}
-            onSyncUsageToFirestore={handleSyncUsageToFirestore}
-            onResetSessionTelemetry={handleResetSessionTelemetry}
-            onOpenJsonUpload={() => setJsonUploadOpen(true)}
-            onDeleteDocument={handleDeleteManagedDocument}
-            onRecordTelemetry={bumpTelemetry}
-            onImportJsonToLocalStore={handleSaveJsonFile}
-            syncingUsage={syncingUsage}
-            onSignIn={() => void handleSignIn()}
-          />
-        ) : (
-          <>
-            {/* Spreadsheet Section */}
-            <section ref={sheetSectionRef} id="planilha" className="space-y-5">
-              {/* Workspace Toolbar */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-                <div className="flex flex-1 flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[160px] w-full sm:w-auto max-w-md">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filtrar por ID Update, descrição ou projeto..."
-                      className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </div>
-
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    aria-label="Filtrar por categoria"
-                    className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  >
-                    <option value="all">Todas as categorias ({updates.length})</option>
-                    {visibleCategories.map((cat) => (
-                      <option key={cat.slug} value={cat.name}>
-                        {cat.name} ({categoryStats.counts.get(cat.name.trim().toLowerCase()) || 0})
-                      </option>
-                    ))}
-                  </select>
-
-                  <DatePeriodFilterBar
-                    value={dateFilter}
-                    onChange={setDateFilter}
-                    availableYears={availableUpdateYears}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('daily')}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <BookOpenText className="w-3.5 h-3.5 text-emerald-700" />
-                    Relatório Diário
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPdfModalOpen(true)}
-                    disabled={updates.length === 0}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    Exportar PDF
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    disabled={filteredUpdates.length === 0}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Exportar CSV
-                  </button>
-
-                  {isAdmin && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setCsvModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <FileUp className="w-3.5 h-3.5" />
-                        Importar CSV
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setProjectModalState({ open: true, project: null })}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Nova Aba
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCategoryModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Tag className="w-3.5 h-3.5" />
-                        Categorias
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAdminModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        Admins
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSettingsModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Settings className="w-3.5 h-3.5" />
-                        Extensões &amp; Config
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSignOut()}
-                        title={`Conectado como ${user?.email || ''}`}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        Sair
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Interactive Site Categories Bar */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setCategoryFilter('all')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    categoryFilter === 'all'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>Todas</span>
-                  <span className="font-mono tabular-nums text-[11px] opacity-80">
-                    {updates.length}
-                  </span>
-                </button>
-                {visibleCategories.map((cat) => {
-                  const theme = getColorTheme(cat.color);
-                  const count = categoryStats.counts.get(cat.name.trim().toLowerCase()) || 0;
-                  const active = categoryFilter === cat.name;
-                  return (
-                    <button
-                      key={`bar-${cat.slug}`}
-                      type="button"
-                      onClick={() => setCategoryFilter(active ? 'all' : cat.name)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        active
-                          ? theme.activeButtonClass
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full ${active ? 'bg-white' : theme.dotClass}`}
-                      />
-                      <span>{cat.name}</span>
-                      <span className="font-mono tabular-nums text-[11px] opacity-80">
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Main Spreadsheet Component */}
-              <SpreadsheetGrid
-                projects={projects}
-                updates={filteredUpdates}
-                categories={visibleCategories}
-                updatePresets={resolvedUpdatePresets}
-                loading={dataLoading}
-                isAdmin={isAdmin}
-                isPrimaryAdmin={isPrimaryAdmin}
-                activeProjectId={activeProjectId}
-                onSelectProject={setActiveProjectId}
-                currentDateProjectIds={currentDateProjectIds}
-                currentDateLabel={currentDayMonthPt}
-                mobileOptimized={mobileExtensionEnabled}
-                searchQuery={searchQuery}
-                categoryFilter={categoryFilter}
-                hasDateFilter={isDateFilterActive(dateFilter)}
-                sortField={sortField}
-                sortDirection={sortDirection}
-                onToggleSort={handleToggleSort}
-                showQuickInsert={showQuickInsert}
-                onToggleQuickInsert={setShowQuickInsert}
-                onCreateUpdate={handleCreateUpdate}
-                onUpdateEntry={handleUpdateEntry}
-                onDeleteEntry={handleDeleteEntry}
-                onSaveUpdatePreset={handleSaveUpdatePreset}
-                onDeleteUpdatePreset={handleDeleteUpdatePreset}
-                onQuickCreateCategory={handleQuickCreateCategory}
-                onOpenNewProject={() => setProjectModalState({ open: true, project: null })}
-                onEditProject={(proj) => {
-                  if (isPrimaryAdmin) {
-                    setProjectModalState({ open: true, project: proj });
-                  }
-                }}
-                onSeedInitialData={handleSeedInitialData}
-                seeding={seeding}
-                recentlyArrivedIds={recentlyArrivedIds}
-                onResetFilters={() => {
-                  setActiveProjectId('all');
-                  setSearchQuery('');
-                  setCategoryFilter('all');
-                  setDateFilter((prev) => ({ ...prev, mode: 'all' }));
-                }}
-              />
-            </section>
-
-            {/* Projects Directory Summary */}
-            <section ref={projectsSectionRef} id="projetos" className="space-y-4 pt-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold text-slate-900">Abas e Projetos Registrados</h2>
-                  <p className="text-xs text-slate-500 font-sans">
-                    {projectDateScope === 'today'
-                      ? `Auto-exibindo projetos da data atual (${currentDatePt}) · `
-                      : projectDateScope === 'month'
-                      ? `Exibindo projetos do mês atual (${currentDatePt.slice(3)}) · `
-                      : projectDateScope === 'year'
-                      ? `Exibindo projetos de ${currentDateKey.slice(0, 4)} · `
-                      : 'Exibindo todos os projetos registrados · '}
-                    <span className="font-mono tabular-nums text-slate-700">
-                      {visibleProjectSummaryRows.length} de {projects.length} projeto(s)
-                    </span>
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    role="group"
-                    aria-label="Período de exibição dos projetos"
-                    className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg max-w-full overflow-x-auto"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userSelectedProjectScopeRef.current = true;
-                        setProjectDateScope('today');
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                        projectDateScope === 'today'
-                          ? 'bg-white text-emerald-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Hoje ({currentDayMonthPt})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userSelectedProjectScopeRef.current = true;
-                        setProjectDateScope('month');
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                        projectDateScope === 'month'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Este Mês
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userSelectedProjectScopeRef.current = true;
-                        setProjectDateScope('year');
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                        projectDateScope === 'year'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {currentDateKey.slice(0, 4)}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userSelectedProjectScopeRef.current = true;
-                        setProjectDateScope('all');
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
-                        projectDateScope === 'all'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Todos ({projects.length})
-                    </button>
-                  </div>
-
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setProjectModalState({ open: true, project: null })}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Adicionar Projeto
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {projects.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
-                  Nenhuma aba de projeto cadastrada ainda.
-                </div>
-              ) : visibleProjectSummaryRows.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-                  <span>
-                    Nenhum projeto criado ou atualizado em{' '}
-                    <span className="font-mono font-medium text-slate-800">
-                      {projectDateScope === 'today'
-                        ? currentDatePt
-                        : projectDateScope === 'month'
-                        ? currentDatePt.slice(3)
-                        : currentDateKey.slice(0, 4)}
-                    </span>
-                    .
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {projectDateScope === 'today' && (
-                      <button
-                        type="button"
-                        onClick={() => setProjectDateScope('month')}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                      >
-                        Ver mês atual
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setProjectDateScope('all')}
-                      className="px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
-                    >
-                      Mostrar todos ({projects.length})
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {visibleProjectSummaryRows.map(
-                    ({ project, count, latestCode, latestDesc, lastActivityDate }) => {
-                      const isSelected = activeProjectId === project.id;
-                      return (
-                        <button
-                          key={project.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveProjectId(isSelected ? 'all' : project.id);
-                            scrollToSection(sheetSectionRef);
-                          }}
-                          className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer space-y-2 ${
-                            isSelected
-                              ? 'border-emerald-600 ring-1 ring-emerald-600'
-                              : 'border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                            <span className="font-semibold text-emerald-800">{project.prefix}</span>
-                            <span>
-                              {count} update(s) · {formatDateShortPt(lastActivityDate)}
-                            </span>
-                          </div>
-                          <h3 className="text-sm font-semibold text-slate-900 truncate">
-                            {project.name}
-                          </h3>
-                          <p className="text-xs text-slate-600 line-clamp-2">{latestDesc}</p>
-                          <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                            <span>Último ID:</span>
-                            <span className="font-mono font-medium text-slate-800">
-                              {latestCode}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    }
-                  )}
-                </div>
-              )}
-            </section>
-
-            {/* Site Categories Directory Section */}
-            <section id="categorias" className="space-y-4 pt-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold text-slate-900">Categorias do Portal</h2>
-                  <p className="text-xs text-slate-500">
-                    Navegue pelas atualizações organizadas por categoria e acompanhe os registros mais recentes.
-                  </p>
-                </div>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setCategoryModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer self-start sm:self-auto"
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                    Gerenciar Categorias
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {visibleCategories.map((cat) => {
-                  const theme = getColorTheme(cat.color);
-                  const key = cat.name.trim().toLowerCase();
-                  const count = categoryStats.counts.get(key) || 0;
-                  const latest = categoryStats.latestByCategory.get(key);
-                  const active = categoryFilter === cat.name;
-
-                  return (
-                    <button
-                      key={`dir-${cat.slug}`}
-                      type="button"
-                      onClick={() => {
-                        setCategoryFilter(active ? 'all' : cat.name);
-                        scrollToSection(sheetSectionRef);
-                      }}
-                      className={`text-left bg-white border rounded-xl p-3.5 transition-colors cursor-pointer space-y-2 ${
-                        active
-                          ? 'border-emerald-600 ring-1 ring-emerald-600'
-                          : 'border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border rounded ${theme.badgeClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${theme.dotClass}`} />
-                          {cat.name}
-                        </span>
-                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
-                          {count}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 line-clamp-2">
-                        {cat.description || 'Registros classificados nesta categoria.'}
-                      </p>
-                      <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                        <span>Último:</span>
-                        <span className="font-mono font-medium text-slate-800 truncate max-w-[120px]">
-                          {latest?.updateCode || '—'}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          </>
-        )}
-      </main>
-
-      {/* WikiWazzimaGiygg Institutional & Anti-Tracking Footer */}
-      <WikiFooter
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
-        firebaseProjectId={FIREBASE_META.projectId}
-        userEmail={user?.email || null}
+      <DesktopWorkspaceView
+        shortcuts={desktopShortcuts}
+        wallpaperId={desktopWallpaperId}
+        hasUnsavedChanges={desktopUnsaved}
+        saving={desktopSaving}
+        isAuthenticated={Boolean(user && user.emailVerified)}
         isAdmin={isAdmin}
+        userDisplayName={getAuthorDisplayName()}
+        userEmail={user?.email || null}
+        userPhotoUrl={user?.photoURL || null}
+        projects={projects}
+        updates={updates}
+        initialLaunchApp={initialLaunchApp}
+        openAppSignal={openAppSignal}
+        announcementText={
+          siteSettings?.announcementEnabled && siteSettings.announcementText
+            ? siteSettings.announcementText
+            : null
+        }
+        readOnlyNoticeMode={Boolean(siteSettings?.readOnlyNoticeMode)}
+        renderAppWindow={renderDesktopAppWindow}
+        onActiveInternalAppChange={setFocusedInternalApp}
+        onChangeDesktopState={handleChangeDesktopState}
+        onForceSave={() => handleSaveDesktopWorkspace()}
+        onResetDefaults={handleResetDesktopDefaults}
+        onOpenPdfModal={() => setPdfModalOpen(true)}
+        onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
+        onOpenQuickInsert={() => setShowQuickInsert(true)}
+        onOpenCategoryModal={() => setCategoryModalOpen(true)}
+        onOpenAdminModal={() => setAdminModalOpen(true)}
+        onOpenSettingsModal={() => setSettingsModalOpen(true)}
         onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
       />
 
-      {/* Admin Modals */}
-      {isAdmin && projectModalState.open && (
-        <ProjectModal
-          project={projectModalState.project}
-          existingProjects={projects}
-          categories={visibleCategories}
-          updatePresets={resolvedUpdatePresets}
-          isPrimaryAdmin={isPrimaryAdmin}
-          nextSortOrder={projects.length}
-          onClose={() => setProjectModalState({ open: false, project: null })}
-          onSave={handleSaveProject}
-        />
-      )}
+      {/* Global Modals (Always layered above Desktop windows) */}
+      <div className="relative z-[100]">
+        {isAdmin && projectModalState.open && (
+          <ProjectModal
+            project={projectModalState.project}
+            existingProjects={projects}
+            categories={visibleCategories}
+            updatePresets={resolvedUpdatePresets}
+            isPrimaryAdmin={isPrimaryAdmin}
+            nextSortOrder={projects.length}
+            onClose={() => setProjectModalState({ open: false, project: null })}
+            onSave={handleSaveProject}
+          />
+        )}
 
-      {isAdmin && csvModalOpen && (
-        <CsvImportModal
-          onClose={() => setCsvModalOpen(false)}
-          onImportRows={handleImportCsvRows}
-        />
-      )}
+        {isAdmin && csvModalOpen && (
+          <CsvImportModal
+            onClose={() => setCsvModalOpen(false)}
+            onImportRows={handleImportCsvRows}
+          />
+        )}
 
-      {isAdmin && adminModalOpen && (
-        <AdminManagerModal
-          bootstrappedEmail={BOOTSTRAPPED_ADMIN_EMAIL}
-          invites={adminInvites}
-          totpStatuses={totpStatuses}
-          onClose={() => setAdminModalOpen(false)}
-          onAddAdmin={handleAddAdmin}
-          onRemoveAdmin={handleRemoveAdmin}
-          onResetAdminTotp={handleResetAdminTotp}
-        />
-      )}
+        {isAdmin && adminModalOpen && (
+          <AdminManagerModal
+            bootstrappedEmail={BOOTSTRAPPED_ADMIN_EMAIL}
+            invites={adminInvites}
+            totpStatuses={totpStatuses}
+            onClose={() => setAdminModalOpen(false)}
+            onAddAdmin={handleAddAdmin}
+            onRemoveAdmin={handleRemoveAdmin}
+            onResetAdminTotp={handleResetAdminTotp}
+          />
+        )}
 
-      {isAdmin && settingsModalOpen && (
-        <AdminSettingsModal
-          isPrimaryAdmin={isPrimaryAdmin}
-          extensions={siteExtensions}
-          extensionsLoaded={extensionsGateStatus === 'ready'}
-          siteSettings={siteSettings}
-          onToggleExtension={handleToggleExtension}
-          onSelectSiteTheme={handleSelectSiteTheme}
-          onSaveSiteSettings={handleSaveSiteSettings}
-          onClose={() => setSettingsModalOpen(false)}
-        />
-      )}
+        {isAdmin && settingsModalOpen && (
+          <AdminSettingsModal
+            isPrimaryAdmin={isPrimaryAdmin}
+            extensions={siteExtensions}
+            extensionsLoaded={extensionsGateStatus === 'ready'}
+            siteSettings={siteSettings}
+            onToggleExtension={handleToggleExtension}
+            onSelectSiteTheme={handleSelectSiteTheme}
+            onSaveSiteSettings={handleSaveSiteSettings}
+            onClose={() => setSettingsModalOpen(false)}
+          />
+        )}
 
-      {isAdmin && jsonUploadOpen && (
-        <JsonUploadModal
-          onClose={() => setJsonUploadOpen(false)}
-          onSaveJsonFile={handleSaveJsonFile}
-        />
-      )}
+        {isAdmin && jsonUploadOpen && (
+          <JsonUploadModal
+            onClose={() => setJsonUploadOpen(false)}
+            onSaveJsonFile={handleSaveJsonFile}
+          />
+        )}
 
-      {isAdmin && categoryModalOpen && (
-        <CategoryManagerModal
-          categories={resolvedCategories}
-          updates={updates}
-          onSaveCategory={handleSaveCategory}
-          onDeleteCategory={handleDeleteCategory}
-          onSeedDefaults={handleSeedDefaultCategories}
-          onClose={() => setCategoryModalOpen(false)}
-        />
-      )}
+        {isAdmin && categoryModalOpen && (
+          <CategoryManagerModal
+            categories={resolvedCategories}
+            updates={updates}
+            onSaveCategory={handleSaveCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onSeedDefaults={handleSeedDefaultCategories}
+            onClose={() => setCategoryModalOpen(false)}
+          />
+        )}
 
-      {pdfModalOpen && (
-        <PdfExportModal
-          projects={projects}
-          updates={updates}
-          availableCategories={resolvedCategories}
-          availableUpdatePresets={resolvedUpdatePresets}
-          defaultProjectId={activeProjectId}
-          defaultCategoryFilter={categoryFilter}
-          defaultDateFilter={dateFilter}
-          isAdmin={isAdmin}
-          userUid={user?.uid || null}
-          onQuickCreateCategory={handleQuickCreateCategory}
-          onRecordTelemetry={bumpTelemetry}
-          onClose={() => setPdfModalOpen(false)}
-        />
-      )}
+        {pdfModalOpen && (
+          <PdfExportModal
+            projects={projects}
+            updates={updates}
+            availableCategories={resolvedCategories}
+            availableUpdatePresets={resolvedUpdatePresets}
+            defaultProjectId={activeProjectId}
+            defaultCategoryFilter={categoryFilter}
+            defaultDateFilter={dateFilter}
+            isAdmin={isAdmin}
+            userUid={user?.uid || null}
+            onQuickCreateCategory={handleQuickCreateCategory}
+            onRecordTelemetry={bumpTelemetry}
+            onClose={() => setPdfModalOpen(false)}
+          />
+        )}
 
-      {privacyModalState.open && (
-        <PrivacyShieldModal
-          initialTab={privacyModalState.tab}
-          onClose={() => setPrivacyModalState((prev) => ({ ...prev, open: false }))}
-        />
-      )}
+        {privacyModalState.open && (
+          <PrivacyShieldModal
+            initialTab={privacyModalState.tab}
+            onClose={() => setPrivacyModalState((prev) => ({ ...prev, open: false }))}
+          />
+        )}
 
-      {user && totpGate && (
-        <TotpAuthModal
-          mode={totpGate.mode}
-          email={totpGate.email}
-          existingSecret={totpGate.secret}
-          onCompleteEnrollment={handleCompleteTotpEnrollment}
-          onCompleteVerification={handleCompleteTotpVerification}
-          onSignOut={handleSignOut}
-        />
-      )}
+        {user && totpGate && (
+          <TotpAuthModal
+            mode={totpGate.mode}
+            email={totpGate.email}
+            existingSecret={totpGate.secret}
+            onCompleteEnrollment={handleCompleteTotpEnrollment}
+            onCompleteVerification={handleCompleteTotpVerification}
+            onSignOut={handleSignOut}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -911,6 +911,36 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DesktopWorkspace": {
+      "title": "DesktopWorkspace",
+      "description": "Per-user 16x16 desktop icon grid and wallpaper state synchronized from WazzimaGiygg Desktop mode.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated user UID owning this desktop configuration.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shortcuts": {
+          "type": "array",
+          "description": "Shortcuts placed on the 16x16 interactive desktop grid.",
+          "maxItems": 64
+        },
+        "wallpaperId": {
+          "type": "string",
+          "description": "Selected desktop wallpaper theme.",
+          "enum": ["default", "midnight", "slate", "emerald"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["uid", "shortcuts", "wallpaperId", "updatedAt"]
     }
   },
   "firestore": {
@@ -969,6 +999,10 @@
     "/ecosystem_pages/{shareId}": {
       "schema": { "$ref": "#/entities/EcosystemPage" },
       "description": "UID-shareable WazzimaGiygg Ecosystem showcase pages. Publicly readable when published == true; managed by verified admins."
+    },
+    "/desktop/{userId}": {
+      "schema": { "$ref": "#/entities/DesktopWorkspace" },
+      "description": "Personal 16x16 desktop icon grid and wallpaper configuration isolated to the authenticated owner UID."
     }
   }
 }
