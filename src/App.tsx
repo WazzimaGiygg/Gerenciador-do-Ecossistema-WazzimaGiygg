@@ -224,6 +224,7 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'users' ||
       tabParam === 'firebase' ||
       tabParam === 'files' ||
+      tabParam === 'repos' ||
       tabParam === 'minesweeper'
     ) {
       return { initialLaunchApp: tabParam, shareUid: null };
@@ -2808,6 +2809,23 @@ export default function App() {
             jsonFiles={jsonFiles}
             adminInvites={adminInvites}
             usageLogs={usageLogs}
+            initialLocation="root"
+            onOpenJsonUpload={() => setJsonUploadOpen(true)}
+            onDeleteDocument={handleDeleteManagedDocument}
+            onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
+          />
+        );
+      case 'repos':
+        return (
+          <FileExplorerWindowContent
+            isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
+            projects={projects}
+            updates={updates}
+            jsonFiles={jsonFiles}
+            adminInvites={adminInvites}
+            usageLogs={usageLogs}
+            initialLocation="network"
             onOpenJsonUpload={() => setJsonUploadOpen(true)}
             onDeleteDocument={handleDeleteManagedDocument}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}

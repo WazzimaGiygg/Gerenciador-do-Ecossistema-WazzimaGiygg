@@ -56,6 +56,54 @@ export interface GitHubCommitDetail {
   files: GitHubCommitFileDiff[];
 }
 
+export type RepoFileClassification =
+  | 'folder'
+  | 'text'
+  | 'code'
+  | 'image'
+  | 'document'
+  | 'binary';
+
+export interface GitHubFileClassificationInfo {
+  classification: RepoFileClassification;
+  typeLabel: string;
+  shortBadge: string;
+  extension: string;
+  isTextPreviewable: boolean;
+  isImagePreviewable: boolean;
+}
+
+export interface GitHubTreeEntry {
+  path: string;
+  name: string;
+  parentPath: string;
+  type: 'blob' | 'tree';
+  sizeBytes: number;
+  sha: string;
+  classification: GitHubFileClassificationInfo;
+}
+
+export interface GitHubRepoTreeResult {
+  repoName: string;
+  branch: string;
+  sha: string;
+  entries: GitHubTreeEntry[];
+  truncated: boolean;
+  fetchedAt: number;
+}
+
+export interface GitHubRepoFileContentResult {
+  repoName: string;
+  branch: string;
+  path: string;
+  sizeBytes: number;
+  encoding: string;
+  isBinary: boolean;
+  textContent: string | null;
+  rawUrl: string;
+  htmlUrl: string;
+}
+
 export interface GitHubRateLimitInfo {
   coreRemaining: number | null;
   coreLimit: number | null;
@@ -72,6 +120,213 @@ const GITHUB_HEADERS: HeadersInit = {
 };
 
 const commitDetailCache = new Map<string, GitHubCommitDetail>();
+const repoTreeCache = new Map<string, GitHubRepoTreeResult>();
+const repoFileContentCache = new Map<string, GitHubRepoFileContentResult>();
+
+const TEXT_EXTENSIONS = new Set([
+  'txt',
+  'md',
+  'markdown',
+  'mdx',
+  'json',
+  'jsonc',
+  'json5',
+  'geojson',
+  'csv',
+  'tsv',
+  'log',
+  'xml',
+  'yml',
+  'yaml',
+  'toml',
+  'ini',
+  'env',
+  'cfg',
+  'conf',
+  'properties',
+  'gitignore',
+  'gitattributes',
+  'editorconfig',
+  'npmrc',
+  'nvmrc',
+  'browserslistrc',
+  'license',
+]);
+
+const TEXT_EXACT_NAMES = new Set([
+  'readme',
+  'license',
+  'licence',
+  'changelog',
+  'contributing',
+  'authors',
+  'notice',
+  'procfile',
+  'dockerfile',
+  'makefile',
+  '.gitignore',
+  '.gitattributes',
+  '.editorconfig',
+  '.env.example',
+  '.prettierrc',
+  '.eslintrc',
+]);
+
+const CODE_EXTENSIONS = new Set([
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'html',
+  'htm',
+  'css',
+  'scss',
+  'sass',
+  'less',
+  'py',
+  'sh',
+  'bash',
+  'zsh',
+  'ps1',
+  'bat',
+  'cmd',
+  'sql',
+  'rules',
+  'rb',
+  'go',
+  'rs',
+  'php',
+  'java',
+  'kt',
+  'kts',
+  'c',
+  'cpp',
+  'cc',
+  'h',
+  'hpp',
+  'cs',
+  'swift',
+  'dart',
+  'vue',
+  'svelte',
+  'astro',
+  'graphql',
+  'gql',
+  'proto',
+]);
+
+const IMAGE_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+  'ico',
+  'bmp',
+  'avif',
+]);
+
+const DOCUMENT_EXTENSIONS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'odt',
+  'ods',
+  'rtf',
+]);
+
+export function classifyRepositoryFile(
+  fileName: string,
+  entryType: 'blob' | 'tree' = 'blob'
+): GitHubFileClassificationInfo {
+  if (entryType === 'tree') {
+    return {
+      classification: 'folder',
+      typeLabel: 'Pasta',
+      shortBadge: 'DIR',
+      extension: '',
+      isTextPreviewable: false,
+      isImagePreviewable: false,
+    };
+  }
+
+  const cleanName = (fileName || '').trim();
+  const lower = cleanName.toLowerCase();
+  const lastDot = lower.lastIndexOf('.');
+  const ext = lastDot > 0 && lastDot < lower.length - 1 ? lower.slice(lastDot + 1) : '';
+  const upperExt = ext ? ext.toUpperCase() : 'ARQ';
+
+  if (ext === 'json' || ext === 'jsonc' || ext === 'json5' || ext === 'geojson') {
+    return {
+      classification: 'text',
+      typeLabel: 'Arquivo de texto (JSON)',
+      shortBadge: 'JSON',
+      extension: ext,
+      isTextPreviewable: true,
+      isImagePreviewable: false,
+    };
+  }
+
+  if (TEXT_EXTENSIONS.has(ext) || TEXT_EXACT_NAMES.has(lower)) {
+    return {
+      classification: 'text',
+      typeLabel: ext === 'md' || ext === 'markdown' ? 'Arquivo de texto (Markdown)' : 'Arquivo de texto',
+      shortBadge: ext ? upperExt : 'TXT',
+      extension: ext || 'txt',
+      isTextPreviewable: true,
+      isImagePreviewable: false,
+    };
+  }
+
+  if (IMAGE_EXTENSIONS.has(ext)) {
+    return {
+      classification: 'image',
+      typeLabel: `Imagem (${upperExt})`,
+      shortBadge: upperExt,
+      extension: ext,
+      isTextPreviewable: ext === 'svg',
+      isImagePreviewable: true,
+    };
+  }
+
+  if (CODE_EXTENSIONS.has(ext)) {
+    return {
+      classification: 'code',
+      typeLabel: `Código-fonte (${upperExt})`,
+      shortBadge: upperExt,
+      extension: ext,
+      isTextPreviewable: true,
+      isImagePreviewable: false,
+    };
+  }
+
+  if (DOCUMENT_EXTENSIONS.has(ext)) {
+    return {
+      classification: 'document',
+      typeLabel: `Documento (${upperExt})`,
+      shortBadge: upperExt,
+      extension: ext,
+      isTextPreviewable: false,
+      isImagePreviewable: false,
+    };
+  }
+
+  return {
+    classification: 'binary',
+    typeLabel: ext ? `Arquivo (${upperExt})` : 'Arquivo',
+    shortBadge: upperExt,
+    extension: ext,
+    isTextPreviewable: false,
+    isImagePreviewable: false,
+  };
+}
 
 function parseRateLimitHeaders(
   headers: Headers,
@@ -143,6 +398,8 @@ export function saveCachedCommits(commits: GitHubCommitEntry[]): void {
 
 export function clearCachedGitHubData(): void {
   commitDetailCache.clear();
+  repoTreeCache.clear();
+  repoFileContentCache.clear();
   try {
     localStorage.removeItem(REPOS_CACHE_KEY);
     localStorage.removeItem(COMMITS_CACHE_KEY);
@@ -527,3 +784,268 @@ export function exportCommitsToCsv(commits: GitHubCommitEntry[]): string {
   );
   return [header.join(','), ...lines].join('\n');
 }
+
+export function buildGitHubRawUrl(repoName: string, branch: string, filePath: string): string {
+  const encodedPath = filePath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `https://raw.githubusercontent.com/${GITHUB_ORG_OR_USER}/${encodeURIComponent(
+    repoName
+  )}/${encodeURIComponent(branch || 'main')}/${encodedPath}`;
+}
+
+export function buildGitHubBlobUrl(repoName: string, branch: string, filePath: string): string {
+  const encodedPath = filePath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `https://github.com/${GITHUB_ORG_OR_USER}/${encodeURIComponent(
+    repoName
+  )}/blob/${encodeURIComponent(branch || 'main')}/${encodedPath}`;
+}
+
+export function getCachedRepositoryTree(
+  repoName: string,
+  branch: string
+): GitHubRepoTreeResult | null {
+  return repoTreeCache.get(`${repoName}@${branch || 'main'}`) || null;
+}
+
+export function getCachedRepositoryFileContent(
+  repoName: string,
+  filePath: string,
+  branch: string
+): GitHubRepoFileContentResult | null {
+  return repoFileContentCache.get(`${repoName}@${branch || 'main'}:${filePath}`) || null;
+}
+
+function decodeBase64ToBytes(rawBase64: string): Uint8Array {
+  const clean = (rawBase64 || '').replace(/\s+/g, '');
+  const binaryString = atob(clean);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i += 1) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function isProbablyBinaryBytes(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.length, 2048);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (bytes[i] === 0) return true;
+  }
+  return false;
+}
+
+interface RawGitHubTreeItem {
+  path: string;
+  mode?: string;
+  type: 'blob' | 'tree' | 'commit';
+  sha: string;
+  size?: number;
+}
+
+export async function fetchRepositoryTree(
+  repoName: string,
+  branch: string,
+  prevRate: GitHubRateLimitInfo,
+  forceRefresh = false
+): Promise<{ tree: GitHubRepoTreeResult; rateLimit: GitHubRateLimitInfo }> {
+  const safeBranch = (branch || 'main').trim() || 'main';
+  const cacheKey = `${repoName}@${safeBranch}`;
+  if (!forceRefresh) {
+    const cached = repoTreeCache.get(cacheKey);
+    if (cached) {
+      return { tree: cached, rateLimit: prevRate };
+    }
+  }
+
+  const url = `https://api.github.com/repos/${GITHUB_ORG_OR_USER}/${encodeURIComponent(
+    repoName
+  )}/git/trees/${encodeURIComponent(safeBranch)}?recursive=1`;
+  const res = await fetch(url, { headers: GITHUB_HEADERS });
+  const rateLimit = parseRateLimitHeaders(res.headers, 'core', prevRate);
+
+  if (res.status === 409 || res.status === 404) {
+    const emptyTree: GitHubRepoTreeResult = {
+      repoName,
+      branch: safeBranch,
+      sha: '',
+      entries: [],
+      truncated: false,
+      fetchedAt: Date.now(),
+    };
+    repoTreeCache.set(cacheKey, emptyTree);
+    return { tree: emptyTree, rateLimit };
+  }
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(
+      errBody?.message || `Erro ao carregar árvore de arquivos de ${repoName} (${res.status}).`
+    );
+  }
+
+  const raw = (await res.json()) as {
+    sha?: string;
+    truncated?: boolean;
+    tree?: RawGitHubTreeItem[];
+  };
+
+  const entryMap = new Map<string, GitHubTreeEntry>();
+
+  for (const item of raw.tree || []) {
+    if (!item.path || item.type === 'commit') continue;
+    const entryType: 'blob' | 'tree' = item.type === 'tree' ? 'tree' : 'blob';
+    const lastSlash = item.path.lastIndexOf('/');
+    const name = lastSlash === -1 ? item.path : item.path.slice(lastSlash + 1);
+    const parentPath = lastSlash === -1 ? '' : item.path.slice(0, lastSlash);
+
+    entryMap.set(item.path, {
+      path: item.path,
+      name,
+      parentPath,
+      type: entryType,
+      sizeBytes: typeof item.size === 'number' ? item.size : 0,
+      sha: item.sha || '',
+      classification: classifyRepositoryFile(name, entryType),
+    });
+
+    // Ensure every ancestor directory exists as a 'tree' node
+    if (parentPath) {
+      const parts = parentPath.split('/');
+      let acc = '';
+      for (const part of parts) {
+        const prevAcc = acc;
+        acc = acc ? `${acc}/${part}` : part;
+        if (!entryMap.has(acc)) {
+          entryMap.set(acc, {
+            path: acc,
+            name: part,
+            parentPath: prevAcc,
+            type: 'tree',
+            sizeBytes: 0,
+            sha: '',
+            classification: classifyRepositoryFile(part, 'tree'),
+          });
+        }
+      }
+    }
+  }
+
+  const result: GitHubRepoTreeResult = {
+    repoName,
+    branch: safeBranch,
+    sha: raw.sha || '',
+    entries: Array.from(entryMap.values()),
+    truncated: Boolean(raw.truncated),
+    fetchedAt: Date.now(),
+  };
+
+  repoTreeCache.set(cacheKey, result);
+  return { tree: result, rateLimit };
+}
+
+export async function fetchRepositoryFileContent(
+  repoName: string,
+  filePath: string,
+  branch: string,
+  prevRate: GitHubRateLimitInfo
+): Promise<{ file: GitHubRepoFileContentResult; rateLimit: GitHubRateLimitInfo }> {
+  const safeBranch = (branch || 'main').trim() || 'main';
+  const cacheKey = `${repoName}@${safeBranch}:${filePath}`;
+  const cached = repoFileContentCache.get(cacheKey);
+  if (cached) {
+    return { file: cached, rateLimit: prevRate };
+  }
+
+  const encodedPath = filePath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const url = `https://api.github.com/repos/${GITHUB_ORG_OR_USER}/${encodeURIComponent(
+    repoName
+  )}/contents/${encodedPath}?ref=${encodeURIComponent(safeBranch)}`;
+
+  const res = await fetch(url, { headers: GITHUB_HEADERS });
+  const rateLimit = parseRateLimitHeaders(res.headers, 'core', prevRate);
+
+  const rawUrl = buildGitHubRawUrl(repoName, safeBranch, filePath);
+  const htmlUrl = buildGitHubBlobUrl(repoName, safeBranch, filePath);
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(
+      errBody?.message || `Erro ao ler arquivo ${filePath} em ${repoName} (${res.status}).`
+    );
+  }
+
+  const data = (await res.json()) as {
+    size?: number;
+    encoding?: string;
+    content?: string;
+    download_url?: string | null;
+  };
+
+  const fileName = filePath.split('/').pop() || filePath;
+  const info = classifyRepositoryFile(fileName, 'blob');
+
+  if (data.encoding === 'base64' && typeof data.content === 'string') {
+    const bytes = decodeBase64ToBytes(data.content);
+    const binary = !info.isTextPreviewable && isProbablyBinaryBytes(bytes);
+    const textContent = binary ? null : new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    const file: GitHubRepoFileContentResult = {
+      repoName,
+      branch: safeBranch,
+      path: filePath,
+      sizeBytes: typeof data.size === 'number' ? data.size : bytes.length,
+      encoding: 'utf-8',
+      isBinary: binary,
+      textContent,
+      rawUrl,
+      htmlUrl,
+    };
+    repoFileContentCache.set(cacheKey, file);
+    return { file, rateLimit };
+  }
+
+  // Fallback for large text files (>1MB) where GitHub omits base64 content
+  if (info.isTextPreviewable && data.download_url) {
+    const rawRes = await fetch(data.download_url);
+    if (rawRes.ok) {
+      const text = await rawRes.text();
+      const file: GitHubRepoFileContentResult = {
+        repoName,
+        branch: safeBranch,
+        path: filePath,
+        sizeBytes: typeof data.size === 'number' ? data.size : text.length,
+        encoding: 'utf-8',
+        isBinary: false,
+        textContent: text,
+        rawUrl,
+        htmlUrl,
+      };
+      repoFileContentCache.set(cacheKey, file);
+      return { file, rateLimit };
+    }
+  }
+
+  const fallbackBinary: GitHubRepoFileContentResult = {
+    repoName,
+    branch: safeBranch,
+    path: filePath,
+    sizeBytes: typeof data.size === 'number' ? data.size : 0,
+    encoding: data.encoding || 'binary',
+    isBinary: true,
+    textContent: null,
+    rawUrl,
+    htmlUrl,
+  };
+  repoFileContentCache.set(cacheKey, fallbackBinary);
+  return { file: fallbackBinary, rateLimit };
+}
+

@@ -31,6 +31,7 @@ import {
   MessageSquare,
   Minimize2,
   Minus,
+  Network,
   Newspaper,
   Palette,
   Plus,
@@ -94,6 +95,7 @@ export type DesktopInternalAppId =
   | 'users'
   | 'firebase'
   | 'files'
+  | 'repos'
   | 'minesweeper';
 
 export type DesktopWindowMode =
@@ -107,6 +109,7 @@ export type DesktopWindowMode =
   | 'app-users'
   | 'app-firebase'
   | 'app-files'
+  | 'app-repos'
   | 'app-minesweeper';
 
 const INTERNAL_APP_META: Record<
@@ -144,9 +147,14 @@ const INTERNAL_APP_META: Record<
     mode: 'app-firebase',
   },
   files: {
-    title: 'Explorador de Arquivos · Pastas & Textos',
+    title: 'Explorador de Arquivos Unificado',
     iconKey: 'folder',
     mode: 'app-files',
+  },
+  repos: {
+    title: 'Ambiente de Rede · Repositórios GitHub',
+    iconKey: 'network',
+    mode: 'app-repos',
   },
   minesweeper: {
     title: 'Campo Minado',
@@ -171,6 +179,8 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'firebase';
     case 'app-files':
       return 'files';
+    case 'app-repos':
+      return 'repos';
     case 'app-minesweeper':
       return 'minesweeper';
     default:
@@ -282,6 +292,8 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
       return <FileText className={className} />;
     case 'folder':
       return <Folder className={className} />;
+    case 'network':
+      return <Network className={className} />;
     case 'bomb':
       return <Bomb className={className} />;
     case 'lock':
@@ -1862,6 +1874,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   <Folder className="w-3.5 h-3.5 shrink-0 text-amber-400" />
                   <span>Explorador de Arquivos</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openInternalAppWindow('repos')}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left font-medium cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Network className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                  <span>Ambiente de Rede (Repositórios)</span>
+                </button>
                 <div
                   className={`my-1 border-t ${
                     isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
@@ -2118,6 +2140,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 'users',
                 'firebase',
                 'files',
+                'repos',
                 'minesweeper',
               ] as DesktopInternalAppId[]
             ).map((appId) => {
@@ -3146,6 +3169,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 >
                   <option value="globe">Globo / Portal</option>
                   <option value="folder">Pasta / Explorador</option>
+                  <option value="network">Ambiente de Rede / Repositórios</option>
                   <option value="bomb">Campo Minado / Bomba</option>
                   <option value="book-open">Enciclopédia / Livro</option>
                   <option value="file-text">Arquivo de Texto</option>

@@ -80,7 +80,15 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
     url: 'internal://tab/files',
     iconKey: 'folder',
     menuTarget: 'menu_iniciar',
-    description: 'Navegador de pastas (coleções) e arquivos de texto',
+    description: 'Navegador unificado de Banco Central, pastas, textos e Ambiente de Rede',
+  },
+  {
+    id: 'internal-repos-explorer',
+    name: 'Ambiente de Rede (Repositórios)',
+    url: 'internal://tab/repos',
+    iconKey: 'network',
+    menuTarget: 'menu_iniciar',
+    description: 'Navegador de arquivos de repositórios GitHub em formato Ambiente de Rede',
   },
   {
     id: 'internal-minesweeper',
@@ -316,11 +324,19 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
   },
   {
     id: 'internal-file-explorer-tools',
-    name: 'Explorador de Arquivos',
+    name: 'Explorador de Arquivos Unificado',
     url: 'internal://tab/files',
     iconKey: 'folder',
     menuTarget: 'ferramentas',
-    description: 'Navegar em pastas e arquivos de texto como em um sistema operacional',
+    description: 'Navegar em Banco Central e Ambiente de Rede como em um sistema operacional',
+  },
+  {
+    id: 'internal-repos-tools',
+    name: 'Ambiente de Rede (Repositórios)',
+    url: 'internal://tab/repos',
+    iconKey: 'network',
+    menuTarget: 'ferramentas',
+    description: 'Classificar e explorar todos os arquivos dos repositórios GitHub',
   },
   {
     id: 'internal-minesweeper-tools',
@@ -446,6 +462,15 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
     source: 'default',
   },
   {
+    id: 'shortcut-repos-network',
+    title: 'Ambiente de Rede',
+    url: 'internal://tab/repos',
+    iconKey: 'network',
+    x: 1,
+    y: 4,
+    source: 'internal',
+  },
+  {
     id: 'shortcut-wikiworld',
     title: 'Wiki World',
     url: 'https://wikiwazzimagiygg.wazzimagiygg.com/#/wiki/P%C3%A1gina_principal',
@@ -540,6 +565,7 @@ export function parseInternalAction(
       tab === 'users' ||
       tab === 'firebase' ||
       tab === 'files' ||
+      tab === 'repos' ||
       tab === 'minesweeper'
     ) {
       return { kind: 'tab', tab };
