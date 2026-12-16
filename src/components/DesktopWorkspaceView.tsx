@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   AppWindow,
   Bell,
   BookOpen,
@@ -72,8 +73,16 @@ import {
 import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { PrivacyModalTab } from './PrivacyShieldModal';
 import { getAntiTrackingSnapshot } from '../utils/antiTracking';
+import { formatBytes, readBrowserMemory } from '../utils/firebaseTelemetry';
 import { getSiteThemeDefinition, SITE_THEME_CATALOG } from '../utils/siteExtensions';
-import { TaskManagerWindowContent } from './TaskManagerWindowContent';
+import {
+  MEMORY_WARNING_THRESHOLD_BYTES,
+  MEMORY_WARNING_THRESHOLD_MB,
+  StackOverflowAlertInfo,
+  TaskManagerWindowContent,
+  WINDOW_STACK_OVERFLOW_LIMIT,
+  WINDOW_STACK_WARN_LIMIT,
+} from './TaskManagerWindowContent';
 
 export type DesktopInternalAppId =
   | 'sheet'
@@ -429,6 +438,12 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   );
   const [unreadNotifications, setUnreadNotifications] = useState<number>(2);
   const [liveFeedSearch, setLiveFeedSearch] = useState('');
+  const [excessiveMemoryBytes, setExcessiveMemoryBytes] = useState<number | null>(null);
+  const [memoryWarningDismissed, setMemoryWarningDismissed] = useState(false);
+  const [stackErrorAlert, setStackErrorAlert] = useState<StackOverflowAlertInfo | null>(null);
+  const [stackWarningDismissedAtCount, setStackWarningDismissedAtCount] = useState<number | null>(
+    null
+  );
 
   // Modals inside Desktop
   const [customModalOpen, setCustomModalOpen] = useState(false);
@@ -465,6 +480,65 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     const timer = window.setInterval(() => setClockNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // Monitor browser memory (> 200 MB) and JS stack overflow errors
+  useEffect(() => {
+    const checkMemory = () => {
+      const mem = readBrowserMemory();
+      if (mem.supported && mem.usedJSHeapBytes !== null && mem.usedJSHeapBytes > MEMORY_WARNING_THRESHOLD_BYTES) {
+        setExcessiveMemoryBytes(mem.usedJSHeapBytes);
+      } else {
+        setExcessiveMemoryBytes(null);
+        setMemoryWarningDismissed(false);
+      }
+    };
+
+    checkMemory();
+    const timer = window.setInterval(checkMemory, 4000);
+
+    const handleRuntimeError = (event: ErrorEvent) => {
+      const msg = String(event.message || '');
+      const errObj = event.error;
+      const isStackOverflow =
+        errObj instanceof RangeError ||
+        /maximum call stack|stack overflow|too much recursion/i.test(msg);
+      if (isStackOverflow) {
+        setStackErrorAlert({
+          message: msg || 'Estouro de pilha (Maximum call stack size exceeded).',
+          detectedAt: new Date(),
+        });
+      }
+    };
+
+    const handleRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      const msg =
+        reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+      const isStackOverflow =
+        reason instanceof RangeError ||
+        /maximum call stack|stack overflow|too much recursion/i.test(msg);
+      if (isStackOverflow) {
+        setStackErrorAlert({
+          message: msg || 'Estouro de pilha assíncrono detectado.',
+          detectedAt: new Date(),
+        });
+      }
+    };
+
+    window.addEventListener('error', handleRuntimeError);
+    window.addEventListener('unhandledrejection', handleRejection);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('error', handleRuntimeError);
+      window.removeEventListener('unhandledrejection', handleRejection);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (windows.length < WINDOW_STACK_WARN_LIMIT) {
+      setStackWarningDismissedAtCount(null);
+    }
+  }, [windows.length]);
 
   // Scoped keyboard shortcuts for Desktop workspace
   useEffect(() => {
@@ -1489,6 +1563,8 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       updatesCount={updates.length}
                       projectsCount={projects.length}
                       shortcutsCount={shortcuts.length}
+                      stackErrorAlert={stackErrorAlert}
+                      onDismissStackError={() => setStackErrorAlert(null)}
                       renderWindowIcon={renderDesktopIcon}
                       onFocusWindow={bringWindowToFront}
                       onMinimizeWindow={handleMinimizeWindow}
@@ -1596,17 +1672,130 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           })}
         </div>
 
-        {/* Status Toast inside Desktop */}
-        {statusToast && (
-          <div
-            role="status"
-            className={`absolute bottom-14 right-4 z-40 px-3.5 py-2 rounded-lg text-xs font-medium text-white shadow-lg ${
-              statusToast.isError ? 'bg-rose-600' : 'bg-emerald-700'
-            }`}
-          >
-            {statusToast.text}
-          </div>
-        )}
+        {/* Desktop Alerts & Status Toasts (Memory > 200MB, Window Stack Overflow & Toasts) */}
+        <div className="absolute bottom-14 right-4 z-40 flex flex-col items-end gap-2 max-w-[calc(100%-2rem)] sm:max-w-md pointer-events-none">
+          {excessiveMemoryBytes !== null && !memoryWarningDismissed && (
+            <div
+              role="alert"
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto w-full bg-rose-950/95 border border-rose-400/60 text-rose-50 rounded-xl px-3.5 py-2.5 text-xs shadow-2xl space-y-2 backdrop-blur-sm"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-bold text-white">
+                    Uso excessivo de memória ({formatBytes(excessiveMemoryBytes)} &gt; {MEMORY_WARNING_THRESHOLD_MB} MB)
+                  </p>
+                  <p className="text-rose-200 leading-snug">
+                    O navegador ultrapassou {MEMORY_WARNING_THRESHOLD_MB} MB de heap JS. Feche janelas não utilizadas.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openTaskManagerWindow()}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-white text-rose-950 rounded hover:bg-rose-100 cursor-pointer"
+                >
+                  Gerenciar Tarefas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMemoryWarningDismissed(true)}
+                  className="px-2 py-1 text-[11px] text-rose-200 hover:text-white cursor-pointer"
+                >
+                  Dispensar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(stackErrorAlert !== null ||
+            (windows.length >= WINDOW_STACK_WARN_LIMIT &&
+              (stackWarningDismissedAtCount === null ||
+                windows.length > stackWarningDismissedAtCount))) && (
+            <div
+              role="alert"
+              onClick={(e) => e.stopPropagation()}
+              className={`pointer-events-auto w-full border rounded-xl px-3.5 py-2.5 text-xs shadow-2xl space-y-2 backdrop-blur-sm ${
+                stackErrorAlert !== null || windows.length >= WINDOW_STACK_OVERFLOW_LIMIT
+                  ? 'bg-rose-950/95 border-rose-400/60 text-rose-50'
+                  : 'bg-amber-950/95 border-amber-400/60 text-amber-50'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    stackErrorAlert !== null || windows.length >= WINDOW_STACK_OVERFLOW_LIMIT
+                      ? 'text-rose-300'
+                      : 'text-amber-300'
+                  }`}
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-bold text-white">
+                    {stackErrorAlert
+                      ? 'Estouro de pilha detectado no sistema'
+                      : windows.length >= WINDOW_STACK_OVERFLOW_LIMIT
+                      ? `Estouro de pilha de janelas (${windows.length}/${WINDOW_STACK_OVERFLOW_LIMIT})`
+                      : `Pilha elevada de janelas (${windows.length} abertas)`}
+                  </p>
+                  <p className="text-slate-200 leading-snug">
+                    {stackErrorAlert
+                      ? stackErrorAlert.message
+                      : `Muitas janelas empilhadas simultaneamente podem causar lentidão ou estouro de pilha.`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openTaskManagerWindow()}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-white text-slate-900 rounded hover:bg-slate-100 cursor-pointer"
+                >
+                  Gerenciar Tarefas
+                </button>
+                {windows.length >= WINDOW_STACK_WARN_LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWindows((prev) => {
+                        const keep = [...prev]
+                          .sort((a, b) => b.zIndex - a.zIndex)
+                          .slice(0, 3);
+                        return keep;
+                      });
+                      showToast('Pilha de janelas reduzida para as 3 mais recentes.');
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-semibold bg-rose-600 text-white rounded hover:bg-rose-500 cursor-pointer"
+                  >
+                    Fechar excedentes
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (stackErrorAlert) setStackErrorAlert(null);
+                    setStackWarningDismissedAtCount(windows.length);
+                  }}
+                  className="px-2 py-1 text-[11px] text-slate-200 hover:text-white cursor-pointer"
+                >
+                  Dispensar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {statusToast && (
+            <div
+              role="status"
+              className={`pointer-events-auto px-3.5 py-2 rounded-lg text-xs font-medium text-white shadow-lg ${
+                statusToast.isError ? 'bg-rose-600' : 'bg-emerald-700'
+              }`}
+            >
+              {statusToast.text}
+            </div>
+          )}
+        </div>
 
         {/* Scoped Desktop Context Menu */}
         {contextMenu && (

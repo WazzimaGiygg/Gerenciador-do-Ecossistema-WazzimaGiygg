@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Cpu,
   Layers,
   Minimize2,
@@ -10,6 +11,16 @@ import {
   X,
 } from 'lucide-react';
 import { BrowserMemoryInfo, formatBytes, readBrowserMemory } from '../utils/firebaseTelemetry';
+
+export const MEMORY_WARNING_THRESHOLD_MB = 200;
+export const MEMORY_WARNING_THRESHOLD_BYTES = MEMORY_WARNING_THRESHOLD_MB * 1024 * 1024;
+export const WINDOW_STACK_WARN_LIMIT = 6;
+export const WINDOW_STACK_OVERFLOW_LIMIT = 8;
+
+export interface StackOverflowAlertInfo {
+  message: string;
+  detectedAt: Date;
+}
 
 export interface TaskManagerWindowEntry {
   id: string;
@@ -31,6 +42,8 @@ interface TaskManagerWindowContentProps {
   updatesCount: number;
   projectsCount: number;
   shortcutsCount: number;
+  stackErrorAlert?: StackOverflowAlertInfo | null;
+  onDismissStackError?: () => void;
   renderWindowIcon: (iconKey: string, className?: string) => React.ReactNode;
   onFocusWindow: (windowId: string) => void;
   onMinimizeWindow: (windowId: string) => void;
@@ -53,6 +66,8 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
   updatesCount,
   projectsCount,
   shortcutsCount,
+  stackErrorAlert = null,
+  onDismissStackError,
   renderWindowIcon,
   onFocusWindow,
   onMinimizeWindow,
@@ -96,10 +111,21 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
   const visibleCount = windows.filter((w) => !w.minimized).length;
   const minimizedCount = windows.filter((w) => w.minimized).length;
   const otherWindowsCount = windows.filter((w) => w.mode !== 'task-manager').length;
+  const maxZIndex = windows.reduce((max, w) => Math.max(max, w.zIndex), 0);
 
   const usedBytes = browserMemory.usedJSHeapBytes ?? 0;
   const totalBytes = browserMemory.totalJSHeapBytes ?? 0;
   const limitBytes = browserMemory.heapLimitBytes ?? 0;
+  const isMemoryExcessive =
+    browserMemory.supported &&
+    browserMemory.usedJSHeapBytes !== null &&
+    browserMemory.usedJSHeapBytes > MEMORY_WARNING_THRESHOLD_BYTES;
+
+  const isWindowStackCritical =
+    windows.length >= WINDOW_STACK_OVERFLOW_LIMIT || Boolean(stackErrorAlert);
+  const isWindowStackWarn =
+    !isWindowStackCritical && windows.length >= WINDOW_STACK_WARN_LIMIT;
+
   const limitPercent =
     browserMemory.supported && limitBytes > 0
       ? Math.min(100, Math.round((usedBytes / limitBytes) * 1000) / 10)
@@ -110,7 +136,7 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
       : 0;
 
   const barColorClass =
-    limitPercent >= 80
+    isMemoryExcessive || limitPercent >= 80
       ? 'bg-rose-600'
       : limitPercent >= 55
       ? 'bg-amber-500'
@@ -129,7 +155,7 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
               Gerenciador de Tarefas e Janelas
             </h3>
             <p className="text-xs text-slate-500">
-              Monitore o uso de memória do navegador e gerencie todas as janelas abertas no Desktop.
+              Monitore o uso de memória do navegador, a pilha de janelas e gerencie todos os processos abertos.
             </p>
           </div>
         </div>
@@ -149,17 +175,130 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
         </div>
       </div>
 
+      {/* Excessive Memory Warning (> 200MB) */}
+      {isMemoryExcessive && (
+        <div
+          role="alert"
+          className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-950"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-rose-900">
+                Aviso de uso excessivo de memória ({formatBytes(usedBytes)} &gt; {MEMORY_WARNING_THRESHOLD_MB} MB)
+              </p>
+              <p className="text-rose-800 leading-relaxed">
+                O consumo de memória JavaScript do navegador ultrapassou o limite recomendado de{' '}
+                {MEMORY_WARNING_THRESHOLD_MB} MB. Encerre janelas não utilizadas para reduzir a carga.
+              </p>
+            </div>
+          </div>
+          {otherWindowsCount > 0 && (
+            <button
+              type="button"
+              onClick={onCloseOtherWindows}
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 shrink-0 self-start sm:self-center cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Encerrar outras janelas</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Window Stack Overflow Warning */}
+      {(isWindowStackCritical || isWindowStackWarn) && (
+        <div
+          role="alert"
+          className={`border rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            isWindowStackCritical
+              ? 'bg-rose-50 border-rose-300 text-rose-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                isWindowStackCritical ? 'text-rose-600' : 'text-amber-600'
+              }`}
+            />
+            <div className="space-y-0.5">
+              <p
+                className={`font-bold ${
+                  isWindowStackCritical ? 'text-rose-900' : 'text-amber-900'
+                }`}
+              >
+                {stackErrorAlert
+                  ? 'Aviso de estouro de pilha detectado no gerenciamento de janelas'
+                  : isWindowStackCritical
+                  ? `Aviso de estouro de pilha de janelas (${windows.length}/${WINDOW_STACK_OVERFLOW_LIMIT} janelas empilhadas)`
+                  : `Alerta de pilha elevada de janelas (${windows.length} janelas abertas)`}
+              </p>
+              <p
+                className={`leading-relaxed ${
+                  isWindowStackCritical ? 'text-rose-800' : 'text-amber-800'
+                }`}
+              >
+                {stackErrorAlert
+                  ? `${stackErrorAlert.message} (${stackErrorAlert.detectedAt.toLocaleTimeString('pt-BR')})`
+                  : `O empilhamento excessivo de janelas (${windows.length} ativas, z-index máximo ${maxZIndex}) pode degradar o desempenho e causar travamentos.`}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+            {otherWindowsCount > 0 && (
+              <button
+                type="button"
+                onClick={onCloseOtherWindows}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white rounded-lg cursor-pointer ${
+                  isWindowStackCritical
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Reduzir pilha</span>
+              </button>
+            )}
+            {stackErrorAlert && onDismissStackError && (
+              <button
+                type="button"
+                onClick={onDismissStackError}
+                className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Limpar aviso
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Browser Memory & Resource Overview */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+        <div
+          className={`bg-white border rounded-xl p-3.5 space-y-2 ${
+            isMemoryExcessive ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200'
+          }`}
+        >
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Memória JS em Uso</span>
-            <Cpu className="w-3.5 h-3.5 text-emerald-700" />
+            <Cpu className={`w-3.5 h-3.5 ${isMemoryExcessive ? 'text-rose-600' : 'text-emerald-700'}`} />
           </div>
-          <div className="text-lg font-bold font-mono tabular-nums text-slate-900">
-            {browserMemory.supported && browserMemory.usedJSHeapBytes !== null
-              ? formatBytes(browserMemory.usedJSHeapBytes)
-              : 'Restrito'}
+          <div className="flex items-baseline gap-2">
+            <span
+              className={`text-lg font-bold font-mono tabular-nums ${
+                isMemoryExcessive ? 'text-rose-700' : 'text-slate-900'
+              }`}
+            >
+              {browserMemory.supported && browserMemory.usedJSHeapBytes !== null
+                ? formatBytes(browserMemory.usedJSHeapBytes)
+                : 'Restrito'}
+            </span>
+            {isMemoryExcessive && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 rounded">
+                &gt; 200 MB
+              </span>
+            )}
           </div>
           {browserMemory.supported && browserMemory.heapLimitBytes ? (
             <div className="space-y-1">
@@ -197,16 +336,47 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+        <div
+          className={`bg-white border rounded-xl p-3.5 space-y-2 ${
+            isWindowStackCritical
+              ? 'border-rose-300 bg-rose-50/40'
+              : isWindowStackWarn
+              ? 'border-amber-300 bg-amber-50/40'
+              : 'border-slate-200'
+          }`}
+        >
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Janelas Abertas</span>
-            <Layers className="w-3.5 h-3.5 text-sky-700" />
+            <span>Pilha de Janelas</span>
+            <Layers
+              className={`w-3.5 h-3.5 ${
+                isWindowStackCritical
+                  ? 'text-rose-600'
+                  : isWindowStackWarn
+                  ? 'text-amber-600'
+                  : 'text-sky-700'
+              }`}
+            />
           </div>
-          <div className="text-lg font-bold font-mono tabular-nums text-slate-900">
-            {windows.length}
+          <div className="flex items-baseline gap-2">
+            <span
+              className={`text-lg font-bold font-mono tabular-nums ${
+                isWindowStackCritical
+                  ? 'text-rose-700'
+                  : isWindowStackWarn
+                  ? 'text-amber-700'
+                  : 'text-slate-900'
+              }`}
+            >
+              {windows.length}/{WINDOW_STACK_OVERFLOW_LIMIT}
+            </span>
+            {isWindowStackCritical && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 rounded">
+                Estouro
+              </span>
+            )}
           </div>
           <p className="text-[11px] font-mono tabular-nums text-slate-500">
-            {visibleCount} visível(is) · {minimizedCount} minimizada(s)
+            {visibleCount} visível(is) · {minimizedCount} min. · z:{maxZIndex}
           </p>
         </div>
 
@@ -226,7 +396,7 @@ export const TaskManagerWindowContent: React.FC<TaskManagerWindowContentProps> =
 
       {!browserMemory.supported && (
         <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-          O navegador atual não expõe <code className="font-mono">performance.memory</code> (recurso disponível em navegadores Chromium como Chrome e Edge). As contagens de elementos DOM e janelas ativas continuam sendo monitoradas em tempo real.
+          O navegador atual não expõe <code className="font-mono">performance.memory</code> (recurso disponível em navegadores Chromium como Chrome e Edge). As contagens de elementos DOM e pilha de janelas continuam sendo monitoradas em tempo real.
         </div>
       )}
 
