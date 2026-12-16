@@ -251,6 +251,19 @@ export const SpreadsheetWindowContent: React.FC<SpreadsheetWindowContentProps> =
               <>
                 <button
                   type="button"
+                  onClick={() => onToggleQuickInsert(!showQuickInsert)}
+                  aria-expanded={showQuickInsert}
+                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showQuickInsert
+                      ? 'text-emerald-900 bg-emerald-100 border border-emerald-300 hover:bg-emerald-200'
+                      : 'text-white bg-emerald-700 hover:bg-emerald-800 shadow-xs'
+                  }`}
+                >
+                  <Plus className={`w-3.5 h-3.5 transition-transform ${showQuickInsert ? 'rotate-45' : ''}`} />
+                  {showQuickInsert ? 'Fechar Inserção' : 'Nova Atualização'}
+                </button>
+                <button
+                  type="button"
                   onClick={onOpenCsvModal}
                   className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
