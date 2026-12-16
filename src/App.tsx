@@ -99,6 +99,7 @@ import {
   clearSensitivePortalSessionData,
   evaluateTrackingProtection,
   installAntiTrackingWatchers,
+  reportServerTorBlock,
   TrackingProtectionResult,
 } from './utils/antiTracking';
 import {
@@ -421,7 +422,7 @@ export default function App() {
     !totpGate;
 
   useEffect(() => {
-    return installAntiTrackingWatchers((blockedResult) => {
+    const applyBlockedLockdown = (blockedResult: TrackingProtectionResult) => {
       clearSensitivePortalSessionData();
       clearCachedGitHubData();
       setProjects([]);
@@ -440,7 +441,47 @@ export default function App() {
       setDesktopShortcuts([]);
       document.title = CHRONUS_DENIED_MESSAGE;
       setTrackingProtection(blockedResult);
-    });
+    };
+
+    const stopWatchers = installAntiTrackingWatchers(applyBlockedLockdown);
+
+    let cancelled = false;
+    const verifyServerTorBarrier = async () => {
+      try {
+        const res = await fetch('/api/security/tor-check', {
+          method: 'GET',
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        if (cancelled) return;
+        const contentType = res.headers.get('content-type') || '';
+        const payload = contentType.includes('application/json')
+          ? ((await res.json()) as {
+              allowed?: boolean;
+              torBlocked?: boolean;
+              reason?: string;
+              layer?: string;
+            })
+          : null;
+        if (res.status === 403 || payload?.allowed === false || payload?.torBlocked === true) {
+          applyBlockedLockdown(
+            reportServerTorBlock(
+              payload?.reason ||
+                `${CHRONUS_DENIED_MESSAGE} (Conexão via navegador Tor, rede anônima ou nó de saída bloqueada)`,
+              payload?.layer || 'tor-exit-node-ip-shield'
+            )
+          );
+        }
+      } catch {
+        // Ignore when running without backend API endpoint
+      }
+    };
+    void verifyServerTorBarrier();
+
+    return () => {
+      cancelled = true;
+      stopWatchers();
+    };
   }, []);
 
   useEffect(() => {
@@ -2950,6 +2991,14 @@ export default function App() {
   };
 
   if (!trackingProtection.allowed) {
+    const isTorOrAnonymizerBlock =
+      trackingProtection.layer === 'tor-anonymizer-ua-shield' ||
+      trackingProtection.layer === 'tor-browser-fingerprint-shield' ||
+      trackingProtection.layer === 'tor-exit-node-ip-shield' ||
+      trackingProtection.layer === 'darkweb-origin-shield' ||
+      trackingProtection.layer === 'darkweb-referrer-shield' ||
+      trackingProtection.layer === 'ancestor-darkweb-shield';
+
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
         <section
@@ -2961,6 +3010,8 @@ export default function App() {
             <h1 className="text-lg font-bold tracking-tight">
               {trackingProtection.layer === 'iframe-ancestors-shield'
                 ? 'Acesso Restrito · Iframe Não Autorizado'
+                : isTorOrAnonymizerBlock
+                ? 'Acesso Restrito · Navegador Tor ou Rede Anônima Bloqueada'
                 : 'Acesso Restrito · Proteção Anti-Rastreio'}
             </h1>
           </div>
@@ -2969,6 +3020,11 @@ export default function App() {
           </p>
           {trackingProtection.reason && (
             <p className="text-xs text-slate-300 leading-relaxed">{trackingProtection.reason}</p>
+          )}
+          {isTorOrAnonymizerBlock && (
+            <p className="text-xs text-slate-400 leading-relaxed">
+              O acesso via Tor Browser, Mullvad Browser, Tails, redes .onion/I2P ou nós de saída anônimos é bloqueado. Utilize um navegador Desktop padrão.
+            </p>
           )}
           {trackingProtection.layer && (
             <p className="text-[11px] font-mono text-slate-400">

@@ -47,10 +47,13 @@ export const DARKWEB_SCHEME_REGEX =
   /^(tor|onion|i2p|freenet|hyphanet|zeronet|loki|lokinet|ipfs|ipns|dat|hyper|cabal|ssb|tox):/i;
 
 export const DARKWEB_AND_TOR_DOMAIN_REGEX =
-  /(^|\.)(torproject\.org|check\.torproject\.org|tb-manual\.torproject\.org|bridges\.torproject\.org|metrics\.torproject\.org|tails\.net|tails\.boum\.org|whonix\.org|qubes-os\.org|geti2p\.net|i2p2\.de|i2p\.rocks|i2pd\.website|lokinet\.org|oxen\.io|freenetproject\.org|hyphanet\.org|zeronet\.io|zeronet\.dev|ahmia\.fi|torchsearch\.org|dark\.fail|tor\.taxi|taxi\.fail|tortaxi\.org|daunt\.link|dread\.fail|hiddenwiki\.org|thehiddenwiki\.org|onion\.live|tor2web\.org|tor2web\.fi|tor2web\.xyz|tor2web\.io|tor2web\.su|tor2web\.sh|tor2web\.cc|tor2web\.blutmagie\.de|onion\.ws|onion\.ly|onion\.pet|onion\.cab|onion\.direct|onion\.link|onion\.to|onion\.city|onion\.top|onion\.sh|onion\.nu|onion\.in\.net|onion\.foundation|onion\.dog|onion\.cafe|darkweb\.link|tor\.link|mullvad\.net)$|\.(onion|i2p|b32\.i2p|loki|lokinet|bit|freenet|gnunet|ygg|zite|zeronet|clos|anon|tor|exit|relay|darknet|darkweb)$/i;
+  /(^|\.)(torproject\.org|check\.torproject\.org|tb-manual\.torproject\.org|bridges\.torproject\.org|metrics\.torproject\.org|snowflake\.torproject\.org|tails\.net|tails\.boum\.org|whonix\.org|qubes-os\.org|geti2p\.net|i2p2\.de|i2p\.rocks|i2pd\.website|lokinet\.org|oxen\.io|freenetproject\.org|hyphanet\.org|zeronet\.io|zeronet\.dev|ahmia\.fi|torchsearch\.org|dark\.fail|tor\.taxi|taxi\.fail|tortaxi\.org|daunt\.link|dread\.fail|hiddenwiki\.org|thehiddenwiki\.org|onion\.live|tor2web\.org|tor2web\.fi|tor2web\.xyz|tor2web\.io|tor2web\.su|tor2web\.sh|tor2web\.cc|tor2web\.blutmagie\.de|onion\.ws|onion\.ly|onion\.pet|onion\.cab|onion\.direct|onion\.link|onion\.to|onion\.city|onion\.top|onion\.sh|onion\.nu|onion\.in\.net|onion\.foundation|onion\.dog|onion\.cafe|darkweb\.link|tor\.link|mullvad\.net)$|\.(onion|i2p|b32\.i2p|loki|lokinet|bit|freenet|gnunet|ygg|zite|zeronet|clos|anon|tor|exit|relay|darknet|darkweb)$/i;
 
 export const TOR_AND_ANONYMIZER_UA_REGEX =
-  /\b(torbrowser|tor-browser|tor\s+browser|onionbrowser|orbot|orfox|torsocks|torify|tor-client|arti|txsocksx|i2p|i2pd|kovri|freenet|hyphanet|zeronet|lokinet|tails|whonix|mullvad\s*browser|snowflake-proxy|obfs4|shadowsocks|v2ray|xray-core|psiphon|ultrasurf|lantern|freegate|anonbrowser)\b|\btor\/\d/i;
+  /\b(torbrowser|tor-browser|tor\s+browser|onionbrowser|onion-browser|orbot|orfox|torsocks|torify|tor-client|arti|txsocksx|i2p|i2pd|kovri|freenet|hyphanet|zeronet|lokinet|tails|whonix|qubes|mullvad\s*browser|mullvadbrowser|ceno-browser|snowflake-proxy|obfs4|obfsproxy|meek-client|shadowsocks|v2ray|xray-core|psiphon|ultrasurf|lantern|freegate|anonbrowser|proxychains)\b|\btor\/\d/i;
+
+export const TOR_PROXY_HEADER_REGEX =
+  /\b(tor|privoxy|polipo|i2p|i2pd|onion|tails|whonix|torsocks|obfs4)\b/i;
 
 export const DARKWEB_PROBE_PATH_REGEX =
   /^\/(tor\/(?:status-vote|server|micro|keys|bytes)|onion-location|\.well-known\/(?:tor|onion|i2p|lokinet|darkweb)|hidden-service|hs_ed25519|i2p\/|zeronet\/|freenet\/|lokinet\/)/i;

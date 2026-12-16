@@ -241,9 +241,9 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
   },
   {
     id: 'tor-darkweb-scanners',
-    title: 'Camada 6 · Bloqueio de Tor, Darkweb, Scanners e Bots Sociais',
-    mechanism: 'Assinatura RFP do Tor Browser, esquemas .onion/.i2p, WebViews mensageiros e bots sociais/SEO',
-    scope: 'Restringe acesso automatizado de scrapers, bots de preview e proxies de rede oculta.',
+    title: 'Camada 6 · Bloqueio de Navegador Tor, Exit Nodes, Mullvad, Darkweb & Bots',
+    mechanism: 'Lista oficial de Tor Exit Nodes (servidor), assinatura RFP/Canvas/WebGL/WebRTC do Tor & Mullvad, esquemas .onion/.i2p e bots',
+    scope: 'Bloqueia Tor Browser (todos os níveis), Mullvad Browser, Tails/Whonix, I2P, IPs de saída Tor e scrapers.',
   },
   {
     id: 'dom-ping-scrubber',
@@ -411,11 +411,37 @@ export function stripTrackingParamsFromCurrentUrl(): number {
   return removedCount;
 }
 
+function isTorCanvasExtractionBlocked(): boolean {
+  try {
+    if (typeof document === 'undefined') return false;
+    const canvas = document.createElement('canvas');
+    canvas.width = 12;
+    canvas.height = 12;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return true;
+    ctx.fillStyle = '#0f766e';
+    ctx.fillRect(0, 0, 12, 12);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(2, 2, 8, 8);
+    const pixel = ctx.getImageData(4, 4, 1, 1).data;
+    const isAllWhite = pixel[0] === 255 && pixel[1] === 255 && pixel[2] === 255;
+    const isBlankTransparent = pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 0;
+    return isAllWhite || isBlankTransparent;
+  } catch {
+    return true;
+  }
+}
+
 function isTorBrowserFingerprint(
   win: Record<string, unknown>,
   userAgent: string
 ): boolean {
-  if (win.__tor !== undefined || win.TorBrowser !== undefined) {
+  if (
+    win.__tor !== undefined ||
+    win.TorBrowser !== undefined ||
+    win.__onion !== undefined ||
+    win.tor !== undefined
+  ) {
     return true;
   }
   try {
@@ -441,28 +467,73 @@ function isTorBrowserFingerprint(
       hardwareConcurrency?: number;
       plugins?: { length: number };
       language?: string;
+      languages?: readonly string[];
       connection?: unknown;
     };
-    const lowHardware =
-      typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2;
     const zeroPlugins = (nav.plugins?.length ?? 0) === 0;
     const noNetInfo = !('connection' in navigator);
-    const englishRfpLocale = nav.language === 'en-US' || nav.language === 'en';
-    if (!(lowHardware && zeroPlugins && noNetInfo && englishRfpLocale)) {
+    if (!zeroPlugins || !noNetInfo) {
       return false;
     }
 
-    if (typeof WebAssembly === 'undefined') return true;
+    let rfpSignalCount = 0;
+
+    if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2) {
+      rfpSignalCount += 1;
+    }
+    if (
+      (nav.language === 'en-US' || nav.language === 'en') &&
+      (!Array.isArray(nav.languages) || nav.languages.length <= 2)
+    ) {
+      rfpSignalCount += 1;
+    }
+    if (typeof WebAssembly === 'undefined') {
+      rfpSignalCount += 1;
+    }
+    if (typeof window.RTCPeerConnection === 'undefined') {
+      rfpSignalCount += 1;
+    }
+
+    let webglBlockedOrSpoofed = false;
     try {
       const canvas = document.createElement('canvas');
       const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-      if (!gl) return true;
-      const glCtx = gl as WebGLRenderingContext;
-      const renderer = String(glCtx.getParameter(glCtx.RENDERER) || '');
-      if (renderer === 'Mozilla' || renderer === '') return true;
+      if (!gl) {
+        webglBlockedOrSpoofed = true;
+      } else {
+        const glCtx = gl as WebGLRenderingContext;
+        const renderer = String(glCtx.getParameter(glCtx.RENDERER) || '');
+        if (
+          renderer === '' ||
+          renderer === 'Mozilla' ||
+          /\b(llvmpipe|softpipe|swiftshader|mesa\s+offscreen|brian\s+paul)\b/i.test(renderer)
+        ) {
+          webglBlockedOrSpoofed = true;
+        }
+      }
     } catch {
-      return true;
+      webglBlockedOrSpoofed = true;
     }
+    if (webglBlockedOrSpoofed) {
+      rfpSignalCount += 1;
+    }
+
+    if (isTorCanvasExtractionBlocked()) {
+      rfpSignalCount += 1;
+    }
+
+    const scr = window.screen as (Screen & { availLeft?: number; availTop?: number }) | undefined;
+    if (
+      scr &&
+      (scr.availLeft ?? 0) === 0 &&
+      (scr.availTop ?? 0) === 0 &&
+      scr.width === window.innerWidth &&
+      scr.height === window.innerHeight
+    ) {
+      rfpSignalCount += 1;
+    }
+
+    return rfpSignalCount >= 3;
   } catch {
     // Ignore restricted inspection
   }
@@ -1617,6 +1688,33 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
 
   notifyListeners();
   return getAntiTrackingSnapshot();
+}
+
+export function reportServerTorBlock(
+  reason?: string | null,
+  layer = 'tor-exit-node-ip-shield'
+): TrackingProtectionResult {
+  const blocked: TrackingProtectionResult = {
+    allowed: false,
+    reason:
+      reason ||
+      `${CHRONUS_DENIED_MESSAGE} (Conexão via nó de saída Tor ou navegador anônimo bloqueada pelo servidor)`,
+    layer,
+    checkedAt: Date.now(),
+  };
+  state.protectionStatus = blocked;
+  state.trackersBlocked += 1;
+  recordBlockedEvent(layer, blocked.reason || CHRONUS_DENIED_MESSAGE);
+  clearSensitivePortalSessionData();
+  if (typeof window !== 'undefined') {
+    try {
+      window.stop();
+    } catch {
+      // Ignore window.stop restrictions
+    }
+  }
+  notifyListeners();
+  return blocked;
 }
 
 export function installAntiTrackingWatchers(

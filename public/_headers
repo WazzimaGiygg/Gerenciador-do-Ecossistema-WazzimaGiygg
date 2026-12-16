@@ -24,6 +24,7 @@
   X-Archive-Control: no-archive, no-store, no-wayback, no-savepagenow
   X-No-Archive: 1
   X-Wayback-Exclude: true
+  X-Tor-Barrier: block-exit-nodes, block-onion, block-anonymizers
   Cache-Control: no-store, no-cache, must-revalidate, private, max-age=0, s-maxage=0
   Surrogate-Control: no-store
   CDN-Cache-Control: no-store

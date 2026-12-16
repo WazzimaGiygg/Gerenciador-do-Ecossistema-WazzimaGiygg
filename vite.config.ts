@@ -8,11 +8,14 @@ import { defineConfig } from 'vite';
 const BLOCKED_ARCHIVE_AND_TRACKER_UA =
   /ia_archiver|archive\.org_bot|archive-org|internetarchive|wayback|heritrix|archive-it|savepagenow|spn2|pywb|browsertrix|brozzler|webrecorder|conifer|replayweb|warcprox|memento|archiveteam|archivebot|arquivo\.pt|perma\.cc|ghostarchive|webcitation|megalodon|commoncrawl|ccbot|httrack|webcopier|teleport|offline explorer|sitegrabber|gptbot|chatgpt-user|oai-searchbot|claudebot|anthropic-ai|perplexitybot|bytespider|petalbot|ahrefsbot|semrushbot|mj12bot|dotbot|blexbot|dataforseobot|duckduckbot|yandexbot|baiduspider|sogou|bingbot|msnbot|applebot|facebookexternalhit|facebot|meta-externalagent|twitterbot|linkedinbot|pinterestbot|discordbot|slackbot|telegrambot|whatsapp|wikimedia|wikipedia|mediawiki|fandom|wikia|wikidot|zgrab|masscan|nuclei|nikto|sqlmap|scrapy/i;
 
+const BLOCKED_TOR_AND_ANONYMIZER_UA =
+  /\b(torbrowser|tor-browser|tor\s+browser|onionbrowser|onion-browser|orbot|orfox|torsocks|torify|tor-client|arti|txsocksx|i2p|i2pd|kovri|freenet|hyphanet|zeronet|lokinet|tails|whonix|qubes|mullvad\s*browser|mullvadbrowser|ceno-browser|snowflake-proxy|obfs4|obfsproxy|meek-client|shadowsocks|v2ray|xray-core|psiphon|ultrasurf|lantern|freegate|anonbrowser|proxychains)\b|\btor\/\d/i;
+
 const BLOCKED_ARCHIVE_REFERER_OR_ORIGIN =
-  /(^|\.|\/\/)(web\.archive\.org|archive\.org|archive-it\.org|waybackmachine\.org|archive\.today|archive\.is|archive\.ph|archive\.vn|archive\.md|archive\.li|archive\.fo|perma\.cc|ghostarchive\.org|replayweb\.page|mementoweb\.org|arquivo\.pt|commoncrawl\.org|megalodon\.jp|12ft\.io|removepaywall\.com)/i;
+  /(^|\.|\/\/)(web\.archive\.org|archive\.org|archive-it\.org|waybackmachine\.org|archive\.today|archive\.is|archive\.ph|archive\.vn|archive\.md|archive\.li|archive\.fo|perma\.cc|ghostarchive\.org|replayweb\.page|mementoweb\.org|arquivo\.pt|commoncrawl\.org|megalodon\.jp|12ft\.io|removepaywall\.com|torproject\.org|tails\.net|whonix\.org|geti2p\.net|mullvad\.net|tor2web\.|onion\.)|\.(onion|i2p|loki|lokinet|darknet|darkweb)(?:$|[/:?#])/i;
 
 const BLOCKED_ARCHIVE_OR_PROBE_PATH =
-  /^\/(?:web\/(?:\d{4,14}|\*)|save\/|spn2?\/|__wb\/|_static\/js\/wombat|cdx\/(?:search|api)|timemap\/|timegate\/|memento\/|\.well-known\/memento|wayback\/|replay\/|w\/(?:api|index|load)\.php|wikia\.php|__wikia\/|__wikidot\/)/i;
+  /^\/(?:web\/(?:\d{4,14}|\*)|save\/|spn2?\/|__wb\/|_static\/js\/wombat|cdx\/(?:search|api)|timemap\/|timegate\/|memento\/|\.well-known\/(?:memento|tor|onion|i2p|lokinet|darkweb)|wayback\/|replay\/|w\/(?:api|index|load)\.php|wikia\.php|__wikia\/|__wikidot\/|tor\/|onion-location|hidden-service|hs_ed25519|i2p\/|zeronet\/|freenet\/|lokinet\/)/i;
 
 const AI_STUDIO_FRAME_ANCESTORS_CSP =
   "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com;";
@@ -26,6 +29,7 @@ function applyAntiTrackingAndNoArchiveHeaders(res: ServerResponse): void {
   res.setHeader('X-Archive-Control', 'no-archive, no-store, no-wayback');
   res.setHeader('X-No-Archive', '1');
   res.setHeader('X-Wayback-Exclude', 'true');
+  res.setHeader('X-Tor-Barrier', 'block-exit-nodes, block-onion, block-anonymizers');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private, max-age=0');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -39,7 +43,7 @@ function applyAntiTrackingAndNoArchiveHeaders(res: ServerResponse): void {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
-  res.setHeader('Vary', 'User-Agent, Referer, Origin');
+  res.setHeader('Vary', 'User-Agent, Sec-CH-UA, Referer, Origin');
   res.setHeader('X-Privacy-Compliance', 'LGPD-13709-2018; MarcoCivil-12965-2014');
 }
 
@@ -52,16 +56,28 @@ function antiTrackingMiddleware(
 
   const rawUrl = req.url || '/';
   const ua = String(req.headers['user-agent'] || '');
+  const secChUa = String(req.headers['sec-ch-ua'] || '');
   const referer = String(req.headers['referer'] || '');
   const origin = String(req.headers['origin'] || '');
-  const hasMementoHeader =
+  const hasMementoOrTorHeader =
     Boolean(req.headers['accept-datetime']) ||
     Boolean(req.headers['memento-datetime']) ||
-    Object.keys(req.headers).some((k) => k.toLowerCase().startsWith('x-archive-orig-'));
+    Boolean(req.headers['onion-location']) ||
+    Object.keys(req.headers).some((k) => {
+      const lower = k.toLowerCase();
+      return (
+        lower.startsWith('x-archive-orig-') ||
+        lower.startsWith('x-tor-') ||
+        lower.startsWith('x-onion-') ||
+        lower.startsWith('x-i2p-')
+      );
+    });
 
   if (
-    hasMementoHeader ||
+    hasMementoOrTorHeader ||
     BLOCKED_ARCHIVE_AND_TRACKER_UA.test(ua) ||
+    BLOCKED_TOR_AND_ANONYMIZER_UA.test(ua) ||
+    BLOCKED_TOR_AND_ANONYMIZER_UA.test(secChUa) ||
     BLOCKED_ARCHIVE_REFERER_OR_ORIGIN.test(referer) ||
     BLOCKED_ARCHIVE_REFERER_OR_ORIGIN.test(origin) ||
     BLOCKED_ARCHIVE_OR_PROBE_PATH.test(rawUrl)
