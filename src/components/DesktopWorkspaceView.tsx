@@ -73,6 +73,7 @@ import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { PrivacyModalTab } from './PrivacyShieldModal';
 import { getAntiTrackingSnapshot } from '../utils/antiTracking';
 import { getSiteThemeDefinition, SITE_THEME_CATALOG } from '../utils/siteExtensions';
+import { TaskManagerWindowContent } from './TaskManagerWindowContent';
 
 export type DesktopInternalAppId =
   | 'sheet'
@@ -85,6 +86,7 @@ export type DesktopInternalAppId =
 export type DesktopWindowMode =
   | 'iframe'
   | 'live-updates'
+  | 'task-manager'
   | 'app-sheet'
   | 'app-daily'
   | 'app-ecosystem'
@@ -205,6 +207,7 @@ type OpenMenuType = 'start' | 'wiki' | 'tools' | 'notifications' | 'user' | null
 interface ContextMenuState {
   x: number;
   y: number;
+  scope: 'desktop' | 'taskbar';
   targetCell: { x: number; y: number } | null;
   targetShortcut: DesktopShortcutItem | null;
 }
@@ -407,6 +410,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   const desktopAreaRef = useRef<HTMLDivElement | null>(null);
   const zCounterRef = useRef<number>(20);
   const initialLaunchHandledRef = useRef<boolean>(false);
+  const lastHandledOpenSeqRef = useRef<number>(-1);
 
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
@@ -610,12 +614,14 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       setOpenMenu(null);
       setContextMenu(null);
       const meta = INTERNAL_APP_META[appId];
-      const existing = windows.find((w) => w.mode === meta.mode);
-      if (existing) {
-        zCounterRef.current += 1;
-        const nextZ = zCounterRef.current;
-        setWindows((prev) =>
-          prev.map((w) =>
+      const winId = `win_app_${appId}`;
+      zCounterRef.current += 1;
+      const nextZ = zCounterRef.current;
+
+      setWindows((prev) => {
+        const existing = prev.find((w) => w.mode === meta.mode);
+        if (existing) {
+          return prev.map((w) =>
             w.id === existing.id
               ? {
                   ...w,
@@ -624,14 +630,57 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   zIndex: nextZ,
                 }
               : w
-          )
+          );
+        }
+
+        const offset = (prev.length % 5) * 24;
+        const areaWidth =
+          desktopAreaRef.current?.clientWidth ||
+          (typeof window !== 'undefined' ? window.innerWidth : 1200);
+        const areaHeight =
+          desktopAreaRef.current?.clientHeight ||
+          (typeof window !== 'undefined' ? window.innerHeight - 48 : 680);
+        const isNarrowViewport = areaWidth < 768;
+        const defaultW = Math.min(1140, Math.max(320, areaWidth - 56));
+        const defaultH = Math.min(680, Math.max(300, areaHeight - 44));
+
+        const nextWin: FloatingWindowItem = {
+          id: winId,
+          title: meta.title,
+          url: `internal://tab/${appId}`,
+          iconKey: meta.iconKey,
+          mode: meta.mode,
+          x: Math.max(12, Math.min(areaWidth - defaultW - 12, 32 + offset)),
+          y: Math.max(10, Math.min(areaHeight - defaultH - 10, 18 + offset)),
+          width: defaultW,
+          height: defaultH,
+          minimized: false,
+          maximized: Boolean(forceMaximized || isNarrowViewport),
+          zIndex: nextZ,
+        };
+
+        return [...prev, nextWin];
+      });
+      setActiveWindowId(winId);
+    },
+    []
+  );
+
+  const openTaskManagerWindow = useCallback(() => {
+    setOpenMenu(null);
+    setContextMenu(null);
+    const winId = 'win_task_manager';
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+
+    setWindows((prev) => {
+      const existing = prev.find((w) => w.mode === 'task-manager');
+      if (existing) {
+        return prev.map((w) =>
+          w.id === existing.id ? { ...w, minimized: false, zIndex: nextZ } : w
         );
-        setActiveWindowId(existing.id);
-        return;
       }
 
-      zCounterRef.current += 1;
-      const offset = (windows.length % 5) * 24;
       const areaWidth =
         desktopAreaRef.current?.clientWidth ||
         (typeof window !== 'undefined' ? window.innerWidth : 1200);
@@ -639,30 +688,28 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         desktopAreaRef.current?.clientHeight ||
         (typeof window !== 'undefined' ? window.innerHeight - 48 : 680);
       const isNarrowViewport = areaWidth < 768;
-      const defaultW = Math.min(1140, Math.max(320, areaWidth - 56));
-      const defaultH = Math.min(680, Math.max(300, areaHeight - 44));
+      const defaultW = Math.min(920, Math.max(320, areaWidth - 72));
+      const defaultH = Math.min(600, Math.max(280, areaHeight - 56));
 
-      const winId = `win_app_${appId}`;
       const nextWin: FloatingWindowItem = {
         id: winId,
-        title: meta.title,
-        url: `internal://tab/${appId}`,
-        iconKey: meta.iconKey,
-        mode: meta.mode,
-        x: Math.max(12, Math.min(areaWidth - defaultW - 12, 32 + offset)),
-        y: Math.max(10, Math.min(areaHeight - defaultH - 10, 18 + offset)),
+        title: 'Gerenciador de Tarefas · Janelas & Memória',
+        url: 'internal://task-manager',
+        iconKey: 'activity',
+        mode: 'task-manager',
+        x: Math.max(12, Math.round((areaWidth - defaultW) / 2)),
+        y: Math.max(12, Math.round((areaHeight - defaultH) / 2)),
         width: defaultW,
         height: defaultH,
         minimized: false,
-        maximized: Boolean(forceMaximized || isNarrowViewport),
-        zIndex: zCounterRef.current,
+        maximized: isNarrowViewport,
+        zIndex: nextZ,
       };
 
-      setWindows((prev) => [...prev, nextWin]);
-      setActiveWindowId(winId);
-    },
-    [windows]
-  );
+      return [...prev, nextWin];
+    });
+    setActiveWindowId(winId);
+  }, []);
 
   const openWindowUrl = useCallback(
     (
@@ -757,19 +804,21 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
 
   // External open signal from parent (e.g., Commit promoted to Planilha, or Daily -> Planilha)
   useEffect(() => {
-    if (!openAppSignal) return;
+    if (!openAppSignal || openAppSignal.seq === lastHandledOpenSeqRef.current) return;
+    lastHandledOpenSeqRef.current = openAppSignal.seq;
     openInternalAppWindow(openAppSignal.app, openAppSignal.maximized);
   }, [openAppSignal, openInternalAppWindow]);
 
   const handleCloseWindow = (windowId: string) => {
-    setWindows((prev) => {
-      const remaining = prev.filter((w) => w.id !== windowId);
-      if (activeWindowId === windowId) {
-        const nextTop = remaining.filter((w) => !w.minimized).slice(-1)[0];
-        setActiveWindowId(nextTop ? nextTop.id : null);
-      }
-      return remaining;
-    });
+    const remaining = windows.filter((w) => w.id !== windowId);
+    setWindows(remaining);
+    if (activeWindowId === windowId) {
+      const nextTop = remaining
+        .filter((w) => !w.minimized)
+        .sort((a, b) => a.zIndex - b.zIndex)
+        .slice(-1)[0];
+      setActiveWindowId(nextTop ? nextTop.id : null);
+    }
   };
 
   const handleMinimizeWindow = (windowId: string) => {
@@ -777,7 +826,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       prev.map((w) => (w.id === windowId ? { ...w, minimized: true } : w))
     );
     if (activeWindowId === windowId) {
-      const nextVisible = windows.find((w) => !w.minimized && w.id !== windowId);
+      const nextVisible = windows
+        .filter((w) => !w.minimized && w.id !== windowId)
+        .sort((a, b) => a.zIndex - b.zIndex)
+        .slice(-1)[0];
       setActiveWindowId(nextVisible ? nextVisible.id : null);
     }
   };
@@ -939,8 +991,27 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     setContextMenu({
       x: Math.max(8, relX),
       y: Math.max(8, relY),
+      scope: 'desktop',
       targetCell: cellCoords,
       targetShortcut: shortcut,
+    });
+  };
+
+  const handleTaskbarContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOpenMenu(null);
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const relX = rect ? Math.min(e.clientX - rect.left, rect.width - 268) : e.clientX;
+    const relY = rect ? Math.max(8, rect.height - 48 - 196) : Math.max(8, e.clientY - 196);
+
+    setContextMenu({
+      x: Math.max(8, relX),
+      y: relY,
+      scope: 'taskbar',
+      targetCell: null,
+      targetShortcut: null,
     });
   };
 
@@ -1410,6 +1481,29 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   <div className="flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-5 select-text min-h-0">
                     {renderAppWindow(internalAppId)}
                   </div>
+                ) : win.mode === 'task-manager' ? (
+                  <div className="flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-5 select-text min-h-0">
+                    <TaskManagerWindowContent
+                      windows={windows}
+                      activeWindowId={activeWindowId}
+                      updatesCount={updates.length}
+                      projectsCount={projects.length}
+                      shortcutsCount={shortcuts.length}
+                      renderWindowIcon={renderDesktopIcon}
+                      onFocusWindow={bringWindowToFront}
+                      onMinimizeWindow={handleMinimizeWindow}
+                      onToggleMaximizeWindow={handleToggleMaximizeWindow}
+                      onCloseWindow={handleCloseWindow}
+                      onMinimizeAll={() => {
+                        setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
+                        setActiveWindowId(null);
+                      }}
+                      onCloseOtherWindows={() => {
+                        setWindows((prev) => prev.filter((w) => w.mode === 'task-manager'));
+                        setActiveWindowId(win.id);
+                      }}
+                    />
+                  </div>
                 ) : win.mode === 'live-updates' ? (
                   <div className="flex-1 overflow-y-auto p-4 bg-slate-50 space-y-3 select-text">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1520,7 +1614,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             style={{
               left: `${contextMenu.x}px`,
-              top: `${contextMenu.y}px`,
+              ...(contextMenu.scope === 'taskbar'
+                ? { bottom: '52px' }
+                : { top: `${contextMenu.y}px` }),
               backgroundColor: activeTheme.menuBg,
               color: activeTheme.menuText,
               border: activeTheme.menuBorderCss,
@@ -1531,7 +1627,79 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 : 'rounded-lg backdrop-blur-md'
             }`}
           >
-            {contextMenu.targetShortcut ? (
+            {contextMenu.scope === 'taskbar' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openTaskManagerWindow()}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left font-medium cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  <span>Gerenciador de Tarefas</span>
+                </button>
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
+                  }`}
+                />
+                <button
+                  type="button"
+                  disabled={windows.length === 0}
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleShowOrMinimizeAll();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left disabled:opacity-45 cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {windows.length > 0 && windows.every((w) => w.minimized)
+                      ? 'Restaurar todas as janelas'
+                      : 'Minimizar todas as janelas'}
+                  </span>
+                </button>
+                {windows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setWindows([]);
+                      setActiveWindowId(null);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                      isLightRetroMenu
+                        ? 'text-rose-700 hover:bg-rose-700 hover:text-white'
+                        : 'text-rose-300 hover:bg-rose-500/20'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                    <span>Fechar todas ({windows.length})</span>
+                  </button>
+                )}
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setThemesModalOpen(true);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5 shrink-0" />
+                  <span>Temas do Desktop ({activeTheme.name})</span>
+                </button>
+              </>
+            ) : contextMenu.targetShortcut ? (
               <>
                 <button
                   type="button"
@@ -2063,6 +2231,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               <Activity className="w-4 h-4 shrink-0" />
               <span>Monitor de Updates Ao Vivo ({updates.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => openTaskManagerWindow()}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0 text-sky-400" />
+              <span>Gerenciador de Tarefas (Janelas &amp; Memória)</span>
+            </button>
             {DESKTOP_TOOLS_LINKS.map((item) => (
               <button
                 key={item.id}
@@ -2360,6 +2538,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {/* Bottom Taskbar (Era-Authentic Full-Viewport Desktop Controls) */}
         <div
           onClick={(e) => e.stopPropagation()}
+          onContextMenu={handleTaskbarContextMenu}
           onDoubleClick={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
             handleShowOrMinimizeAll();
