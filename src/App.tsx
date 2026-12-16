@@ -134,6 +134,7 @@ import {
   DesktopInternalAppId,
   DesktopWorkspaceView,
 } from './components/DesktopWorkspaceView';
+import { ThemeIntroOverlay } from './components/ThemeIntroOverlay';
 import { SpreadsheetWindowContent } from './components/SpreadsheetWindowContent';
 import {
   DEFAULT_DESKTOP_SHORTCUTS,
@@ -320,8 +321,14 @@ export default function App() {
   const [desktopShortcuts, setDesktopShortcuts] = useState<DesktopShortcutItem[]>([]);
   const [desktopWallpaperId, setDesktopWallpaperId] = useState<DesktopWallpaperId>('default');
   const [desktopThemePref, setDesktopThemePref] = useState<DesktopThemePreference>('auto');
+  const [desktopPrefsLoaded, setDesktopPrefsLoaded] = useState(false);
   const [desktopUnsaved, setDesktopUnsaved] = useState(false);
   const [desktopSaving, setDesktopSaving] = useState(false);
+  const hasPlayedSiteOpenIntroRef = useRef(false);
+  const [activeThemeIntro, setActiveThemeIntro] = useState<{
+    themeId: SiteThemeId;
+    seq: number;
+  } | null>(null);
 
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [updates, setUpdates] = useState<UpdateRecord[]>([]);
@@ -604,6 +611,35 @@ export default function App() {
   useEffect(() => {
     applySiteThemeToDocument(effectiveDesktopThemeId);
   }, [effectiveDesktopThemeId]);
+
+  useEffect(() => {
+    if (!canAccessPortal) {
+      hasPlayedSiteOpenIntroRef.current = false;
+      setActiveThemeIntro(null);
+      return;
+    }
+    if (
+      extensionsGateStatus === 'ready' &&
+      desktopPrefsLoaded &&
+      !hasPlayedSiteOpenIntroRef.current
+    ) {
+      hasPlayedSiteOpenIntroRef.current = true;
+      setActiveThemeIntro({
+        themeId: effectiveDesktopThemeId,
+        seq: Date.now(),
+      });
+    }
+  }, [canAccessPortal, extensionsGateStatus, desktopPrefsLoaded, effectiveDesktopThemeId]);
+
+  const handleReplayThemeIntro = useCallback(
+    (themeId?: SiteThemeId) => {
+      setActiveThemeIntro({
+        themeId: themeId || effectiveDesktopThemeId,
+        seq: Date.now(),
+      });
+    },
+    [effectiveDesktopThemeId]
+  );
 
   useEffect(() => {
     const strictActive =
@@ -1243,10 +1279,12 @@ export default function App() {
       setDesktopWallpaperId('default');
       setDesktopThemePref('auto');
       setDesktopUnsaved(false);
+      setDesktopPrefsLoaded(false);
       return;
     }
 
     let cancelled = false;
+    setDesktopPrefsLoaded(false);
     getDoc(doc(db, 'desktop', user.uid))
       .then((snap) => {
         if (cancelled) return;
@@ -1256,6 +1294,7 @@ export default function App() {
           setDesktopWallpaperId('default');
           setDesktopThemePref('auto');
           setDesktopUnsaved(false);
+          setDesktopPrefsLoaded(true);
           return;
         }
         const data = snap.data() as Record<string, unknown>;
@@ -1268,9 +1307,11 @@ export default function App() {
         setDesktopWallpaperId(cleanWallpaper);
         setDesktopThemePref(cleanThemePref);
         setDesktopUnsaved(false);
+        setDesktopPrefsLoaded(true);
       })
       .catch((err) => {
         if (cancelled) return;
+        setDesktopPrefsLoaded(true);
         captureFirestoreError(err, OperationType.GET, `desktop/${user.uid}`);
       });
 
@@ -3269,6 +3310,7 @@ export default function App() {
         onActiveInternalAppChange={setFocusedInternalApp}
         onChangeDesktopState={handleChangeDesktopState}
         onSelectDesktopTheme={handleSelectDesktopTheme}
+        onReplayThemeIntro={handleReplayThemeIntro}
         onForceSave={() => handleSaveDesktopWorkspace()}
         onResetDefaults={handleResetDesktopDefaults}
         onOpenPdfModal={() => setPdfModalOpen(true)}
@@ -3280,6 +3322,14 @@ export default function App() {
         onSignIn={() => void handleSignIn()}
         onSignOut={() => void handleSignOut()}
       />
+
+      {activeThemeIntro && (
+        <ThemeIntroOverlay
+          key={activeThemeIntro.seq}
+          themeId={activeThemeIntro.themeId}
+          onComplete={() => setActiveThemeIntro(null)}
+        />
+      )}
 
       {/* Global Modals (Always layered above Desktop windows) */}
       <div className="relative z-[100]">

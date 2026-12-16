@@ -34,6 +34,7 @@ import {
   Network,
   Newspaper,
   Palette,
+  Play,
   Plus,
   Printer,
   RefreshCw,
@@ -214,6 +215,7 @@ export interface DesktopWorkspaceViewProps {
     nextWallpaperId?: DesktopWallpaperId
   ) => void;
   onSelectDesktopTheme: (pref: DesktopThemePreference) => void;
+  onReplayThemeIntro?: (themeId?: SiteThemeId) => void;
   onForceSave: () => Promise<void>;
   onResetDefaults: () => void;
   onOpenPdfModal: () => void;
@@ -440,6 +442,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   onActiveInternalAppChange,
   onChangeDesktopState,
   onSelectDesktopTheme,
+  onReplayThemeIntro,
   onForceSave,
   onResetDefaults,
   onOpenPdfModal,
@@ -460,7 +463,15 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [windows, setWindows] = useState<FloatingWindowItem[]>([]);
+  const windowsRef = useRef<FloatingWindowItem[]>([]);
+  windowsRef.current = windows;
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
+  const [enteringWindowIds, setEnteringWindowIds] = useState<Record<string, boolean>>({});
+  const [closingWindowIds, setClosingWindowIds] = useState<Record<string, boolean>>({});
+  const [minimizingWindowIds, setMinimizingWindowIds] = useState<Record<string, boolean>>({});
+  const [morphingWindowIds, setMorphingWindowIds] = useState<Record<string, boolean>>({});
+  const [draggingWindowId, setDraggingWindowId] = useState<string | null>(null);
+  const windowAnimTimersRef = useRef<Map<string, number>>(new Map());
   const [openMenu, setOpenMenu] = useState<OpenMenuType>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
@@ -501,6 +512,74 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     origX: number;
     origY: number;
   } | null>(null);
+
+  const clearWindowTimer = useCallback((timerKey: string) => {
+    const existing = windowAnimTimersRef.current.get(timerKey);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      windowAnimTimersRef.current.delete(timerKey);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timersMap = windowAnimTimersRef.current;
+    return () => {
+      for (const timerId of timersMap.values()) {
+        window.clearTimeout(timerId);
+      }
+      timersMap.clear();
+    };
+  }, []);
+
+  const scheduleEnterAnimation = useCallback(
+    (windowId: string) => {
+      clearWindowTimer(`enter:${windowId}`);
+      clearWindowTimer(`close:${windowId}`);
+      clearWindowTimer(`min:${windowId}`);
+      setClosingWindowIds((prev) => {
+        if (!prev[windowId]) return prev;
+        const next = { ...prev };
+        delete next[windowId];
+        return next;
+      });
+      setMinimizingWindowIds((prev) => {
+        if (!prev[windowId]) return prev;
+        const next = { ...prev };
+        delete next[windowId];
+        return next;
+      });
+      setEnteringWindowIds((prev) => ({ ...prev, [windowId]: true }));
+      const tid = window.setTimeout(() => {
+        windowAnimTimersRef.current.delete(`enter:${windowId}`);
+        setEnteringWindowIds((prev) => {
+          if (!prev[windowId]) return prev;
+          const next = { ...prev };
+          delete next[windowId];
+          return next;
+        });
+      }, 240);
+      windowAnimTimersRef.current.set(`enter:${windowId}`, tid);
+    },
+    [clearWindowTimer]
+  );
+
+  const scheduleBoundsTransition = useCallback(
+    (windowId: string) => {
+      clearWindowTimer(`morph:${windowId}`);
+      setMorphingWindowIds((prev) => ({ ...prev, [windowId]: true }));
+      const tid = window.setTimeout(() => {
+        windowAnimTimersRef.current.delete(`morph:${windowId}`);
+        setMorphingWindowIds((prev) => {
+          if (!prev[windowId]) return prev;
+          const next = { ...prev };
+          delete next[windowId];
+          return next;
+        });
+      }, 270);
+      windowAnimTimersRef.current.set(`morph:${windowId}`, tid);
+    },
+    [clearWindowTimer]
+  );
 
   const showToast = useCallback((text: string, isError = false) => {
     setStatusToast({ text, isError });
@@ -576,31 +655,6 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     }
   }, [windows.length]);
 
-  // Scoped keyboard shortcuts for Desktop workspace
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpenMenu(null);
-        setContextMenu(null);
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void onForceSave()
-          .then(() => showToast('Desktop salvo com sucesso.'))
-          .catch(() => showToast('Falha ao salvar desktop.', true));
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm' && activeWindowId) {
-        e.preventDefault();
-        setWindows((prev) =>
-          prev.map((w) => (w.id === activeWindowId ? { ...w, minimized: true } : w))
-        );
-        setActiveWindowId(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeWindowId, onForceSave, showToast]);
-
   // Global mouse drag handlers for floating windows
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -620,7 +674,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     };
 
     const handleMouseUp = () => {
-      dragSessionRef.current = null;
+      if (dragSessionRef.current) {
+        dragSessionRef.current = null;
+        setDraggingWindowId(null);
+      }
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -710,14 +767,24 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     return map;
   }, [shortcuts]);
 
-  const bringWindowToFront = useCallback((windowId: string) => {
-    zCounterRef.current += 1;
-    const nextZ = zCounterRef.current;
-    setActiveWindowId(windowId);
-    setWindows((prev) =>
-      prev.map((w) => (w.id === windowId ? { ...w, minimized: false, zIndex: nextZ } : w))
-    );
-  }, []);
+  const bringWindowToFront = useCallback(
+    (windowId: string) => {
+      const target = windowsRef.current.find((w) => w.id === windowId);
+      const wasHidden = Boolean(target?.minimized || minimizingWindowIds[windowId] || closingWindowIds[windowId]);
+      clearWindowTimer(`close:${windowId}`);
+      clearWindowTimer(`min:${windowId}`);
+      if (wasHidden) {
+        scheduleEnterAnimation(windowId);
+      }
+      zCounterRef.current += 1;
+      const nextZ = zCounterRef.current;
+      setActiveWindowId(windowId);
+      setWindows((prev) =>
+        prev.map((w) => (w.id === windowId ? { ...w, minimized: false, zIndex: nextZ } : w))
+      );
+    },
+    [clearWindowTimer, closingWindowIds, minimizingWindowIds, scheduleEnterAnimation]
+  );
 
   const openInternalAppWindow = useCallback(
     (appId: DesktopInternalAppId, forceMaximized?: boolean) => {
@@ -727,6 +794,19 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       const winId = `win_app_${appId}`;
       zCounterRef.current += 1;
       const nextZ = zCounterRef.current;
+
+      const existingNow = windowsRef.current.find((w) => w.mode === meta.mode);
+      if (existingNow) {
+        const willRestore = existingNow.minimized || Boolean(closingWindowIds[existingNow.id]) || Boolean(minimizingWindowIds[existingNow.id]);
+        const targetMaximized = forceMaximized ?? existingNow.maximized;
+        if (willRestore) {
+          scheduleEnterAnimation(existingNow.id);
+        } else if (targetMaximized !== existingNow.maximized) {
+          scheduleBoundsTransition(existingNow.id);
+        }
+      } else {
+        scheduleEnterAnimation(winId);
+      }
 
       setWindows((prev) => {
         const existing = prev.find((w) => w.mode === meta.mode);
@@ -773,7 +853,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       });
       setActiveWindowId(winId);
     },
-    []
+    [closingWindowIds, minimizingWindowIds, scheduleBoundsTransition, scheduleEnterAnimation]
   );
 
   const openTaskManagerWindow = useCallback(() => {
@@ -782,6 +862,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     const winId = 'win_task_manager';
     zCounterRef.current += 1;
     const nextZ = zCounterRef.current;
+
+    const existingNow = windowsRef.current.find((w) => w.mode === 'task-manager');
+    if (!existingNow || existingNow.minimized || closingWindowIds[existingNow.id] || minimizingWindowIds[existingNow.id]) {
+      scheduleEnterAnimation(winId);
+    }
 
     setWindows((prev) => {
       const existing = prev.find((w) => w.mode === 'task-manager');
@@ -819,7 +904,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       return [...prev, nextWin];
     });
     setActiveWindowId(winId);
-  }, []);
+  }, [closingWindowIds, minimizingWindowIds, scheduleEnterAnimation]);
 
   const openWindowUrl = useCallback(
     (
@@ -892,6 +977,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         zIndex: zCounterRef.current,
       };
 
+      scheduleEnterAnimation(winId);
       setWindows((prev) => [...prev, nextWin]);
       setActiveWindowId(winId);
     },
@@ -900,6 +986,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       onOpenPdfModal,
       onOpenPrivacyModal,
       openInternalAppWindow,
+      scheduleEnterAnimation,
       showToast,
       windows,
     ]
@@ -919,34 +1006,126 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     openInternalAppWindow(openAppSignal.app, openAppSignal.maximized);
   }, [openAppSignal, openInternalAppWindow]);
 
+  const closeWindowsByIds = useCallback(
+    (rawIds: string[]) => {
+      const ids = rawIds.filter((id) => !closingWindowIds[id]);
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+
+      if (activeWindowId && idSet.has(activeWindowId)) {
+        const nextTop = windowsRef.current
+          .filter((w) => !w.minimized && !idSet.has(w.id) && !closingWindowIds[w.id])
+          .sort((a, b) => a.zIndex - b.zIndex)
+          .slice(-1)[0];
+        setActiveWindowId(nextTop ? nextTop.id : null);
+      }
+
+      setClosingWindowIds((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = true;
+        return next;
+      });
+
+      for (const id of ids) {
+        clearWindowTimer(`enter:${id}`);
+        clearWindowTimer(`close:${id}`);
+        const tid = window.setTimeout(() => {
+          windowAnimTimersRef.current.delete(`close:${id}`);
+          setWindows((prev) => prev.filter((w) => w.id !== id));
+          setClosingWindowIds((prev) => {
+            if (!prev[id]) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+          setMorphingWindowIds((prev) => {
+            if (!prev[id]) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+        }, 170);
+        windowAnimTimersRef.current.set(`close:${id}`, tid);
+      }
+    },
+    [activeWindowId, clearWindowTimer, closingWindowIds]
+  );
+
+  const minimizeWindowsByIds = useCallback(
+    (rawIds: string[]) => {
+      const ids = rawIds.filter((id) => !minimizingWindowIds[id] && !closingWindowIds[id]);
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+
+      if (activeWindowId && idSet.has(activeWindowId)) {
+        const nextVisible = windowsRef.current
+          .filter((w) => !w.minimized && !idSet.has(w.id) && !minimizingWindowIds[w.id])
+          .sort((a, b) => a.zIndex - b.zIndex)
+          .slice(-1)[0];
+        setActiveWindowId(nextVisible ? nextVisible.id : null);
+      }
+
+      setMinimizingWindowIds((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = true;
+        return next;
+      });
+
+      for (const id of ids) {
+        clearWindowTimer(`enter:${id}`);
+        clearWindowTimer(`min:${id}`);
+        const tid = window.setTimeout(() => {
+          windowAnimTimersRef.current.delete(`min:${id}`);
+          setWindows((prev) =>
+            prev.map((w) => (w.id === id ? { ...w, minimized: true } : w))
+          );
+          setMinimizingWindowIds((prev) => {
+            if (!prev[id]) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+        }, 175);
+        windowAnimTimersRef.current.set(`min:${id}`, tid);
+      }
+    },
+    [activeWindowId, clearWindowTimer, closingWindowIds, minimizingWindowIds]
+  );
+
   const handleCloseWindow = (windowId: string) => {
-    const remaining = windows.filter((w) => w.id !== windowId);
-    setWindows(remaining);
-    if (activeWindowId === windowId) {
-      const nextTop = remaining
-        .filter((w) => !w.minimized)
-        .sort((a, b) => a.zIndex - b.zIndex)
-        .slice(-1)[0];
-      setActiveWindowId(nextTop ? nextTop.id : null);
-    }
+    closeWindowsByIds([windowId]);
   };
 
   const handleMinimizeWindow = (windowId: string) => {
-    setWindows((prev) =>
-      prev.map((w) => (w.id === windowId ? { ...w, minimized: true } : w))
-    );
-    if (activeWindowId === windowId) {
-      const nextVisible = windows
-        .filter((w) => !w.minimized && w.id !== windowId)
-        .sort((a, b) => a.zIndex - b.zIndex)
-        .slice(-1)[0];
-      setActiveWindowId(nextVisible ? nextVisible.id : null);
-    }
+    minimizeWindowsByIds([windowId]);
   };
+
+  // Scoped keyboard shortcuts for Desktop workspace
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setContextMenu(null);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void onForceSave()
+          .then(() => showToast('Desktop salvo com sucesso.'))
+          .catch(() => showToast('Falha ao salvar desktop.', true));
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm' && activeWindowId) {
+        e.preventDefault();
+        minimizeWindowsByIds([activeWindowId]);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeWindowId, minimizeWindowsByIds, onForceSave, showToast]);
 
   const handleToggleMaximizeWindow = (windowId: string) => {
     zCounterRef.current += 1;
     const nextZ = zCounterRef.current;
+    scheduleBoundsTransition(windowId);
     setWindows((prev) =>
       prev.map((w) =>
         w.id === windowId
@@ -958,7 +1137,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   };
 
   const handleTaskbarWindowClick = (win: FloatingWindowItem) => {
-    if (win.minimized) {
+    if (win.minimized || minimizingWindowIds[win.id]) {
       bringWindowToFront(win.id);
     } else if (activeWindowId === win.id) {
       handleMinimizeWindow(win.id);
@@ -971,12 +1150,14 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     if (windows.length === 0) return;
     const allMinimized = windows.every((w) => w.minimized);
     if (allMinimized) {
+      for (const w of windows) {
+        scheduleEnterAnimation(w.id);
+      }
       setWindows((prev) => prev.map((w) => ({ ...w, minimized: false })));
       const last = windows[windows.length - 1];
       if (last) setActiveWindowId(last.id);
     } else {
-      setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
-      setActiveWindowId(null);
+      minimizeWindowsByIds(windows.filter((w) => !w.minimized).map((w) => w.id));
     }
   };
 
@@ -1347,6 +1528,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           {windows.map((win) => {
             if (win.minimized) return null;
             const isActive = activeWindowId === win.id;
+            const isEntering = Boolean(enteringWindowIds[win.id]);
+            const isClosing = Boolean(closingWindowIds[win.id]);
+            const isMinimizing = Boolean(minimizingWindowIds[win.id]);
+            const isMorphing = Boolean(morphingWindowIds[win.id]) && draggingWindowId !== win.id;
             const internalAppId = modeToInternalAppId(win.mode);
             const hasLightTitlebar =
               activeTheme.id === 'win7' ||
@@ -1387,6 +1572,14 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 ? 'w-5 h-5 desktop-bevel-outset flex items-center justify-center cursor-pointer text-black'
                 : 'w-6 h-6 rounded bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer';
 
+            const animStateClass = isClosing
+              ? 'desktop-window-closing'
+              : isMinimizing
+              ? 'desktop-window-minimizing'
+              : isEntering
+              ? 'desktop-window-enter'
+              : '';
+
             return (
               <div
                 key={win.id}
@@ -1398,13 +1591,14 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 style={
                   win.maximized
                     ? {
-                        top: 0,
-                        left: 0,
+                        top: '0px',
+                        left: '0px',
                         width: '100%',
                         height: '100%',
                         zIndex: win.zIndex,
                         backgroundColor: activeTheme.windowFrameBg,
                         border: isRetroTheme ? activeTheme.windowBorderCss : undefined,
+                        borderRadius: '0px',
                       }
                     : {
                         top: `${win.y}px`,
@@ -1417,7 +1611,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         borderRadius: `${activeTheme.windowRadiusPx}px`,
                       }
                 }
-                className={`desktop-window absolute flex flex-col text-slate-900 overflow-hidden transition-shadow ${
+                className={`desktop-window ${animStateClass} ${
+                  isMorphing ? 'desktop-window-bounds-transition' : ''
+                } absolute flex flex-col text-slate-900 overflow-hidden ${
                   win.maximized
                     ? 'rounded-none'
                     : 'resize min-w-[300px] min-h-[240px]'
@@ -1438,6 +1634,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     if ((e.target as HTMLElement).closest('button, a')) return;
                     e.stopPropagation();
                     bringWindowToFront(win.id);
+                    setDraggingWindowId(win.id);
                     dragSessionRef.current = {
                       windowId: win.id,
                       startClientX: e.clientX,
@@ -1607,11 +1804,12 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       onToggleMaximizeWindow={handleToggleMaximizeWindow}
                       onCloseWindow={handleCloseWindow}
                       onMinimizeAll={() => {
-                        setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
-                        setActiveWindowId(null);
+                        minimizeWindowsByIds(windows.filter((w) => !w.minimized).map((w) => w.id));
                       }}
                       onCloseOtherWindows={() => {
-                        setWindows((prev) => prev.filter((w) => w.mode === 'task-manager'));
+                        closeWindowsByIds(
+                          windows.filter((w) => w.mode !== 'task-manager').map((w) => w.id)
+                        );
                         setActiveWindowId(win.id);
                       }}
                     />
@@ -1794,12 +1992,11 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setWindows((prev) => {
-                        const keep = [...prev]
-                          .sort((a, b) => b.zIndex - a.zIndex)
-                          .slice(0, 3);
-                        return keep;
-                      });
+                      const excessIds = [...windows]
+                        .sort((a, b) => b.zIndex - a.zIndex)
+                        .slice(3)
+                        .map((w) => w.id);
+                      closeWindowsByIds(excessIds);
                       showToast('Pilha de janelas reduzida para as 3 mais recentes.');
                     }}
                     className="px-2.5 py-1 text-[11px] font-semibold bg-rose-600 text-white rounded hover:bg-rose-500 cursor-pointer"
@@ -1912,8 +2109,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     type="button"
                     onClick={() => {
                       setContextMenu(null);
-                      setWindows([]);
-                      setActiveWindowId(null);
+                      closeWindowsByIds(windows.map((w) => w.id));
                     }}
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
                       isLightRetroMenu
@@ -3351,21 +3547,33 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 <strong className="text-slate-900">{activeTheme.name}</strong>
                 {desktopThemePref === 'auto' && ' (Seguindo padrão global do portal)'}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectDesktopTheme('auto');
-                  const globalDef = getSiteThemeDefinition(globalAdminThemeId);
-                  showToast(`Seguindo tema padrão do portal (${globalDef.name}).`);
-                }}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                  desktopThemePref === 'auto'
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                Usar padrão do portal ({getSiteThemeDefinition(globalAdminThemeId).name})
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onReplayThemeIntro && (
+                  <button
+                    type="button"
+                    onClick={() => onReplayThemeIntro(activeTheme.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Ver introdução</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectDesktopTheme('auto');
+                    const globalDef = getSiteThemeDefinition(globalAdminThemeId);
+                    showToast(`Seguindo tema padrão do portal (${globalDef.name}).`);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    desktopThemePref === 'auto'
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  Usar padrão do portal ({getSiteThemeDefinition(globalAdminThemeId).name})
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

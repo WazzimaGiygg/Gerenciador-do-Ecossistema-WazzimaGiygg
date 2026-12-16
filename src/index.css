@@ -247,3 +247,428 @@
     inset 0 0 0 1px rgba(255, 243, 214, 0.65),
     0 18px 42px rgba(10, 16, 38, 0.48);
 }
+
+/* =========================================================================
+   Desktop Window Lifecycle & Bounds Transitions (Open, Close, Maximize)
+   ========================================================================= */
+
+@keyframes desktopWindowOpen {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.desktop-window {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center center;
+  will-change: transform, opacity;
+  transition:
+    transform 170ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 160ms ease-in,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.desktop-window-enter {
+  animation: desktopWindowOpen 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.desktop-window-bounds-transition {
+  transition:
+    top 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 170ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 160ms ease-in,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.desktop-window-closing {
+  opacity: 0 !important;
+  transform: translate3d(0, 12px, 0) scale(0.94) !important;
+  pointer-events: none !important;
+}
+
+.desktop-window-minimizing {
+  opacity: 0 !important;
+  transform: translate3d(0, 28px, 0) scale(0.9) !important;
+  pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-window-enter {
+    animation: none;
+  }
+  .desktop-window,
+  .desktop-window-bounds-transition,
+  .desktop-window-closing,
+  .desktop-window-minimizing {
+    transition: none !important;
+  }
+}
+
+/* =========================================================================
+   Theme Intro / Boot Animations (All 14 WazzimaGiygg Desktop Themes)
+   ========================================================================= */
+
+@keyframes themeIntroCurtainEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes themeIntroCurtainExit {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.025);
+  }
+}
+
+@keyframes themeIntroCoreScale {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes themeIntroLinearFill {
+  0% {
+    transform: scaleX(0.05);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+/* Windows 1.0 stepped CRT scan reveal */
+@keyframes themeIntroWin1Scan {
+  0% {
+    clip-path: inset(0 0 100% 0);
+  }
+  100% {
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
+/* Windows 3.1 / 95 / 98 / Me bottom sweeping progress strip */
+@keyframes themeIntroBottomBarSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+@keyframes themeIntroFlagFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Windows XP 3-block marquee */
+@keyframes themeIntroXpMarquee {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+/* Windows 7 converging Aero glow orbs */
+@keyframes themeIntroWin7OrbA {
+  0% {
+    opacity: 0;
+    transform: translate(-54px, -44px) scale(0.4);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(-4px, -4px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes themeIntroWin7OrbB {
+  0% {
+    opacity: 0;
+    transform: translate(54px, -44px) scale(0.4);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(4px, -4px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes themeIntroWin7OrbC {
+  0% {
+    opacity: 0;
+    transform: translate(-54px, 44px) scale(0.4);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(-4px, 4px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes themeIntroWin7OrbD {
+  0% {
+    opacity: 0;
+    transform: translate(54px, 44px) scale(0.4);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(4px, 4px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+/* Windows 10 orbiting Fluent dots & Windows 11 Fluent arc */
+@keyframes themeIntroOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes themeIntroOrbitSpinReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes themeIntroWin11Bloom {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+
+/* Wikidiota comic ink stamp slam */
+@keyframes themeIntroComicStamp {
+  0% {
+    opacity: 0;
+    transform: scale(2.2) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-7deg);
+  }
+}
+
+/* Stardew Valley gentle cloud drift & Junimo bounce */
+@keyframes themeIntroStardewCloud {
+  0% {
+    transform: translateX(-24px);
+  }
+  100% {
+    transform: translateX(24px);
+  }
+}
+
+@keyframes themeIntroStardewBounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  45% {
+    transform: translateY(-10px) scale(0.96, 1.05);
+  }
+  70% {
+    transform: translateY(1px) scale(1.04, 0.96);
+  }
+}
+
+/* Team Fortress 2 industrial diagonal slam & reticle lock */
+@keyframes themeIntroTf2Slash {
+  0% {
+    opacity: 0;
+    transform: translateX(-60px) skewX(-14deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) skewX(-14deg);
+  }
+}
+
+/* Genshin Impact Celestia star pulse */
+@keyframes themeIntroGenshinStar {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-25deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.theme-intro-overlay {
+  animation: themeIntroCurtainEnter 220ms ease-out both;
+}
+
+.theme-intro-overlay-exit {
+  animation: themeIntroCurtainExit 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.theme-intro-core-scale {
+  animation: themeIntroCoreScale 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.theme-intro-linear-fill {
+  transform-origin: left center;
+  animation: themeIntroLinearFill 1550ms cubic-bezier(0.25, 0.8, 0.25, 1) 150ms both;
+}
+
+.theme-intro-win1-scan {
+  animation: themeIntroWin1Scan 650ms steps(12, end) both;
+}
+
+.theme-intro-bottom-sweep {
+  animation: themeIntroBottomBarSweep 1150ms linear infinite;
+}
+
+.theme-intro-flag-float {
+  animation: themeIntroFlagFloat 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.theme-intro-xp-marquee {
+  animation: themeIntroXpMarquee 1300ms linear infinite;
+}
+
+.theme-intro-win7-orb-a {
+  animation: themeIntroWin7OrbA 850ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.theme-intro-win7-orb-b {
+  animation: themeIntroWin7OrbB 850ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+.theme-intro-win7-orb-c {
+  animation: themeIntroWin7OrbC 850ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+.theme-intro-win7-orb-d {
+  animation: themeIntroWin7OrbD 850ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.theme-intro-orbit-spin {
+  animation: themeIntroOrbitSpin 1500ms linear infinite;
+}
+
+.theme-intro-orbit-spin-slow {
+  animation: themeIntroOrbitSpin 6000ms linear infinite;
+}
+
+.theme-intro-orbit-spin-rev {
+  animation: themeIntroOrbitSpinReverse 8500ms linear infinite;
+}
+
+.theme-intro-win11-bloom {
+  animation: themeIntroWin11Bloom 1800ms ease-out forwards;
+}
+
+.theme-intro-comic-stamp {
+  animation: themeIntroComicStamp 460ms cubic-bezier(0.22, 1, 0.36, 1) 280ms both;
+}
+
+.theme-intro-stardew-cloud {
+  animation: themeIntroStardewCloud 2400ms ease-in-out infinite alternate;
+}
+
+.theme-intro-stardew-bounce {
+  animation: themeIntroStardewBounce 900ms ease-in-out infinite;
+}
+
+.theme-intro-tf2-slash {
+  animation: themeIntroTf2Slash 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.theme-intro-genshin-star {
+  animation: themeIntroGenshinStar 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-intro-overlay,
+  .theme-intro-overlay-exit,
+  .theme-intro-core-scale,
+  .theme-intro-linear-fill,
+  .theme-intro-win1-scan,
+  .theme-intro-bottom-sweep,
+  .theme-intro-flag-float,
+  .theme-intro-xp-marquee,
+  .theme-intro-win7-orb-a,
+  .theme-intro-win7-orb-b,
+  .theme-intro-win7-orb-c,
+  .theme-intro-win7-orb-d,
+  .theme-intro-orbit-spin,
+  .theme-intro-orbit-spin-slow,
+  .theme-intro-orbit-spin-rev,
+  .theme-intro-win11-bloom,
+  .theme-intro-comic-stamp,
+  .theme-intro-stardew-cloud,
+  .theme-intro-stardew-bounce,
+  .theme-intro-tf2-slash,
+  .theme-intro-genshin-star {
+    animation: none !important;
+  }
+}
+
+
