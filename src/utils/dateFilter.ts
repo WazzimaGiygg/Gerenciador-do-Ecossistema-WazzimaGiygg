@@ -1,4 +1,4 @@
-export type DateFilterMode = 'all' | 'exact' | 'day' | 'month' | 'year' | 'custom';
+export type DateFilterMode = 'all' | 'yesterday' | 'exact' | 'day' | 'month' | 'year' | 'custom';
 
 export interface DateFilterValue {
   mode: DateFilterMode;
@@ -30,6 +30,16 @@ export function toLocalIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getYesterdayDate(referenceDate: Date = new Date()): Date {
+  const d = new Date(referenceDate);
+  d.setDate(d.getDate() - 1);
+  return d;
+}
+
+export function getYesterdayIsoDate(referenceDate: Date = new Date()): string {
+  return toLocalIsoDate(getYesterdayDate(referenceDate));
+}
+
 export function createDefaultDateFilter(referenceDate: Date = new Date()): DateFilterValue {
   return {
     mode: 'all',
@@ -40,8 +50,20 @@ export function createDefaultDateFilter(referenceDate: Date = new Date()): DateF
   };
 }
 
+export function createYesterdayDateFilter(referenceDate: Date = new Date()): DateFilterValue {
+  const yesterday = getYesterdayDate(referenceDate);
+  return {
+    mode: 'yesterday',
+    exactDate: toLocalIsoDate(yesterday),
+    day: yesterday.getDate(),
+    month: yesterday.getMonth() + 1,
+    year: yesterday.getFullYear(),
+  };
+}
+
 export function isDateFilterActive(filter: DateFilterValue): boolean {
   if (filter.mode === 'all') return false;
+  if (filter.mode === 'yesterday') return true;
   if (filter.mode === 'exact') return Boolean(filter.exactDate);
   if (filter.mode === 'day') return filter.day !== 'all';
   if (filter.mode === 'month') return filter.month !== 'all' || filter.year !== 'all';
@@ -52,6 +74,10 @@ export function isDateFilterActive(filter: DateFilterValue): boolean {
 export function matchesDateFilter(date: Date | null, filter: DateFilterValue): boolean {
   if (!isDateFilterActive(filter)) return true;
   if (!date || Number.isNaN(date.getTime())) return false;
+
+  if (filter.mode === 'yesterday') {
+    return toLocalIsoDate(date) === getYesterdayIsoDate();
+  }
 
   if (filter.mode === 'exact') {
     return toLocalIsoDate(date) === filter.exactDate;

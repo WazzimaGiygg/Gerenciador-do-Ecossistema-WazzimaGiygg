@@ -1161,7 +1161,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                     Limpar filtros
                   </button>
                 )}
-                {isAdmin && !hasActiveFilters && (
+                {isAdmin && (
                   <>
                     <button
                       type="button"
@@ -1169,16 +1169,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Inserir primeira linha
+                      {hasActiveFilters ? 'Nova atualização' : 'Inserir primeira linha'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={seeding}
-                      onClick={onSeedInitialData}
-                      className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
-                    >
-                      {seeding ? 'Importando...' : 'Carregar inicial'}
-                    </button>
+                    {!hasActiveFilters && (
+                      <button
+                        type="button"
+                        disabled={seeding}
+                        onClick={onSeedInitialData}
+                        className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                      >
+                        {seeding ? 'Importando...' : 'Carregar inicial'}
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -1609,7 +1611,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           Limpar filtros
                         </button>
                       )}
-                      {isAdmin && !hasActiveFilters && (
+                      {isAdmin && (
                         <>
                           <button
                             type="button"
@@ -1617,16 +1619,18 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            Inserir primeira linha
+                            {hasActiveFilters ? 'Nova atualização' : 'Inserir primeira linha'}
                           </button>
-                          <button
-                            type="button"
-                            disabled={seeding}
-                            onClick={onSeedInitialData}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer"
-                          >
-                            {seeding ? 'Importando...' : 'Carregar General_Updates inicial'}
-                          </button>
+                          {!hasActiveFilters && (
+                            <button
+                              type="button"
+                              disabled={seeding}
+                              onClick={onSeedInitialData}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer"
+                            >
+                              {seeding ? 'Importando...' : 'Carregar General_Updates inicial'}
+                            </button>
+                          )}
                         </>
                       )}
                     </div>

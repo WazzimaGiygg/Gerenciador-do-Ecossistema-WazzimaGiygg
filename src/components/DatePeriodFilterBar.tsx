@@ -2,8 +2,11 @@ import React from 'react';
 import { Calendar, X } from 'lucide-react';
 import {
   createDefaultDateFilter,
+  createYesterdayDateFilter,
   DateFilterMode,
   DateFilterValue,
+  formatIsoDatePt,
+  getYesterdayIsoDate,
   isDateFilterActive,
   MONTH_NAMES_PT,
 } from '../utils/dateFilter';
@@ -25,10 +28,15 @@ export const DatePeriodFilterBar: React.FC<DatePeriodFilterBarProps> = ({
 }) => {
   const heightCls = compact ? 'h-8' : 'h-9';
   const active = isDateFilterActive(value);
+  const yesterdayDayMonth = formatIsoDatePt(getYesterdayIsoDate()).slice(0, 5);
 
   const handleModeChange = (mode: DateFilterMode) => {
     if (mode === 'all') {
       onChange({ ...value, mode: 'all' });
+      return;
+    }
+    if (mode === 'yesterday') {
+      onChange(createYesterdayDateFilter());
       return;
     }
     const defaults = createDefaultDateFilter();
@@ -55,6 +63,7 @@ export const DatePeriodFilterBar: React.FC<DatePeriodFilterBarProps> = ({
               : 'bg-slate-50 border-slate-200 text-slate-700 focus:bg-white'
           }`}
         >
+          <option value="yesterday">Dia anterior ({yesterdayDayMonth})</option>
           <option value="all">Todas as datas</option>
           <option value="exact">Data exata</option>
           <option value="day">Por Dia</option>

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpenText,
+  Calendar,
   Download,
   FileText,
   FileUp,
@@ -20,7 +21,15 @@ import {
 } from '../types';
 import { SortDirection, SortField, SpreadsheetGrid } from './SpreadsheetGrid';
 import { DatePeriodFilterBar } from './DatePeriodFilterBar';
-import { DateFilterValue, formatDateShortPt, isDateFilterActive, ProjectDateScope } from '../utils/dateFilter';
+import {
+  createYesterdayDateFilter,
+  DateFilterValue,
+  formatDateShortPt,
+  formatIsoDatePt,
+  getYesterdayIsoDate,
+  isDateFilterActive,
+  ProjectDateScope,
+} from '../utils/dateFilter';
 import { getColorTheme, ResolvedCategoryItem } from '../utils/siteCategories';
 import { ResolvedUpdatePreset } from '../utils/updatePresets';
 
@@ -358,6 +367,65 @@ export const SpreadsheetWindowContent: React.FC<SpreadsheetWindowContentProps> =
             );
           })}
         </div>
+
+        {/* Active Previous-Day Performance Scope Notice */}
+        {dateFilter.mode === 'yesterday' ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2 bg-emerald-50/70 border border-emerald-200 rounded-lg text-xs text-emerald-950">
+            <div className="flex items-center gap-2 min-w-0">
+              <Calendar className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="truncate">
+                Exibindo apenas atualizações do <strong>dia anterior ({formatIsoDatePt(getYesterdayIsoDate())})</strong> para evitar sobrecarga na planilha
+                {' · '}
+                <span className="font-mono tabular-nums">
+                  {filteredUpdates.length} de {updates.length}
+                </span>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeDateFilter({
+                    ...dateFilter,
+                    mode: 'exact',
+                    exactDate: currentDateKey,
+                  })
+                }
+                className="px-2.5 py-1 text-[11px] font-medium text-emerald-900 bg-white border border-emerald-200 rounded hover:bg-emerald-100 transition-colors cursor-pointer"
+              >
+                Ver hoje ({currentDayMonthPt})
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDateFilter({ ...dateFilter, mode: 'all' })}
+                className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                Ver todas as datas
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700">
+            <div className="flex items-center gap-2 min-w-0">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">
+                Mostrando{' '}
+                <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  {filteredUpdates.length}
+                </span>{' '}
+                de{' '}
+                <span className="font-mono tabular-nums">{updates.length}</span> atualização(ões)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangeDateFilter(createYesterdayDateFilter())}
+              className="px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 transition-colors self-start sm:self-auto cursor-pointer"
+            >
+              Voltar para dia anterior ({formatIsoDatePt(getYesterdayIsoDate()).slice(0, 5)})
+            </button>
+          </div>
+        )}
 
         {/* Main Spreadsheet Component */}
         <SpreadsheetGrid

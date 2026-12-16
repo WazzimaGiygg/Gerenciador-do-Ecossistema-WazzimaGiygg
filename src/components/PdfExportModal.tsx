@@ -116,7 +116,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const todayIso = useMemo(() => toLocalIsoDate(now), [now]);
 
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>(() => {
-    if (defaultDateFilter?.mode === 'exact') return 'day';
+    if (defaultDateFilter?.mode === 'exact' || defaultDateFilter?.mode === 'yesterday') return 'day';
     if (defaultDateFilter?.mode === 'month') return 'month';
     if (defaultDateFilter?.mode === 'year') return 'year';
     return 'day';

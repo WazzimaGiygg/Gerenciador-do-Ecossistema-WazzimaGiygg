@@ -83,7 +83,7 @@ import { UnifiedUsersManager } from './components/UnifiedUsersManager';
 import { PrivacyModalTab, PrivacyShieldModal } from './components/PrivacyShieldModal';
 import {
   collectAvailableYears,
-  createDefaultDateFilter,
+  createYesterdayDateFilter,
   DateFilterValue,
   formatIsoDatePt,
   isDateFilterActive,
@@ -393,7 +393,7 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>(() => createYesterdayDateFilter());
   const [currentDateKey, setCurrentDateKey] = useState<string>(() => toLocalIsoDate(new Date()));
   const [projectDateScope, setProjectDateScope] = useState<ProjectDateScope>('today');
   const [sortField, setSortField] = useState<SortField>('createdAt');
