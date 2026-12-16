@@ -73,6 +73,7 @@ import {
 import { SortDirection, SortField } from './components/SpreadsheetGrid';
 import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
+import { FileExplorerWindowContent } from './components/FileExplorerWindowContent';
 import { JsonUploadModal } from './components/JsonUploadModal';
 import { TotpAuthModal } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
@@ -260,7 +261,8 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'daily' ||
       tabParam === 'commits' ||
       tabParam === 'users' ||
-      tabParam === 'firebase'
+      tabParam === 'firebase' ||
+      tabParam === 'files'
     ) {
       return { initialLaunchApp: tabParam, shareUid: null };
     }
@@ -2802,8 +2804,24 @@ export default function App() {
             onDeleteDocument={handleDeleteManagedDocument}
             onRecordTelemetry={bumpTelemetry}
             onImportJsonToLocalStore={handleSaveJsonFile}
+            onOpenFileExplorer={() => requestOpenDesktopApp('files')}
             syncingUsage={syncingUsage}
             onSignIn={() => void handleSignIn()}
+          />
+        );
+      case 'files':
+        return (
+          <FileExplorerWindowContent
+            isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
+            projects={projects}
+            updates={updates}
+            jsonFiles={jsonFiles}
+            adminInvites={adminInvites}
+            usageLogs={usageLogs}
+            onOpenJsonUpload={() => setJsonUploadOpen(true)}
+            onDeleteDocument={handleDeleteManagedDocument}
+            onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
           />
         );
       case 'sheet':

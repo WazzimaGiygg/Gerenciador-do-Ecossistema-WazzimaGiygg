@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileText,
   FileUp,
+  Folder,
   GitCommitHorizontal,
   Globe,
   Grid,
@@ -90,7 +91,8 @@ export type DesktopInternalAppId =
   | 'ecosystem'
   | 'commits'
   | 'users'
-  | 'firebase';
+  | 'firebase'
+  | 'files';
 
 export type DesktopWindowMode =
   | 'iframe'
@@ -101,7 +103,8 @@ export type DesktopWindowMode =
   | 'app-ecosystem'
   | 'app-commits'
   | 'app-users'
-  | 'app-firebase';
+  | 'app-firebase'
+  | 'app-files';
 
 const INTERNAL_APP_META: Record<
   DesktopInternalAppId,
@@ -133,9 +136,14 @@ const INTERNAL_APP_META: Record<
     mode: 'app-users',
   },
   firebase: {
-    title: 'Banco & JSON · Firestore',
+    title: 'Banco & Textos · Firestore',
     iconKey: 'database',
     mode: 'app-firebase',
+  },
+  files: {
+    title: 'Explorador de Arquivos · Pastas & Textos',
+    iconKey: 'folder',
+    mode: 'app-files',
   },
 };
 
@@ -153,6 +161,8 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'users';
     case 'app-firebase':
       return 'firebase';
+    case 'app-files':
+      return 'files';
     default:
       return null;
   }
@@ -260,6 +270,8 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
       return <BookOpen className={className} />;
     case 'file-text':
       return <FileText className={className} />;
+    case 'folder':
+      return <Folder className={className} />;
     case 'lock':
       return <Lock className={className} />;
     case 'message':
@@ -1828,6 +1840,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   <Activity className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                   <span>Gerenciador de Tarefas</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openInternalAppWindow('files')}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left font-medium cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Folder className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                  <span>Explorador de Arquivos</span>
+                </button>
                 <div
                   className={`my-1 border-t ${
                     isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
@@ -2083,6 +2105,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 'commits',
                 'users',
                 'firebase',
+                'files',
               ] as DesktopInternalAppId[]
             ).map((appId) => {
               const meta = INTERNAL_APP_META[appId];
@@ -3109,8 +3132,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 >
                   <option value="globe">Globo / Portal</option>
+                  <option value="folder">Pasta / Explorador</option>
                   <option value="book-open">Enciclopédia / Livro</option>
-                  <option value="file-text">Documento</option>
+                  <option value="file-text">Arquivo de Texto</option>
                   <option value="key">Criptografia / Chave</option>
                   <option value="shield">Privacidade / LGPD</option>
                   <option value="database">Banco de Dados</option>

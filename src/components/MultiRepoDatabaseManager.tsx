@@ -5,7 +5,8 @@ import {
   Database,
   Download,
   ExternalLink,
-  FileJson,
+  FileText,
+  Folder,
   FolderGit2,
   Lock,
   RefreshCw,
@@ -256,13 +257,14 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
     }
   };
 
-  const handleDownloadJson = (filename: string, data: unknown) => {
+  const handleDownloadJson = (filename: string, data: unknown, asTxt = false) => {
     const content = JSON.stringify(data, null, 2);
-    const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
+    const mime = asTxt ? 'text/plain;charset=utf-8;' : 'application/json;charset=utf-8;';
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = asTxt ? filename.replace(/\.json$/i, '.txt') : filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -532,7 +534,7 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                 inspectorTab === 'collections' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Coleções ({selectedRepo.collections.length})
+              Pastas / Coleções ({selectedRepo.collections.length})
             </button>
             <button
               type="button"
@@ -541,7 +543,7 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                 inspectorTab === 'firestore_docs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Documentos Firestore ({activeScan?.docs.length || 0})
+              Arquivos de Texto Firestore ({activeScan?.docs.length || 0})
             </button>
             <button
               type="button"
@@ -555,7 +557,7 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                 inspectorTab === 'github_jsons' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Arquivos .json no GitHub ({activeGithubFiles.length})
+              Arquivos de Texto no GitHub ({activeGithubFiles.length})
             </button>
           </div>
 
@@ -605,18 +607,22 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 bg-slate-50 border-b border-slate-200">
                   <tr className="text-slate-600 font-semibold">
-                    <th className="py-2.5 px-3 border-r border-slate-200">Coleção</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200">Pasta (Coleção)</th>
                     <th className="py-2.5 px-3 border-r border-slate-200">Estado de Acesso</th>
-                    <th className="py-2.5 px-3 border-r border-slate-200 text-right">Docs (até 40)</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 text-right">Arquivos de Texto (até 40)</th>
                     <th className="py-2.5 px-3 border-r border-slate-200 text-right">Espaço Medido</th>
-                    <th className="py-2.5 px-3 text-right">Maior Doc</th>
+                    <th className="py-2.5 px-3 text-right">Maior Arquivo</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {activeScan.collections.map((col) => (
                     <tr key={col.collection} className="hover:bg-slate-50">
                       <td className="py-2 px-3 border-r border-slate-200 font-mono font-medium text-slate-900">
-                        /{col.collection}
+                        <span className="inline-flex items-center gap-1.5">
+                          <Folder className="w-3.5 h-3.5 text-amber-500 fill-amber-100 shrink-0" />
+                          <span>/{col.collection}</span>
+                          <span className="text-[10px] font-sans text-slate-500 font-normal">(Pasta)</span>
+                        </span>
                       </td>
                       <td className="py-2 px-3 border-r border-slate-200">
                         {col.status === 'ok' ? (
@@ -705,12 +711,15 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                           isSel ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="font-mono font-medium text-slate-900 truncate">{d.label}</p>
-                          <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
-                            /{d.key}
-                            {docDate ? ` · ${formatDateShortPt(docDate)}` : ''}
-                          </p>
+                        <div className="min-w-0 flex items-center gap-2">
+                          <FileText className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-mono font-medium text-slate-900 truncate">{d.label}</p>
+                            <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
+                              Arquivo de texto · Pasta /{d.key}
+                              {docDate ? ` · ${formatDateShortPt(docDate)}` : ''}
+                            </p>
+                          </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="font-mono tabular-nums text-slate-700">{formatBytes(d.sizeBytes)}</span>
@@ -776,11 +785,13 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                           <button
                             type="button"
                             onClick={() =>
-                              handleDownloadJson(`${selectedRepo.repoSlug}_${selectedDoc.id}.json`, selectedDoc.rawObject)
+                              handleDownloadJson(`${selectedRepo.repoSlug}_${selectedDoc.id}.json`, selectedDoc.rawObject, true)
                             }
+                            title="Baixar Arquivo de Texto (.txt)"
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
+                            <span>.txt</span>
                           </button>
                         </div>
                       </div>
@@ -831,10 +842,12 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                         }`}
                       >
                         <div className="min-w-0 flex items-center gap-2">
-                          <FileJson className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <FileText className="w-3.5 h-3.5 text-sky-700 shrink-0" />
                           <div className="min-w-0">
                             <p className="font-mono font-medium text-slate-900 truncate">{file.name}</p>
-                            <p className="font-mono text-[11px] text-slate-500 truncate">{file.path}</p>
+                            <p className="font-mono text-[11px] text-slate-500 truncate">
+                              Arquivo de texto · {file.path}
+                            </p>
                           </div>
                         </div>
                         <span className="font-mono tabular-nums text-slate-700 shrink-0">
@@ -873,11 +886,13 @@ export const MultiRepoDatabaseManager: React.FC<MultiRepoDatabaseManagerProps> =
                             <button
                               type="button"
                               onClick={() =>
-                                handleDownloadJson(selectedGithubFile.entry.name, selectedGithubFile.content)
+                                handleDownloadJson(selectedGithubFile.entry.name, selectedGithubFile.content, true)
                               }
-                              className="p-1 text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
+                              title="Baixar Arquivo de Texto (.txt)"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
+                              <span>.txt</span>
                             </button>
                           </div>
                         </div>

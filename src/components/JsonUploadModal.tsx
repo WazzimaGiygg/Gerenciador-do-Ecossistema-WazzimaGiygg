@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileJson, Upload, X } from 'lucide-react';
+import { FileText, Upload, X } from 'lucide-react';
 import { BLUEPRINT_LIMITS } from '../types';
 import { computeJsonBytes, formatBytes } from '../utils/firebaseTelemetry';
 
@@ -119,8 +119,10 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
       <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div className="flex items-center gap-2">
-            <FileJson className="w-4 h-4 text-emerald-700" />
-            <h2 className="text-base font-semibold text-slate-900">Gravar Arquivo JSON no Firestore</h2>
+            <FileText className="w-4 h-4 text-sky-700" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Gravar Arquivo de Texto (JSON) no Firestore
+            </h2>
           </div>
           <button
             type="button"
@@ -134,7 +136,9 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Nome do arquivo JSON</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Nome do arquivo de texto (JSON)
+              </label>
               <input
                 type="text"
                 value={fileName}
@@ -146,7 +150,9 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Pasta lógica</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Pasta destino
+              </label>
               <input
                 type="text"
                 value={folder}
@@ -165,19 +171,26 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={BLUEPRINT_LIMITS.JSON_DESC_MAX}
-              placeholder="Descrição breve do JSON (opcional)"
+              placeholder="Descrição breve do arquivo de texto (opcional)"
               className="flex-1 min-w-[200px] h-9 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
             />
             <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer shrink-0">
               <Upload className="w-3.5 h-3.5" />
-              <span>Carregar .json</span>
-              <input type="file" accept=".json,application/json" onChange={handleFileInput} className="sr-only" />
+              <span>Carregar .json / .txt</span>
+              <input
+                type="file"
+                accept=".json,.txt,application/json,text/plain"
+                onChange={handleFileInput}
+                className="sr-only"
+              />
             </label>
           </div>
 
           <div>
             <div className="flex items-center justify-between text-xs mb-1">
-              <label className="font-medium text-slate-700">Conteúdo JSON (gravado como Map nativo)</label>
+              <label className="font-medium text-slate-700">
+                Conteúdo do Arquivo de Texto (estrutura JSON)
+              </label>
               <span className="font-mono text-slate-500 tabular-nums">
                 {formatBytes(validation.sizeBytes)} / {formatBytes(BLUEPRINT_LIMITS.JSON_MAX_BYTES)}
               </span>

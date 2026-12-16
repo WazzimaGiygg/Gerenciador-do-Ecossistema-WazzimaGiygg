@@ -324,4 +324,5 @@ export type ActiveWorkspaceTab =
   | 'desktop'
   | 'commits'
   | 'users'
-  | 'firebase';
+  | 'firebase'
+  | 'files';

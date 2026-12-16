@@ -5,7 +5,9 @@ import {
   Database,
   Download,
   ExternalLink,
-  FileJson,
+  FileText,
+  Folder,
+  FolderOpen,
   HardDrive,
   Plus,
   RefreshCw,
@@ -29,6 +31,7 @@ import {
   SessionTelemetry,
 } from '../utils/firebaseTelemetry';
 import { MultiRepoDatabaseManager } from './MultiRepoDatabaseManager';
+import { FileExplorerWindowContent } from './FileExplorerWindowContent';
 import { DatePeriodFilterBar } from './DatePeriodFilterBar';
 import {
   collectAvailableYears,
@@ -83,6 +86,7 @@ interface DatabaseManagementPanelProps {
     sizeBytes: number;
     published: boolean;
   }) => Promise<void>;
+  onOpenFileExplorer?: () => void;
   syncingUsage: boolean;
   onSignIn: () => void;
 }
@@ -132,10 +136,11 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
   onDeleteDocument,
   onRecordTelemetry,
   onImportJsonToLocalStore,
+  onOpenFileExplorer,
   syncingUsage,
   onSignIn,
 }) => {
-  const [scopeTab, setScopeTab] = useState<'local' | 'repos'>('local');
+  const [scopeTab, setScopeTab] = useState<'local' | 'explorer' | 'repos'>('local');
   const [collectionFilter, setCollectionFilter] = useState<'all' | ManagedCollectionName>('all');
   const [jsonSearch, setJsonSearch] = useState('');
   const [docDateFilter, setDocDateFilter] = useState<DateFilterValue>(() => createDefaultDateFilter());
@@ -367,13 +372,14 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
   const combinedTodayWrites = Math.max(telemetry.writes, todayPersistedLog?.writes || 0);
   const combinedTodayRealtime = Math.max(telemetry.realtimePushes, todayPersistedLog?.realtimePushes || 0);
 
-  const handleDownloadSingleJson = (docItem: UnifiedJsonDocument) => {
+  const handleDownloadSingleFile = (docItem: UnifiedJsonDocument, ext: 'txt' | 'json' = 'txt') => {
     const content = JSON.stringify(docItem.rawObject, null, 2);
-    const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
+    const mime = ext === 'txt' ? 'text/plain;charset=utf-8;' : 'application/json;charset=utf-8;';
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${docItem.collection}_${docItem.id}.json`;
+    a.download = `${docItem.collection}_${docItem.id}.${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -455,6 +461,16 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenFileExplorer && (
+            <button
+              type="button"
+              onClick={onOpenFileExplorer}
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
+              <span>Abrir Explorador (Janela)</span>
+            </button>
+          )}
           <a
             href={FIREBASE_META.consoleDataUrl}
             target="_blank"
@@ -485,8 +501,8 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         </div>
       </div>
 
-      {/* Scope Switcher: Local Database vs 7 WazzimaGiygg Repositories */}
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+      {/* Scope Switcher: Local Database, OS File Explorer, vs 7 WazzimaGiygg Repositories */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
         <button
           type="button"
           onClick={() => setScopeTab('local')}
@@ -495,6 +511,16 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
           }`}
         >
           Banco Central (Este Site)
+        </button>
+        <button
+          type="button"
+          onClick={() => setScopeTab('explorer')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+            scopeTab === 'explorer' ? 'bg-white text-sky-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+          <span>Explorador de Arquivos (Pastas &amp; Textos)</span>
         </button>
         <button
           type="button"
@@ -507,7 +533,19 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         </button>
       </div>
 
-      {scopeTab === 'repos' ? (
+      {scopeTab === 'explorer' ? (
+        <FileExplorerWindowContent
+          isAdmin={isAdmin}
+          isPrimaryAdmin={isPrimaryAdmin}
+          projects={projects}
+          updates={updates}
+          jsonFiles={jsonFiles}
+          adminInvites={adminInvites}
+          usageLogs={usageLogs}
+          onOpenJsonUpload={onOpenJsonUpload}
+          onDeleteDocument={onDeleteDocument}
+        />
+      ) : scopeTab === 'repos' ? (
         <MultiRepoDatabaseManager
           isAdmin={isAdmin}
           onRecordTelemetry={onRecordTelemetry}
@@ -609,9 +647,11 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Ocupação por Coleção</h3>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Ocupação por Pasta (Coleção)
+              </h3>
               <p className="text-xs text-slate-500">
-                Maior documento atual: <span className="font-mono tabular-nums">{formatBytes(maxDocAcrossDb)}</span> ({maxDocPercent}% do limite de 1 MiB)
+                Coleções classificadas como Pastas · Maior arquivo de texto: <span className="font-mono tabular-nums">{formatBytes(maxDocAcrossDb)}</span> ({maxDocPercent}% do limite de 1 MiB)
               </p>
             </div>
           </div>
@@ -619,10 +659,10 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                  <th className="py-2.5 px-3 border-r border-slate-200">Coleção</th>
-                  <th className="py-2.5 px-3 border-r border-slate-200 text-right">Docs</th>
+                  <th className="py-2.5 px-3 border-r border-slate-200">Pasta (Coleção)</th>
+                  <th className="py-2.5 px-3 border-r border-slate-200 text-right">Arquivos de Texto</th>
                   <th className="py-2.5 px-3 border-r border-slate-200 text-right">Espaço</th>
-                  <th className="py-2.5 px-3 border-r border-slate-200 text-right">Maior Doc</th>
+                  <th className="py-2.5 px-3 border-r border-slate-200 text-right">Maior Arquivo</th>
                   <th className="py-2.5 px-3">Política de Acesso</th>
                 </tr>
               </thead>
@@ -630,7 +670,11 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                 {storageBreakdown.map((row) => (
                   <tr key={row.collection} className="hover:bg-slate-50">
                     <td className="py-2.5 px-3 border-r border-slate-200 font-mono font-medium text-slate-900">
-                      /{row.collection}
+                      <span className="inline-flex items-center gap-1.5">
+                        <Folder className="w-3.5 h-3.5 text-amber-500 fill-amber-100 shrink-0" />
+                        <span>/{row.collection}</span>
+                        <span className="text-[10px] font-sans text-slate-500 font-normal">(Pasta)</span>
+                      </span>
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-200 text-right font-mono tabular-nums text-slate-700">
                       {row.count}
@@ -733,10 +777,10 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
         <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
-              Todos os Arquivos e Documentos JSON no Firebase ({filteredDocs.length})
+              Todos os Arquivos de Texto (JSON) nas Pastas do Firebase ({filteredDocs.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Inspecione, baixe ou gerencie cada documento JSON gravado nas coleções do banco <span className="font-mono">{FIREBASE_META.databaseId}</span>.
+              Todos os JSONs classificados como <strong>Arquivo de texto</strong> e coleções como <strong>Pastas</strong> em <span className="font-mono">{FIREBASE_META.databaseId}</span>.
             </p>
           </div>
 
@@ -747,7 +791,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                 type="search"
                 value={jsonSearch}
                 onChange={(e) => setJsonSearch(e.target.value)}
-                placeholder="Buscar ID ou campo JSON..."
+                placeholder="Buscar pasta ou arquivo de texto..."
                 className="h-8 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
@@ -755,25 +799,25 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
             <select
               value={collectionFilter}
               onChange={(e) => setCollectionFilter(e.target.value as 'all' | ManagedCollectionName)}
-              aria-label="Filtrar coleção"
+              aria-label="Filtrar pasta"
               className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
             >
-              <option value="all">Todas as coleções</option>
-              <option value="json_files">/json_files</option>
-              <option value="updates">/updates</option>
-              <option value="projects">/projects</option>
-              {isAdmin && <option value="admin_invites">/admin_invites</option>}
-              {isAdmin && <option value="usage_logs">/usage_logs</option>}
+              <option value="all">Todas as pastas</option>
+              <option value="json_files">Pasta: /json_files</option>
+              <option value="updates">Pasta: /updates</option>
+              <option value="projects">Pasta: /projects</option>
+              {isAdmin && <option value="admin_invites">Pasta: /admin_invites</option>}
+              {isAdmin && <option value="usage_logs">Pasta: /usage_logs</option>}
             </select>
 
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'sizeDesc' | 'collection' | 'label')}
-              aria-label="Ordenar documentos"
+              aria-label="Ordenar arquivos"
               className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
             >
               <option value="sizeDesc">Maior tamanho primeiro</option>
-              <option value="collection">Por coleção</option>
+              <option value="collection">Por pasta</option>
               <option value="label">Por nome / ID</option>
             </select>
 
@@ -791,7 +835,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                 className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Novo JSON</span>
+                <span>Novo Arquivo Texto</span>
               </button>
             )}
           </div>
@@ -803,8 +847,8 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
                 <tr className="text-slate-600 font-semibold">
-                  <th className="py-2.5 px-3 border-r border-slate-200">Caminho / Coleção</th>
-                  <th className="py-2.5 px-3 border-r border-slate-200">Documento JSON</th>
+                  <th className="py-2.5 px-3 border-r border-slate-200">Pasta (Coleção)</th>
+                  <th className="py-2.5 px-3 border-r border-slate-200">Arquivo de Texto</th>
                   <th className="py-2.5 px-3 border-r border-slate-200 text-right">Bytes</th>
                   <th className="py-2.5 px-3 text-right">Ações</th>
                 </tr>
@@ -813,7 +857,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                 {filteredDocs.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-10 px-4 text-center text-slate-500">
-                      Nenhum documento JSON encontrado para os filtros atuais.
+                      Nenhum arquivo de texto encontrado para os filtros atuais.
                     </td>
                   </tr>
                 ) : (
@@ -827,15 +871,19 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                           isSelected ? 'bg-emerald-50/50' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <td className="py-2.5 px-3 border-r border-slate-200 font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                          /{docItem.collection}
+                        <td className="py-2.5 px-3 border-r border-slate-200 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                            <span>/{docItem.collection}</span>
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 border-r border-slate-200 min-w-[180px]">
-                          <p className="font-mono font-medium text-slate-900 truncate max-w-[240px]">
-                            {docItem.label}
+                          <p className="font-mono font-medium text-slate-900 truncate max-w-[240px] flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                            <span className="truncate">{docItem.label}</span>
                           </p>
                           <p className="text-[11px] text-slate-500 truncate max-w-[240px]">
-                            {docItem.subtitle} · {docItem.updatedAtLabel}
+                            Arquivo de texto · {docItem.subtitle} · {docItem.updatedAtLabel}
                           </p>
                         </td>
                         <td className="py-2.5 px-3 border-r border-slate-200 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
@@ -864,8 +912,8 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => handleDownloadSingleJson(docItem)}
-                                title="Baixar .json"
+                                onClick={() => handleDownloadSingleFile(docItem, 'txt')}
+                                title="Baixar arquivo de texto (.txt)"
                                 className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
                               >
                                 <Download className="w-3.5 h-3.5" />
@@ -874,7 +922,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteKey(docItem.key)}
-                                  title="Excluir documento do Firestore"
+                                  title="Excluir arquivo do Firestore"
                                   className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -891,16 +939,21 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
             </table>
           </div>
 
-          {/* Right: Live JSON Inspector */}
+          {/* Right: Live Text File Inspector */}
           <div className="lg:col-span-5 bg-slate-50 flex flex-col max-h-[460px]">
             {selectedDoc ? (
               <>
                 <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex items-center gap-2">
-                    <FileJson className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span className="font-mono text-xs font-semibold text-slate-900 truncate">
-                      {selectedDoc.key}
-                    </span>
+                    <FileText className="w-4 h-4 text-sky-700 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="block font-mono text-xs font-semibold text-slate-900 truncate">
+                        {selectedDoc.key}
+                      </span>
+                      <span className="block text-[10px] text-slate-500">
+                        Tipo: Arquivo de texto · Pasta: /{selectedDoc.collection}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -922,10 +975,17 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadSingleJson(selectedDoc)}
+                      onClick={() => handleDownloadSingleFile(selectedDoc, 'txt')}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
+                      <span>.txt</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSingleFile(selectedDoc, 'json')}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
+                    >
                       <span>.json</span>
                     </button>
                   </div>
@@ -947,7 +1007,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
               </>
             ) : (
               <div className="p-8 text-center text-xs text-slate-500 m-auto">
-                Selecione um documento à esquerda para inspecionar o JSON gravado no Firestore.
+                Selecione um arquivo de texto à esquerda para visualizar o conteúdo.
               </div>
             )}
           </div>

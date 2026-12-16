@@ -75,6 +75,14 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
     description: 'Abrir página institucional compartilhável por UID',
   },
   {
+    id: 'internal-file-explorer',
+    name: 'Explorador de Arquivos',
+    url: 'internal://tab/files',
+    iconKey: 'folder',
+    menuTarget: 'menu_iniciar',
+    description: 'Navegador de pastas (coleções) e arquivos de texto',
+  },
+  {
     id: 'termos-servico',
     name: 'Termos de Serviço',
     url: 'https://wazzimagiygg.com/pdf/?uid=Termos%20de%20Servi%C3%A7o.pdf',
@@ -292,11 +300,19 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
   },
   {
     id: 'internal-firebase',
-    name: 'Banco & JSON (Firestore)',
+    name: 'Banco & Textos (Firestore)',
     url: 'internal://tab/firebase',
     iconKey: 'database',
     menuTarget: 'ferramentas',
-    description: 'Gestão de coleções, uso e documentos JSON',
+    description: 'Gestão de pastas (coleções), uso e arquivos de texto',
+  },
+  {
+    id: 'internal-file-explorer-tools',
+    name: 'Explorador de Arquivos',
+    url: 'internal://tab/files',
+    iconKey: 'folder',
+    menuTarget: 'ferramentas',
+    description: 'Navegar em pastas e arquivos de texto como em um sistema operacional',
   },
   {
     id: 'internal-pdf',
@@ -449,6 +465,15 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
     y: 3,
     source: 'internal',
   },
+  {
+    id: 'shortcut-file-explorer',
+    title: 'Explorador de Arquivos',
+    url: 'internal://tab/files',
+    iconKey: 'folder',
+    x: 2,
+    y: 4,
+    source: 'internal',
+  },
 ];
 
 export function isValidDesktopUrl(raw: string): boolean {
@@ -488,7 +513,8 @@ export function parseInternalAction(
       tab === 'desktop' ||
       tab === 'commits' ||
       tab === 'users' ||
-      tab === 'firebase'
+      tab === 'firebase' ||
+      tab === 'files'
     ) {
       return { kind: 'tab', tab };
     }
