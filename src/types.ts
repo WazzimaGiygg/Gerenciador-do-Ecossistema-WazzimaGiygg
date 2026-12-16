@@ -325,4 +325,5 @@ export type ActiveWorkspaceTab =
   | 'commits'
   | 'users'
   | 'firebase'
-  | 'files';
+  | 'files'
+  | 'minesweeper';

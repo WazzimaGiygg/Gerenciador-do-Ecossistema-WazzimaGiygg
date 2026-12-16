@@ -75,6 +75,7 @@ import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/Ad
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
 import { FileExplorerWindowContent } from './components/FileExplorerWindowContent';
 import { JsonUploadModal } from './components/JsonUploadModal';
+import { MinesweeperWindowContent } from './components/MinesweeperWindowContent';
 import { TotpAuthModal } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
 import { GitHubCommitEntry } from './services/githubCommitsService';
@@ -262,7 +263,8 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'commits' ||
       tabParam === 'users' ||
       tabParam === 'firebase' ||
-      tabParam === 'files'
+      tabParam === 'files' ||
+      tabParam === 'minesweeper'
     ) {
       return { initialLaunchApp: tabParam, shareUid: null };
     }
@@ -2824,6 +2826,8 @@ export default function App() {
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
           />
         );
+      case 'minesweeper':
+        return <MinesweeperWindowContent />;
       case 'sheet':
       default:
         return (

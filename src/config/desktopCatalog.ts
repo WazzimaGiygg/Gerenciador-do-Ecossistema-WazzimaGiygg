@@ -83,6 +83,14 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
     description: 'Navegador de pastas (coleções) e arquivos de texto',
   },
   {
+    id: 'internal-minesweeper',
+    name: 'Campo Minado',
+    url: 'internal://tab/minesweeper',
+    iconKey: 'bomb',
+    menuTarget: 'menu_iniciar',
+    description: 'Jogo clássico de Campo Minado integrado ao Desktop',
+  },
+  {
     id: 'termos-servico',
     name: 'Termos de Serviço',
     url: 'https://wazzimagiygg.com/pdf/?uid=Termos%20de%20Servi%C3%A7o.pdf',
@@ -315,6 +323,14 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
     description: 'Navegar em pastas e arquivos de texto como em um sistema operacional',
   },
   {
+    id: 'internal-minesweeper-tools',
+    name: 'Campo Minado (Jogo)',
+    url: 'internal://tab/minesweeper',
+    iconKey: 'bomb',
+    menuTarget: 'ferramentas',
+    description: 'Abrir o jogo clássico Campo Minado com recordes locais',
+  },
+  {
     id: 'internal-pdf',
     name: 'Exportar Relatório PDF',
     url: 'internal://action/pdf',
@@ -474,6 +490,15 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
     y: 4,
     source: 'internal',
   },
+  {
+    id: 'shortcut-minesweeper',
+    title: 'Campo Minado',
+    url: 'internal://tab/minesweeper',
+    iconKey: 'bomb',
+    x: 2,
+    y: 5,
+    source: 'internal',
+  },
 ];
 
 export function isValidDesktopUrl(raw: string): boolean {
@@ -514,7 +539,8 @@ export function parseInternalAction(
       tab === 'commits' ||
       tab === 'users' ||
       tab === 'firebase' ||
-      tab === 'files'
+      tab === 'files' ||
+      tab === 'minesweeper'
     ) {
       return { kind: 'tab', tab };
     }

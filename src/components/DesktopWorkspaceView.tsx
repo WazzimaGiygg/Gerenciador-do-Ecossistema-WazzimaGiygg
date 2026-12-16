@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   AppWindow,
   Bell,
+  Bomb,
   BookOpen,
   Braces,
   Check,
@@ -92,7 +93,8 @@ export type DesktopInternalAppId =
   | 'commits'
   | 'users'
   | 'firebase'
-  | 'files';
+  | 'files'
+  | 'minesweeper';
 
 export type DesktopWindowMode =
   | 'iframe'
@@ -104,7 +106,8 @@ export type DesktopWindowMode =
   | 'app-commits'
   | 'app-users'
   | 'app-firebase'
-  | 'app-files';
+  | 'app-files'
+  | 'app-minesweeper';
 
 const INTERNAL_APP_META: Record<
   DesktopInternalAppId,
@@ -145,6 +148,11 @@ const INTERNAL_APP_META: Record<
     iconKey: 'folder',
     mode: 'app-files',
   },
+  minesweeper: {
+    title: 'Campo Minado',
+    iconKey: 'bomb',
+    mode: 'app-minesweeper',
+  },
 };
 
 function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | null {
@@ -163,6 +171,8 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'firebase';
     case 'app-files':
       return 'files';
+    case 'app-minesweeper':
+      return 'minesweeper';
     default:
       return null;
   }
@@ -272,6 +282,8 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
       return <FileText className={className} />;
     case 'folder':
       return <Folder className={className} />;
+    case 'bomb':
+      return <Bomb className={className} />;
     case 'lock':
       return <Lock className={className} />;
     case 'message':
@@ -2106,6 +2118,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 'users',
                 'firebase',
                 'files',
+                'minesweeper',
               ] as DesktopInternalAppId[]
             ).map((appId) => {
               const meta = INTERNAL_APP_META[appId];
@@ -3133,6 +3146,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 >
                   <option value="globe">Globo / Portal</option>
                   <option value="folder">Pasta / Explorador</option>
+                  <option value="bomb">Campo Minado / Bomba</option>
                   <option value="book-open">Enciclopédia / Livro</option>
                   <option value="file-text">Arquivo de Texto</option>
                   <option value="key">Criptografia / Chave</option>
