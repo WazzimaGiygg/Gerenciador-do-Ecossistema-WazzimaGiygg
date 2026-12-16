@@ -13,6 +13,18 @@ User-agent: heritrix
 Disallow: /
 User-agent: Archive-It
 Disallow: /
+User-agent: archive-it.org
+Disallow: /
+User-agent: web.archive.org
+Disallow: /
+User-agent: web-static.archive.org
+Disallow: /
+User-agent: wayback.archive.org
+Disallow: /
+User-agent: save.archive.org
+Disallow: /
+User-agent: archive.org
+Disallow: /
 User-agent: SavePageNow
 Disallow: /
 User-agent: SPN2
@@ -54,6 +66,8 @@ Disallow: /
 User-agent: ArchiveTeam
 Disallow: /
 User-agent: archive-team
+Disallow: /
+User-agent: ArchiveBox
 Disallow: /
 User-agent: archive.today
 Disallow: /

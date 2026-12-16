@@ -259,9 +259,9 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
   },
   {
     id: 'http-server-403-nostore',
-    title: 'Camada 9 · Rejeição HTTP 403 & Cache-Control no-store no Servidor',
-    mechanism: 'Middleware de resposta 403 para bots/Memento/Referer de arquivo + Cache-Control: no-store',
-    scope: 'Impede que crawlers do Wayback Machine, SavePageNow e CommonCrawl recebam ou armazenem páginas.',
+    title: 'Camada 9 · Rejeição HTTP 403, robots.txt & Cache-Control no-store',
+    mechanism: 'Servidor Express + robots.txt Disallow: / + HTTP 403 para bots/Memento/Wayback + Cache-Control: no-store',
+    scope: 'Impede que crawlers do Wayback Machine, SavePageNow e CommonCrawl recebam, indexem ou salvem páginas.',
   },
   {
     id: 'webrtc-windowopen-guard',
@@ -274,6 +274,12 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
     title: 'Camada 11 · Bloqueio de Incorporação em Iframe (Exceto Google AI Studio)',
     mechanism: 'CSP frame-ancestors + validação estrita de window.top, ancestorOrigins e referrer para aistudio.google.com',
     scope: 'Impede exibição do site dentro de iframes de terceiros, liberando apenas acesso direto e Google AI Studio.',
+  },
+  {
+    id: 'login-only-data-isolation',
+    title: 'Camada 12 · Isolamento Total de Dados Pós-Login (Google + TOTP)',
+    mechanism: 'Regras Firestore isPortalAuthenticated() + bloqueio pré-login de listeners, caches e DOM',
+    scope: 'Garante que nenhum dado de projetos, updates, arquivos ou configurações apareça sem login autenticado.',
   },
 ];
 
@@ -537,7 +543,7 @@ function hasWaybackGlobalInjection(win: Record<string, unknown>): boolean {
       ];
       for (const ind of indicators) {
         if (
-          /(web\.archive\.org|archive\.org\/web\/|archive-it\.org\/web\/|\/_static\/js\/wombat|replayweb\.page|perma\.cc|ghostarchive\.org|archive\.today|archive\.is|archive\.ph)/i.test(
+          /(web\.archive\.org|web-static\.archive\.org|archive\.org\/web\/|archive-it\.org\/web\/|\/_static\/js\/wombat|replayweb\.page|perma\.cc|ghostarchive\.org|archive\.today|archive\.is|archive\.ph)/i.test(
             ind
           ) ||
           isArchiveQueryOrPath(ind)
@@ -558,12 +564,39 @@ function hasWaybackGlobalInjection(win: Record<string, unknown>): boolean {
       typeof window.history?.pushState === 'function'
         ? window.history.pushState.toString()
         : '';
-    const wombatSig = /wombat|wb_wombat|__wb_|pywb|web\.archive\.org|ait-client-rewrite|wb_rewrite/i;
+    const wombatSig = /wombat|wb_wombat|__wb_|pywb|web\.archive\.org|web-static\.archive\.org|ait-client-rewrite|wb_rewrite/i;
     if (wombatSig.test(fnFetch) || wombatSig.test(fnPushState)) {
       return true;
     }
   } catch {
     // Ignore cross-origin checks
+  }
+  return false;
+}
+
+function hasWaybackHtmlCommentMarker(): boolean {
+  if (typeof document === 'undefined' || !document.documentElement) return false;
+  try {
+    const walker = document.createTreeWalker(
+      document.documentElement,
+      NodeFilter.SHOW_COMMENT
+    );
+    let current = walker.nextNode();
+    let inspected = 0;
+    while (current && inspected < 40) {
+      inspected += 1;
+      const txt = current.nodeValue || '';
+      if (
+        /FILE ARCHIVED ON|BY THE INTERNET ARCHIVE|End Wayback Rewrite JS Include|playback timings|Wayback Machine/i.test(
+          txt
+        )
+      ) {
+        return true;
+      }
+      current = walker.nextNode();
+    }
+  } catch {
+    // Ignore restricted DOM traversal
   }
   return false;
 }
@@ -927,7 +960,7 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
     }
   }
 
-  if (hasWaybackGlobalInjection(win)) {
+  if (hasWaybackGlobalInjection(win) || hasWaybackHtmlCommentMarker()) {
     return {
       allowed: false,
       reason: `${CHRONUS_DENIED_MESSAGE} (Camada de reescrita Wombat JS / Wayback Machine detectada)`,
@@ -960,7 +993,7 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
       document.getElementById('__wb_spinning_logo__') ||
       document.getElementById('wm-ipp-style') ||
       document.querySelector(
-        '[id^="wm-ipp"], [data-wb-orig-src], [data-wb-orig-href], link[href*="web.archive.org"], link[href*="/_static/css/"], script[src*="archive.org"], script[src*="archive-it.org"], script[src*="web.archive.org"], script[src*="ait-client-rewrite"], script[src*="bundle-playback"], script[src*="/_static/js/wombat"], script[src*="pywb"], script[src*="replayweb"], iframe[src*="web.archive.org"], iframe[src*="archive.today"], iframe[src*="archive.is"], iframe[src*="archive.ph"], iframe[src*="perma.cc"], script[src*="fandom.com"], script[src*="nocookie.net"], script[src*="wikidot.com"], script[src*="wdfiles.com"], script[src*="wikimedia.org"], script[src*=".onion"], iframe[src*=".onion"], link[rel~="onion-location" i], meta[http-equiv="onion-location" i], meta[name="onion-location" i]'
+        '[id^="wm-ipp"], [data-wb-orig-src], [data-wb-orig-href], link[href*="web.archive.org"], link[href*="web-static.archive.org"], link[href*="/_static/css/"], link[href*="banner-styles.css"], link[href*="iconochive.css"], script[src*="archive.org"], script[src*="web-static.archive.org"], script[src*="archive-it.org"], script[src*="web.archive.org"], script[src*="ait-client-rewrite"], script[src*="bundle-playback"], script[src*="/_static/js/wombat"], script[src*="pywb"], script[src*="replayweb"], iframe[src*="web.archive.org"], iframe[src*="archive.today"], iframe[src*="archive.is"], iframe[src*="archive.ph"], iframe[src*="perma.cc"], script[src*="fandom.com"], script[src*="nocookie.net"], script[src*="wikidot.com"], script[src*="wdfiles.com"], script[src*="wikimedia.org"], script[src*=".onion"], iframe[src*=".onion"], link[rel~="onion-location" i], meta[http-equiv="onion-location" i], meta[name="onion-location" i]'
       )
     ) {
       return {
@@ -1162,6 +1195,30 @@ export function clearNonEssentialBrowserData(): number {
   recordBlockedEvent('Higienização Local', `${removed} item(ns) não essencial(is) limpo(s)`);
   notifyListeners();
   return removed;
+}
+
+export function clearSensitivePortalSessionData(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem('totp_verified_uid');
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+  try {
+    const keys = Object.keys(window.localStorage);
+    for (const k of keys) {
+      if (
+        k === 'wzm_desktop_workspace_v1' ||
+        k === 'wzzm_gh_repos_cache_v1' ||
+        k === 'wzzm_gh_commits_cache_v1' ||
+        k.startsWith('central_updates_telemetry_')
+      ) {
+        window.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore localStorage restrictions
+  }
 }
 
 function safeOverrideProperty(
@@ -1491,7 +1548,58 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
     }
   }
 
-  // 10. Evaluate environment protection immediately
+  // 10. Install runtime setter traps for Wayback / Wombat globals
+  const archiveTrapSubscribers = new Set<(result: TrackingProtectionResult) => void>();
+  const wombatTrapKeys = [
+    '__wm',
+    '_wb_wombat',
+    '_WBWombat',
+    'WB_wombat_Init',
+    'Wombat',
+    'wbinfo',
+    '__WB_pmw',
+    'archive_analytics',
+  ] as const;
+
+  for (const trapKey of wombatTrapKeys) {
+    try {
+      const own = Object.getOwnPropertyDescriptor(window, trapKey);
+      if (own && own.configurable === false) continue;
+      if ((window as unknown as Record<string, unknown>)[trapKey] !== undefined) continue;
+      Object.defineProperty(window, trapKey, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          return undefined;
+        },
+        set() {
+          const blocked: TrackingProtectionResult = {
+            allowed: false,
+            reason: `${CHRONUS_DENIED_MESSAGE} (Tentativa de inicialização do Wayback Machine / Wombat JS bloqueada)`,
+            layer: 'wombat-runtime-trap',
+            checkedAt: Date.now(),
+          };
+          state.protectionStatus = blocked;
+          state.trackersBlocked += 1;
+          recordBlockedEvent('wombat-runtime-trap', trapKey);
+          clearSensitivePortalSessionData();
+          try {
+            window.stop();
+          } catch {
+            // Ignore window.stop restrictions
+          }
+          notifyListeners();
+          archiveTrapSubscribers.forEach((cb) => cb(blocked));
+        },
+      });
+    } catch {
+      // Ignore restricted window globals
+    }
+  }
+
+  (window as unknown as Record<string, unknown>).__wzmArchiveTrapSubscribers = archiveTrapSubscribers;
+
+  // 11. Evaluate environment protection immediately
   state.protectionStatus = evaluateTrackingProtection();
   if (!state.protectionStatus.allowed && state.protectionStatus.layer) {
     state.trackersBlocked += 1;
@@ -1499,6 +1607,12 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
       state.protectionStatus.layer,
       state.protectionStatus.reason || CHRONUS_DENIED_MESSAGE
     );
+    clearSensitivePortalSessionData();
+    try {
+      window.stop();
+    } catch {
+      // Ignore window.stop restrictions
+    }
   }
 
   notifyListeners();
@@ -1512,6 +1626,25 @@ export function installAntiTrackingWatchers(
     return () => {};
   }
 
+  const trapSet = (
+    window as unknown as {
+      __wzmArchiveTrapSubscribers?: Set<(result: TrackingProtectionResult) => void>;
+    }
+  ).__wzmArchiveTrapSubscribers;
+  if (trapSet) {
+    trapSet.add(onBlocked);
+  }
+
+  const triggerBlocked = (check: TrackingProtectionResult) => {
+    clearSensitivePortalSessionData();
+    try {
+      window.stop();
+    } catch {
+      // Ignore window.stop restrictions
+    }
+    onBlocked(check);
+  };
+
   const runPass = () => {
     if (document.body) {
       scrubTrackingDomNodes(document.body);
@@ -1519,7 +1652,7 @@ export function installAntiTrackingWatchers(
     const check = evaluateTrackingProtection();
     state.protectionStatus = check;
     if (!check.allowed) {
-      onBlocked(check);
+      triggerBlocked(check);
     }
     notifyListeners();
   };
@@ -1531,7 +1664,9 @@ export function installAntiTrackingWatchers(
   }
 
   if (typeof MutationObserver === 'undefined') {
-    return () => {};
+    return () => {
+      trapSet?.delete(onBlocked);
+    };
   }
 
   const observer = new MutationObserver((mutations) => {
@@ -1553,7 +1688,7 @@ export function installAntiTrackingWatchers(
     const check = evaluateTrackingProtection();
     state.protectionStatus = check;
     if (!check.allowed) {
-      onBlocked(check);
+      triggerBlocked(check);
     }
 
     if (
@@ -1573,6 +1708,7 @@ export function installAntiTrackingWatchers(
   });
 
   return () => {
+    trapSet?.delete(onBlocked);
     observer.disconnect();
   };
 }

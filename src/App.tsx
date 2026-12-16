@@ -78,7 +78,7 @@ import { JsonUploadModal } from './components/JsonUploadModal';
 import { MinesweeperWindowContent } from './components/MinesweeperWindowContent';
 import { TotpAuthModal } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
-import { GitHubCommitEntry } from './services/githubCommitsService';
+import { clearCachedGitHubData, GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
 import { PdfExportModal } from './components/PdfExportModal';
 import { UnifiedUsersManager } from './components/UnifiedUsersManager';
@@ -96,6 +96,7 @@ import {
 } from './utils/dateFilter';
 import { CHRONUS_DENIED_MESSAGE } from './lib/trackingNetworkRules';
 import {
+  clearSensitivePortalSessionData,
   evaluateTrackingProtection,
   installAntiTrackingWatchers,
   TrackingProtectionResult,
@@ -190,47 +191,6 @@ function sanitizeDesktopShortcutList(rawList: unknown): DesktopShortcutItem[] {
     if (clean.length >= BLUEPRINT_LIMITS.DESKTOP_SHORTCUTS_MAX) break;
   }
   return clean;
-}
-
-function loadGuestDesktopWorkspace(): {
-  shortcuts: DesktopShortcutItem[];
-  wallpaperId: DesktopWallpaperId;
-  themeId: DesktopThemePreference;
-} {
-  if (typeof window === 'undefined') {
-    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
-  }
-  try {
-    const raw = window.localStorage.getItem(GUEST_DESKTOP_STORAGE_KEY);
-    if (!raw) {
-      return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
-    }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const shortcuts = Array.isArray(parsed.shortcuts)
-      ? sanitizeDesktopShortcutList(parsed.shortcuts)
-      : DEFAULT_DESKTOP_SHORTCUTS;
-    const wallpaperId = isValidWallpaperId(parsed.wallpaperId) ? parsed.wallpaperId : 'default';
-    const themeId = isValidDesktopThemePref(parsed.themeId) ? parsed.themeId : 'auto';
-    return { shortcuts, wallpaperId, themeId };
-  } catch {
-    return { shortcuts: DEFAULT_DESKTOP_SHORTCUTS, wallpaperId: 'default', themeId: 'auto' };
-  }
-}
-
-function saveGuestDesktopWorkspace(
-  shortcuts: DesktopShortcutItem[],
-  wallpaperId: DesktopWallpaperId,
-  themeId: DesktopThemePreference
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      GUEST_DESKTOP_STORAGE_KEY,
-      JSON.stringify({ shortcuts, wallpaperId, themeId })
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
 }
 
 function parseWorkspaceRouteFromLocation(): {
@@ -355,16 +315,10 @@ export default function App() {
   >('idle');
   const [ecosystemCreateTrigger, setEcosystemCreateTrigger] = useState(0);
 
-  // Desktop workspace state (Firestore /desktop/{uid} for verified users, localStorage for visitors)
-  const [desktopShortcuts, setDesktopShortcuts] = useState<DesktopShortcutItem[]>(
-    () => loadGuestDesktopWorkspace().shortcuts
-  );
-  const [desktopWallpaperId, setDesktopWallpaperId] = useState<DesktopWallpaperId>(
-    () => loadGuestDesktopWorkspace().wallpaperId
-  );
-  const [desktopThemePref, setDesktopThemePref] = useState<DesktopThemePreference>(
-    () => loadGuestDesktopWorkspace().themeId
-  );
+  // Desktop workspace state (loaded exclusively after verified login + TOTP from Firestore /desktop/{uid})
+  const [desktopShortcuts, setDesktopShortcuts] = useState<DesktopShortcutItem[]>([]);
+  const [desktopWallpaperId, setDesktopWallpaperId] = useState<DesktopWallpaperId>('default');
+  const [desktopThemePref, setDesktopThemePref] = useState<DesktopThemePreference>('auto');
   const [desktopUnsaved, setDesktopUnsaved] = useState(false);
   const [desktopSaving, setDesktopSaving] = useState(false);
 
@@ -460,6 +414,23 @@ export default function App() {
 
   useEffect(() => {
     return installAntiTrackingWatchers((blockedResult) => {
+      clearSensitivePortalSessionData();
+      clearCachedGitHubData();
+      setProjects([]);
+      setUpdates([]);
+      setJsonFiles([]);
+      setEcosystemPages([]);
+      setTargetedEcosystemPage(null);
+      setTargetedEcosystemStatus('idle');
+      setAdminInvites([]);
+      setTotpStatuses([]);
+      setUsageLogs([]);
+      setFirestoreCategories([]);
+      setSavedUpdatePresets([]);
+      setSiteExtensions([]);
+      setSiteSettings(null);
+      setDesktopShortcuts([]);
+      document.title = CHRONUS_DENIED_MESSAGE;
       setTrackingProtection(blockedResult);
     });
   }, []);
@@ -1264,13 +1235,12 @@ export default function App() {
     };
   }, [canAccessPortal, activeEcosystemShareUid, ecosystemPages, isAdmin, bumpTelemetry]);
 
-  // 9. Desktop Workspace loader (/desktop/{uid} for verified users)
+  // 9. Desktop Workspace loader (/desktop/{uid} strictly for authenticated users)
   useEffect(() => {
     if (!canAccessPortal || !user) {
-      const guest = loadGuestDesktopWorkspace();
-      setDesktopShortcuts(guest.shortcuts);
-      setDesktopWallpaperId(guest.wallpaperId);
-      setDesktopThemePref(guest.themeId);
+      setDesktopShortcuts([]);
+      setDesktopWallpaperId('default');
+      setDesktopThemePref('auto');
       setDesktopUnsaved(false);
       return;
     }
@@ -1281,10 +1251,9 @@ export default function App() {
         if (cancelled) return;
         bumpTelemetry({ reads: 1 });
         if (!snap.exists()) {
-          const guest = loadGuestDesktopWorkspace();
-          setDesktopShortcuts(guest.shortcuts);
-          setDesktopWallpaperId(guest.wallpaperId);
-          setDesktopThemePref(guest.themeId);
+          setDesktopShortcuts(DEFAULT_DESKTOP_SHORTCUTS);
+          setDesktopWallpaperId('default');
+          setDesktopThemePref('auto');
           setDesktopUnsaved(false);
           return;
         }
@@ -1342,16 +1311,41 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    sessionStorage.removeItem('totp_verified_uid');
+    clearSensitivePortalSessionData();
+    clearCachedGitHubData();
+    try {
+      window.localStorage.removeItem(GUEST_DESKTOP_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
     setTotpVerified(false);
     setTotpGate(null);
     setIsAdmin(false);
-    await signOut(auth);
+    setProjects([]);
+    setUpdates([]);
+    setJsonFiles([]);
+    setEcosystemPages([]);
+    setTargetedEcosystemPage(null);
+    setTargetedEcosystemStatus('idle');
+    setAdminInvites([]);
+    setTotpStatuses([]);
+    setUsageLogs([]);
+    setFirestoreCategories([]);
+    setSavedUpdatePresets([]);
+    setSiteExtensions([]);
+    setSiteSettings(null);
+    setDesktopShortcuts([]);
+    setActiveProjectId('all');
     setShowQuickInsert(false);
     setCsvModalOpen(false);
     setAdminModalOpen(false);
     setJsonUploadOpen(false);
+    setPdfModalOpen(false);
+    setSettingsModalOpen(false);
+    setCategoryModalOpen(false);
+    setPrivacyModalState({ open: false, tab: 'anti-tracking' });
     setProjectModalState({ open: false, project: null });
+    await signOut(auth);
   };
 
   const availableUpdateYears = useMemo(() => {
@@ -1913,7 +1907,6 @@ export default function App() {
       }
       if (desktopThemePref !== 'auto') {
         setDesktopThemePref('auto');
-        saveGuestDesktopWorkspace(desktopShortcuts, desktopWallpaperId, 'auto');
         setDesktopUnsaved(true);
       }
     } catch (err) {
@@ -2254,6 +2247,11 @@ export default function App() {
       overrideWallpaperId?: DesktopWallpaperId,
       overrideThemePref?: DesktopThemePreference
     ) => {
+      if (!canAccessPortal || !user || !user.emailVerified) {
+        setDesktopUnsaved(false);
+        return;
+      }
+
       const cleanShortcuts = sanitizeDesktopShortcutList(overrideShortcuts ?? desktopShortcuts);
       const cleanWallpaper =
         overrideWallpaperId && isValidWallpaperId(overrideWallpaperId)
@@ -2263,13 +2261,6 @@ export default function App() {
         overrideThemePref && isValidDesktopThemePref(overrideThemePref)
           ? overrideThemePref
           : desktopThemePref;
-
-      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper, cleanThemePref);
-
-      if (!user || !user.emailVerified) {
-        setDesktopUnsaved(false);
-        return;
-      }
 
       setDesktopSaving(true);
       const payload = {
@@ -2289,7 +2280,7 @@ export default function App() {
         setDesktopSaving(false);
       }
     },
-    [desktopShortcuts, desktopWallpaperId, desktopThemePref, user, bumpTelemetry]
+    [canAccessPortal, desktopShortcuts, desktopWallpaperId, desktopThemePref, user, bumpTelemetry]
   );
 
   const handleChangeDesktopState = useCallback(
@@ -2298,6 +2289,9 @@ export default function App() {
       nextWallpaperId?: DesktopWallpaperId,
       nextThemePref?: DesktopThemePreference
     ) => {
+      if (!canAccessPortal || !user || !user.emailVerified) {
+        return;
+      }
       const cleanShortcuts = sanitizeDesktopShortcutList(nextShortcuts);
       const cleanWallpaper =
         nextWallpaperId && isValidWallpaperId(nextWallpaperId)
@@ -2314,28 +2308,21 @@ export default function App() {
       if (nextThemePref && isValidDesktopThemePref(nextThemePref)) {
         setDesktopThemePref(cleanThemePref);
       }
-      saveGuestDesktopWorkspace(cleanShortcuts, cleanWallpaper, cleanThemePref);
-      if (user && user.emailVerified) {
-        setDesktopUnsaved(true);
-      } else {
-        setDesktopUnsaved(false);
-      }
+      setDesktopUnsaved(true);
     },
-    [desktopWallpaperId, desktopThemePref, user]
+    [canAccessPortal, desktopWallpaperId, desktopThemePref, user]
   );
 
   const handleSelectDesktopTheme = useCallback(
     (nextPref: DesktopThemePreference) => {
+      if (!canAccessPortal || !user || !user.emailVerified) {
+        return;
+      }
       const cleanPref = isValidDesktopThemePref(nextPref) ? nextPref : 'auto';
       setDesktopThemePref(cleanPref);
-      saveGuestDesktopWorkspace(desktopShortcuts, desktopWallpaperId, cleanPref);
-      if (user && user.emailVerified) {
-        setDesktopUnsaved(true);
-      } else {
-        setDesktopUnsaved(false);
-      }
+      setDesktopUnsaved(true);
     },
-    [desktopShortcuts, desktopWallpaperId, user]
+    [canAccessPortal, user]
   );
 
   const handleResetDesktopDefaults = useCallback(() => {
@@ -3138,12 +3125,17 @@ export default function App() {
             )}
           </div>
 
-          <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              Google + Google Autenticador
-            </span>
-            <span>Somente Desktop</span>
+          <div className="pt-3 border-t border-slate-800 space-y-1.5 text-xs text-slate-400">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Google + Google Autenticador
+              </span>
+              <span>Somente Desktop</span>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Dados protegidos somente após login · Arquivamento no Wayback Machine bloqueado.
+            </p>
           </div>
         </section>
       </main>
@@ -3211,7 +3203,11 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh w-screen overflow-hidden relative bg-slate-950 text-slate-900">
+    <div
+      data-noarchive="true"
+      translate="no"
+      className="h-dvh w-screen overflow-hidden relative bg-slate-950 text-slate-900"
+    >
       {authMessage && (
         <div
           role="alert"

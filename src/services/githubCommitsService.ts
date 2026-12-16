@@ -141,6 +141,16 @@ export function saveCachedCommits(commits: GitHubCommitEntry[]): void {
   }
 }
 
+export function clearCachedGitHubData(): void {
+  commitDetailCache.clear();
+  try {
+    localStorage.removeItem(REPOS_CACHE_KEY);
+    localStorage.removeItem(COMMITS_CACHE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function splitCommitMessage(rawMessage: string): { headline: string; body: string } {
   const normalized = (rawMessage || '').trim();
   const idx = normalized.indexOf('\n');

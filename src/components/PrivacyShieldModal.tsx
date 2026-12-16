@@ -372,7 +372,7 @@ export const PrivacyShieldModal: React.FC<PrivacyShieldModalProps> = ({
 
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-slate-500 font-mono text-[11px]">
-            X-Archive-Control: no-archive · Cache-Control: no-store · Referrer-Policy: no-referrer
+            X-Archive-Control: no-archive · robots.txt: Disallow / · Dados somente pós-login
           </span>
           <button
             type="button"

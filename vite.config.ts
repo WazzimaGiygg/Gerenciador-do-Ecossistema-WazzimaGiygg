@@ -82,9 +82,6 @@ export default defineConfig(() => {
       tailwindcss(),
       {
         name: 'anti-tracking-headers',
-        configureServer(server) {
-          server.middlewares.use(antiTrackingMiddleware);
-        },
         configurePreviewServer(server) {
           server.middlewares.use(antiTrackingMiddleware);
         },
