@@ -58,6 +58,7 @@ export interface GitHubCommitDetail {
 
 export type RepoFileClassification =
   | 'folder'
+  | 'app'
   | 'text'
   | 'code'
   | 'image'

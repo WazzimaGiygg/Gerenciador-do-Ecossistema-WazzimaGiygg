@@ -20,7 +20,6 @@ import {
   KeyRound,
   LogIn,
   LogOut,
-  Monitor,
   Puzzle,
   RefreshCw,
   ShieldAlert,
@@ -73,7 +72,12 @@ import {
 import { SortDirection, SortField } from './components/SpreadsheetGrid';
 import { AdminManagerModal, CsvImportModal, ProjectModal } from './components/AdminModals';
 import { DatabaseManagementPanel, ManagedCollectionName } from './components/DatabaseManagementPanel';
-import { FileExplorerWindowContent } from './components/FileExplorerWindowContent';
+import {
+  EditableSiteExtensionPayload,
+  FileExplorerWindowContent,
+} from './components/FileExplorerWindowContent';
+import { HelpWindowContent } from './components/HelpWindowContent';
+import { BlueScreenOfDeath } from './components/BlueScreenOfDeath';
 import { JsonUploadModal } from './components/JsonUploadModal';
 import { MinesweeperWindowContent } from './components/MinesweeperWindowContent';
 import { TotpAuthModal } from './components/TotpAuthModal';
@@ -227,7 +231,9 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'firebase' ||
       tabParam === 'files' ||
       tabParam === 'repos' ||
-      tabParam === 'minesweeper'
+      tabParam === 'sistema' ||
+      tabParam === 'minesweeper' ||
+      tabParam === 'help'
     ) {
       return { initialLaunchApp: tabParam, shareUid: null };
     }
@@ -392,7 +398,6 @@ export default function App() {
     'loading'
   );
   const [extensionsError, setExtensionsError] = useState<string | null>(null);
-  const [extensionsRetryTick, setExtensionsRetryTick] = useState(0);
   const [siteSettings, setSiteSettings] = useState<SiteSettingsRecord | null>(null);
   const userSelectedProjectScopeRef = useRef(false);
   const [trackingProtection, setTrackingProtection] = useState<TrackingProtectionResult>(() =>
@@ -578,7 +583,7 @@ export default function App() {
       window.clearTimeout(watchdogTimer);
       unsubscribe();
     };
-  }, [canAccessPortal, extensionsRetryTick]);
+  }, [canAccessPortal]);
 
   // Real-time Global Site Settings listener
   useEffect(() => {
@@ -1997,6 +2002,64 @@ export default function App() {
     }
   };
 
+  const handleSaveSiteExtension = async (payload: EditableSiteExtensionPayload) => {
+    if (!user || !isPrimaryAdmin) {
+      throw new Error(
+        'Somente o primeiro administrador pode editar e salvar aplicações de extensão.'
+      );
+    }
+
+    const cleanId = payload.extensionId.trim();
+    if (!cleanId || !BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(cleanId)) {
+      throw new Error('Identificador de extensão inválido.');
+    }
+
+    const existing = siteExtensions.find(
+      (ext) => ext.extensionId === cleanId || ext.id === cleanId
+    );
+    const extRef = doc(db, 'site_extensions', cleanId);
+
+    const sanitizedName = payload.name.trim().slice(0, BLUEPRINT_LIMITS.EXTENSION_NAME_MAX);
+    const sanitizedDesc = payload.description.trim().slice(0, BLUEPRINT_LIMITS.EXTENSION_DESC_MAX);
+    const validTheme: SiteThemeId = VALID_SITE_THEME_IDS.has(payload.activeTheme)
+      ? payload.activeTheme
+      : 'default';
+
+    try {
+      if (existing) {
+        const patch = {
+          name: sanitizedName,
+          description: sanitizedDesc,
+          category: payload.category,
+          enabled: Boolean(payload.enabled),
+          activeTheme: validTheme,
+          publicConfig: true,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        };
+        await updateDoc(extRef, patch);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(patch) });
+      } else {
+        const newDoc = {
+          extensionId: cleanId,
+          name: sanitizedName,
+          description: sanitizedDesc,
+          category: payload.category,
+          enabled: Boolean(payload.enabled),
+          activeTheme: validTheme,
+          publicConfig: true,
+          updatedBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(extRef, newDoc);
+        bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(newDoc) });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `site_extensions/${cleanId}`);
+    }
+  };
+
   const handleSaveSiteSettings = async (
     nextSettings: Omit<SiteSettingsRecord, 'id' | 'updatedBy' | 'updatedAt'>
   ) => {
@@ -2891,10 +2954,15 @@ export default function App() {
             jsonFiles={jsonFiles}
             adminInvites={adminInvites}
             usageLogs={usageLogs}
+            siteExtensions={siteExtensions}
+            ecosystemPages={ecosystemPages}
+            activeThemeId={effectiveDesktopThemeId}
             initialLocation="root"
             onOpenJsonUpload={() => setJsonUploadOpen(true)}
             onDeleteDocument={handleDeleteManagedDocument}
+            onSaveSiteExtension={handleSaveSiteExtension}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
+            onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
           />
         );
       case 'repos':
@@ -2907,14 +2975,48 @@ export default function App() {
             jsonFiles={jsonFiles}
             adminInvites={adminInvites}
             usageLogs={usageLogs}
+            siteExtensions={siteExtensions}
+            ecosystemPages={ecosystemPages}
+            activeThemeId={effectiveDesktopThemeId}
             initialLocation="network"
             onOpenJsonUpload={() => setJsonUploadOpen(true)}
             onDeleteDocument={handleDeleteManagedDocument}
+            onSaveSiteExtension={handleSaveSiteExtension}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
+            onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
+          />
+        );
+      case 'sistema':
+        return (
+          <FileExplorerWindowContent
+            isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
+            projects={projects}
+            updates={updates}
+            jsonFiles={jsonFiles}
+            adminInvites={adminInvites}
+            usageLogs={usageLogs}
+            siteExtensions={siteExtensions}
+            ecosystemPages={ecosystemPages}
+            activeThemeId={effectiveDesktopThemeId}
+            initialLocation="sistema"
+            onOpenJsonUpload={() => setJsonUploadOpen(true)}
+            onDeleteDocument={handleDeleteManagedDocument}
+            onSaveSiteExtension={handleSaveSiteExtension}
+            onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
+            onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
           />
         );
       case 'minesweeper':
         return <MinesweeperWindowContent />;
+      case 'help':
+        return (
+          <HelpWindowContent
+            onOpenApp={(targetApp) => requestOpenDesktopApp(targetApp)}
+            onOpenPrivacyModal={(tab) => setPrivacyModalState({ open: true, tab })}
+            onReplayThemeIntro={() => handleReplayThemeIntro()}
+          />
+        );
       case 'sheet':
       default:
         return (
@@ -3038,32 +3140,12 @@ export default function App() {
 
   if (mobileBlock.blocked) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <section
-          role="alert"
-          className="max-w-lg w-full bg-slate-900 border border-slate-800 rounded-xl p-8 space-y-5 shadow-2xl"
-        >
-          <div className="flex items-center gap-3 text-amber-400">
-            <Monitor className="w-6 h-6 shrink-0" />
-            <h1 className="text-xl font-bold tracking-tight text-white">
-              Acesso exclusivo para Desktop
-            </h1>
-          </div>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Esta plataforma não permite a entrada por versões mobile, tablets ou janelas compactas.
-            Acesse novamente usando um navegador Desktop em tela cheia ou janela de computador.
-          </p>
-          {mobileBlock.reason && (
-            <p className="text-xs font-mono text-amber-200 bg-amber-950/50 border border-amber-500/30 rounded-lg px-3.5 py-2.5">
-              {mobileBlock.reason}
-            </p>
-          )}
-          <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-4 text-xs font-mono text-slate-400 tabular-nums">
-            <span>Largura detectada: {mobileBlock.viewportWidth}px</span>
-            <span>Mínimo exigido: 768px</span>
-          </div>
-        </section>
-      </main>
+      <BlueScreenOfDeath
+        variant="mobile-restriction"
+        mobileBlock={mobileBlock}
+        onRetryDeviceCheck={() => setMobileBlock(detectMobileClient())}
+        onReload={() => window.location.reload()}
+      />
     );
   }
 
@@ -3257,61 +3339,46 @@ export default function App() {
     );
   }
 
+  if (extensionsGateStatus === 'error') {
+    return (
+      <BlueScreenOfDeath
+        variant="unexpected-error"
+        stopCode="FIREBASE_EXTENSIONS_BOOT_FAILURE"
+        errorTitle="Falha crítica ao carregar extensões do sistema"
+        errorMessage={
+          extensionsError ||
+          'O portal não conseguiu carregar as extensões sincronizadas em tempo real necessárias para inicializar o sistema.'
+        }
+        errorSource="Inicializador de Extensões do Sistema (Firestore)"
+        activeAccountEmail={user?.email || null}
+        isPermissionError={Boolean(
+          extensionsError &&
+            /permission|permiss[aã]o|insufficient/i.test(extensionsError)
+        )}
+        occurredAtIso={new Date().toISOString()}
+        canLogout={Boolean(user)}
+        onReload={() => window.location.reload()}
+        onLogout={() => void handleSignOut()}
+      />
+    );
+  }
+
   if (extensionsGateStatus !== 'ready') {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
         <section
-          role={extensionsGateStatus === 'error' ? 'alert' : 'status'}
+          role="status"
           className="max-w-lg w-full bg-slate-900 border border-slate-700 rounded-xl p-5 sm:p-6 space-y-4"
         >
           <div className="flex items-center gap-3 text-emerald-400">
-            {extensionsGateStatus === 'error' ? (
-              <ShieldAlert className="w-6 h-6 text-rose-400 shrink-0" />
-            ) : (
-              <Puzzle className="w-6 h-6 shrink-0 animate-pulse" />
-            )}
+            <Puzzle className="w-6 h-6 shrink-0 animate-pulse" />
             <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
-              {extensionsGateStatus === 'error'
-                ? 'Acesso Bloqueado · Extensões não carregadas'
-                : 'Carregando extensões do Firebase...'}
+              Carregando extensões do Firebase...
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            {extensionsGateStatus === 'error'
-              ? 'O portal não pode abrir sem carregar as extensões sincronizadas em tempo real no Firebase.'
-              : 'Sincronizando extensões e tema ativo no Firebase antes de abrir o portal.'}
+            Sincronizando extensões e tema ativo no Firebase antes de abrir o portal.
           </p>
-          {extensionsError && (
-            <p className="text-xs font-mono text-rose-200 bg-rose-950/60 border border-rose-500/30 rounded-lg px-3.5 py-2.5 break-words">
-              {extensionsError}
-            </p>
-          )}
-          {extensionsGateStatus === 'error' && user?.email && (
-            <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-3.5 py-2 text-xs text-slate-300 flex items-center justify-between gap-2">
-              <span className="text-slate-400 shrink-0">Conta conectada:</span>
-              <span className="font-mono font-semibold text-white truncate">{user.email}</span>
-            </div>
-          )}
-          {extensionsGateStatus === 'error' && (
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-rose-400 rounded-lg hover:bg-rose-300 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sair da conta (Logout)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setExtensionsRetryTick((t) => t + 1)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Tentar carregar novamente</span>
-              </button>
-            </div>
-          )}
         </section>
       </main>
     );

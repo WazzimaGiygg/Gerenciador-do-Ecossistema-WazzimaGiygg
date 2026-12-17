@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
   AlertCircle,
   ArrowLeft,
   ArrowRight,
@@ -8,8 +9,10 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Cpu,
   Database,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   FileArchive,
@@ -18,19 +21,25 @@ import {
   Folder,
   FolderGit2,
   FolderOpen,
+  Globe,
   HardDrive,
   Image as ImageIcon,
+  Info,
   LayoutGrid,
   List,
+  Lock,
   Monitor,
   Network,
   Plus,
   RefreshCw,
+  Save,
   Search,
   Server,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { WAZZIMAGIYGG_REPOSITORIES } from '../config/externalRepos';
 import { FIREBASE_META } from '../firebase';
 import {
   buildGitHubBlobUrl,
@@ -51,12 +60,23 @@ import {
 } from '../services/githubCommitsService';
 import {
   AdminInviteRecord,
+  BLUEPRINT_LIMITS,
+  EcosystemPageRecord,
   JsonFileRecord,
   ProjectRecord,
+  SiteExtensionCategory,
+  SiteExtensionRecord,
+  SiteThemeId,
   UpdateRecord,
   UsageLogRecord,
 } from '../types';
 import { computeFirestoreDocBytes, computeJsonBytes, formatBytes } from '../utils/firebaseTelemetry';
+import {
+  BUILTIN_EXTENSIONS_CATALOG,
+  getSiteThemeDefinition,
+  SITE_THEME_CATALOG,
+  VALID_SITE_THEME_IDS,
+} from '../utils/siteExtensions';
 
 export type ExplorerCollectionName =
   | 'projects'
@@ -65,16 +85,27 @@ export type ExplorerCollectionName =
   | 'admin_invites'
   | 'usage_logs';
 
-export type ExplorerInitialLocation = 'root' | 'db' | 'network';
+export type ExplorerInitialLocation = 'root' | 'db' | 'network' | 'sistema';
 
 export type ExplorerClassificationFilter =
   | 'all'
   | 'folder'
+  | 'app'
   | 'text'
   | 'code'
   | 'image'
   | 'document'
   | 'binary';
+
+export interface EditableSiteExtensionPayload {
+  extensionId: string;
+  name: string;
+  description: string;
+  category: SiteExtensionCategory;
+  enabled: boolean;
+  activeTheme: SiteThemeId;
+  publicConfig: boolean;
+}
 
 export interface ExplorerTextFileItem {
   kind: 'db';
@@ -117,14 +148,47 @@ export interface ExplorerRepoFileItem {
   updatedAtMs: number;
 }
 
-export type ExplorerAnyFileItem = ExplorerTextFileItem | ExplorerRepoFileItem;
+export interface ExplorerSystemAppFileItem {
+  kind: 'system-app';
+  key: string;
+  extensionId: string;
+  fileName: string;
+  originalName: string;
+  subtitle: string;
+  typeLabel: string;
+  classification: RepoFileClassification;
+  category: SiteExtensionCategory;
+  enabled: boolean;
+  activeTheme: SiteThemeId;
+  publicConfig: boolean;
+  description: string;
+  persistedInFirestore: boolean;
+  sizeBytes: number;
+  updatedAtLabel: string;
+  updatedAtMs: number;
+  editable: boolean;
+  rawObject: Record<string, unknown>;
+}
+
+export type ExplorerAnyFileItem =
+  | ExplorerTextFileItem
+  | ExplorerRepoFileItem
+  | ExplorerSystemAppFileItem;
 
 interface ExplorerFolderNode {
   id: string;
   name: string;
   subtitle: string;
   typeLabel: string;
-  kind: 'drive-db' | 'drive-network' | 'db-collection' | 'db-subfolder' | 'repo-root' | 'repo-dir';
+  kind:
+    | 'drive-db'
+    | 'drive-sistema'
+    | 'drive-network'
+    | 'system-folder'
+    | 'db-collection'
+    | 'db-subfolder'
+    | 'repo-root'
+    | 'repo-dir';
   targetPath: string[];
   repo?: GitHubRepoSummary;
   itemCount: number;
@@ -141,15 +205,21 @@ interface FileExplorerWindowContentProps {
   jsonFiles: JsonFileRecord[];
   adminInvites: AdminInviteRecord[];
   usageLogs: UsageLogRecord[];
+  siteExtensions?: SiteExtensionRecord[];
+  ecosystemPages?: EcosystemPageRecord[];
+  activeThemeId?: SiteThemeId;
   initialLocation?: ExplorerInitialLocation;
   onOpenJsonUpload?: () => void;
   onDeleteDocument?: (collectionName: ExplorerCollectionName, docId: string) => Promise<void>;
+  onSaveSiteExtension?: (payload: EditableSiteExtensionPayload) => Promise<void>;
   onOpenDatabasePanel?: () => void;
+  onOpenEcosystemApp?: () => void;
 }
 
 function getInitialPath(initialLocation: ExplorerInitialLocation): string[] {
   if (initialLocation === 'db') return ['db'];
   if (initialLocation === 'network') return ['network'];
+  if (initialLocation === 'sistema') return ['sistema', 'extensoes', 'extensoes'];
   return [];
 }
 
@@ -242,6 +312,7 @@ const CLASSIFICATION_FILTERS: Array<{
 }> = [
   { id: 'all', label: 'Todos' },
   { id: 'folder', label: 'Pastas' },
+  { id: 'app', label: 'Aplicações (.app)' },
   { id: 'text', label: 'Texto & JSON' },
   { id: 'code', label: 'Código-fonte' },
   { id: 'image', label: 'Imagens' },
@@ -256,6 +327,8 @@ function renderFileClassificationIcon(
   switch (classification) {
     case 'folder':
       return <Folder className={`${className} text-amber-500 fill-amber-100`} />;
+    case 'app':
+      return <AppWindow className={`${className} text-indigo-700`} />;
     case 'code':
       return <Code2 className={`${className} text-indigo-700`} />;
     case 'image':
@@ -278,10 +351,15 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
   jsonFiles,
   adminInvites,
   usageLogs,
+  siteExtensions = [],
+  ecosystemPages = [],
+  activeThemeId = 'default',
   initialLocation = 'root',
   onOpenJsonUpload,
   onDeleteDocument,
+  onSaveSiteExtension,
   onOpenDatabasePanel,
+  onOpenEcosystemApp,
 }) => {
   const startPath = useMemo(() => getInitialPath(initialLocation), [initialLocation]);
   const [currentPath, setCurrentPath] = useState<string[]>(startPath);
@@ -298,9 +376,16 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [notepadFile, setNotepadFile] = useState<ExplorerAnyFileItem | null>(null);
+  const [appEditorTab, setAppEditorTab] = useState<'form' | 'raw'>('form');
+  const [appDraft, setAppDraft] = useState<EditableSiteExtensionPayload | null>(null);
+  const [appRawJson, setAppRawJson] = useState<string>('');
+  const [appEditorError, setAppEditorError] = useState<string | null>(null);
+  const [appEditorSavedMsg, setAppEditorSavedMsg] = useState<string | null>(null);
+  const [savingAppFile, setSavingAppFile] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<ExplorerTextFileItem | null>(null);
+  const [sistemaPropertiesOpen, setSistemaPropertiesOpen] = useState<boolean>(false);
   const [explorerContextMenu, setExplorerContextMenu] = useState<{
     x: number;
     y: number;
@@ -804,10 +889,139 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     return list;
   }, [repos, repoTrees]);
 
+  // System Extensions classified as "Arquivo de aplicação editável" inside sistema > extensões > extensões
+  const allSystemAppFiles = useMemo<ExplorerSystemAppFileItem[]>(() => {
+    const mergedMap = new Map<
+      string,
+      {
+        extensionId: string;
+        name: string;
+        description: string;
+        category: SiteExtensionCategory;
+        enabled: boolean;
+        activeTheme: SiteThemeId;
+        publicConfig: boolean;
+        persistedInFirestore: boolean;
+        updatedBy: string;
+        createdAt: unknown;
+        updatedAt: unknown;
+        updatedAtLabel: string;
+        updatedAtMs: number;
+      }
+    >();
+
+    for (const seed of BUILTIN_EXTENSIONS_CATALOG) {
+      mergedMap.set(seed.extensionId, {
+        extensionId: seed.extensionId,
+        name: seed.name,
+        description: seed.description,
+        category: seed.category,
+        enabled: seed.defaultEnabled,
+        activeTheme: seed.defaultTheme,
+        publicConfig: true,
+        persistedInFirestore: false,
+        updatedBy: 'system',
+        createdAt: null,
+        updatedAt: null,
+        updatedAtLabel: 'Catálogo padrão',
+        updatedAtMs: 0,
+      });
+    }
+
+    for (const ext of siteExtensions) {
+      const id = ext.extensionId || ext.id;
+      mergedMap.set(id, {
+        extensionId: id,
+        name: ext.name,
+        description: ext.description,
+        category: ext.category,
+        enabled: Boolean(ext.enabled),
+        activeTheme: VALID_SITE_THEME_IDS.has(ext.activeTheme) ? ext.activeTheme : 'default',
+        publicConfig: Boolean(ext.publicConfig),
+        persistedInFirestore: true,
+        updatedBy: ext.updatedBy,
+        createdAt: ext.createdAt,
+        updatedAt: ext.updatedAt,
+        updatedAtLabel: formatTs(ext.updatedAt || ext.createdAt),
+        updatedAtMs: (ext.updatedAt || ext.createdAt)?.toMillis() || 0,
+      });
+    }
+
+    return Array.from(mergedMap.values()).map((ext) => {
+      const raw = serializeFirestoreValue({
+        extensionId: ext.extensionId,
+        name: ext.name,
+        description: ext.description,
+        category: ext.category,
+        enabled: ext.enabled,
+        activeTheme: ext.activeTheme,
+        publicConfig: ext.publicConfig,
+        updatedBy: ext.updatedBy,
+        createdAt: ext.createdAt,
+        updatedAt: ext.updatedAt,
+      }) as Record<string, unknown>;
+
+      return {
+        kind: 'system-app',
+        key: `sistema:ext:${ext.extensionId}`,
+        extensionId: ext.extensionId,
+        fileName: `${ext.extensionId}.app`,
+        originalName: ext.name,
+        subtitle: `${ext.enabled ? 'Ativa' : 'Inativa'} · ${ext.category}${
+          ext.extensionId === 'site-themes' ? ` · Tema: ${ext.activeTheme}` : ''
+        }`,
+        typeLabel: 'Arquivo de aplicação editável',
+        classification: 'app',
+        category: ext.category,
+        enabled: ext.enabled,
+        activeTheme: ext.activeTheme,
+        publicConfig: ext.publicConfig,
+        description: ext.description,
+        persistedInFirestore: ext.persistedInFirestore,
+        sizeBytes: computeFirestoreDocBytes('site_extensions', ext.extensionId, raw),
+        updatedAtLabel: ext.updatedAtLabel,
+        updatedAtMs: ext.updatedAtMs,
+        editable: isPrimaryAdmin && Boolean(onSaveSiteExtension),
+        rawObject: raw,
+      };
+    });
+  }, [siteExtensions, isPrimaryAdmin, onSaveSiteExtension]);
+
+  const sistemaOuterExtensoesFolder = useMemo<ExplorerFolderNode>(
+    () => ({
+      id: 'folder:sistema/extensoes',
+      name: 'extensões',
+      subtitle: 'Pasta principal de extensões dentro de /sistema',
+      typeLabel: 'Pasta de Extensões',
+      kind: 'system-folder',
+      targetPath: ['sistema', 'extensoes'],
+      itemCount: 1,
+      totalBytes: allSystemAppFiles.reduce((sum, f) => sum + f.sizeBytes, 0),
+      updatedAtLabel: 'Sistema OS',
+    }),
+    [allSystemAppFiles]
+  );
+
+  const sistemaInnerExtensoesFolder = useMemo<ExplorerFolderNode>(
+    () => ({
+      id: 'folder:sistema/extensoes/extensoes',
+      name: 'extensões',
+      subtitle: 'Pasta das extensões editáveis (/sistema/extensões/extensões)',
+      typeLabel: 'Pasta das Extensões',
+      kind: 'system-folder',
+      targetPath: ['sistema', 'extensoes', 'extensoes'],
+      itemCount: allSystemAppFiles.length,
+      totalBytes: allSystemAppFiles.reduce((sum, f) => sum + f.sizeBytes, 0),
+      updatedAtLabel: 'Tempo real',
+    }),
+    [allSystemAppFiles]
+  );
+
   // Classification counts for indexed repo files
   const indexedRepoStats = useMemo(() => {
     const counts: Record<RepoFileClassification, number> = {
       folder: 0,
+      app: allSystemAppFiles.length,
       text: 0,
       code: 0,
       image: 0,
@@ -834,11 +1048,12 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
       indexedRepoCount: Object.keys(repoTrees).length,
       counts,
     };
-  }, [allIndexedRepoFiles, activeRepoName, repoTrees]);
+  }, [allIndexedRepoFiles, activeRepoName, repoTrees, allSystemAppFiles.length]);
 
   // Root drives ("Este Computador")
   const rootDrives = useMemo<ExplorerFolderNode[]>(() => {
     const dbTotalBytes = allDbTextFiles.reduce((s, f) => s + f.sizeBytes, 0);
+    const sistemaTotalBytes = allSystemAppFiles.reduce((s, f) => s + f.sizeBytes, 0);
     const reposTotalBytes = repos.reduce((s, r) => s + r.sizeKb * 1024, 0);
     return [
       {
@@ -853,6 +1068,17 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         updatedAtLabel: 'Tempo real',
       },
       {
+        id: 'drive:sistema',
+        name: 'sistema',
+        subtitle: 'Pasta Principal do Sistema · Contém extensões > extensões (.app editáveis)',
+        typeLabel: 'Pasta Principal do Sistema',
+        kind: 'drive-sistema',
+        targetPath: ['sistema'],
+        itemCount: 1,
+        totalBytes: sistemaTotalBytes,
+        updatedAtLabel: 'Sistema OS',
+      },
+      {
         id: 'drive:network',
         name: `Ambiente de Rede (${GITHUB_ORG_OR_USER})`,
         subtitle: 'Locais de Rede · Repositórios GitHub e todos os arquivos classificados',
@@ -864,7 +1090,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         updatedAtLabel: repos[0]?.pushedAt ? formatIsoDatePt(repos[0].pushedAt) : 'Rede GitHub',
       },
     ];
-  }, [allDbTextFiles, dbCollectionFolders.length, repos]);
+  }, [allDbTextFiles, allSystemAppFiles, dbCollectionFolders.length, repos]);
 
   // Network Share nodes for every repository ("Ambiente de Rede")
   const repoNetworkNodes = useMemo<ExplorerFolderNode[]>(() => {
@@ -905,10 +1131,22 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     // 1. Root: Este Computador []
     if (currentPath.length === 0) {
       if (q) {
-        folders = [...rootDrives, ...dbCollectionFolders, ...repoNetworkNodes].filter(
+        folders = [
+          ...rootDrives,
+          sistemaOuterExtensoesFolder,
+          sistemaInnerExtensoesFolder,
+          ...dbCollectionFolders,
+          ...repoNetworkNodes,
+        ].filter(
           (fl) => fl.name.toLowerCase().includes(q) || fl.subtitle.toLowerCase().includes(q)
         );
         files = [
+          ...allSystemAppFiles.filter(
+            (f) =>
+              f.fileName.toLowerCase().includes(q) ||
+              f.originalName.toLowerCase().includes(q) ||
+              f.description.toLowerCase().includes(q)
+          ),
           ...allDbTextFiles.filter(
             (f) =>
               f.fileName.toLowerCase().includes(q) ||
@@ -925,6 +1163,50 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
       } else {
         folders = rootDrives;
         files = [];
+      }
+    }
+    // 1b. Sistema drive ['sistema', ...] -> sistema > extensões > extensões > *.app
+    else if (currentPath[0] === 'sistema') {
+      const matchAppQuery = (f: ExplorerSystemAppFileItem) =>
+        !q ||
+        f.fileName.toLowerCase().includes(q) ||
+        f.originalName.toLowerCase().includes(q) ||
+        f.description.toLowerCase().includes(q) ||
+        f.category.toLowerCase().includes(q) ||
+        f.typeLabel.toLowerCase().includes(q);
+
+      if (currentPath.length === 1) {
+        // Inside /sistema -> shows folder "extensões"
+        if (classificationFilter === 'all' || classificationFilter === 'folder') {
+          folders = q
+            ? [sistemaOuterExtensoesFolder, sistemaInnerExtensoesFolder].filter(
+                (fl) =>
+                  fl.name.toLowerCase().includes(q) || fl.subtitle.toLowerCase().includes(q)
+              )
+            : [sistemaOuterExtensoesFolder];
+        }
+        if (q || classificationFilter === 'app') {
+          files = allSystemAppFiles.filter(matchAppQuery);
+        }
+      } else if (currentPath.length === 2 && currentPath[1] === 'extensoes') {
+        // Inside /sistema/extensões -> shows nested folder "extensões"
+        if (classificationFilter === 'all' || classificationFilter === 'folder') {
+          folders = [sistemaInnerExtensoesFolder].filter(
+            (fl) =>
+              !q || fl.name.toLowerCase().includes(q) || fl.subtitle.toLowerCase().includes(q)
+          );
+        }
+        if (q || classificationFilter === 'app') {
+          files = allSystemAppFiles.filter(matchAppQuery);
+        }
+      } else {
+        // Inside /sistema/extensões/extensões -> lists all extensions as editable .app files
+        folders = [];
+        if (classificationFilter === 'all' || classificationFilter === 'app') {
+          files = allSystemAppFiles.filter(matchAppQuery);
+        } else {
+          files = [];
+        }
       }
     }
     // 2. Local DB Drive ['db', ...]
@@ -1134,6 +1416,9 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     networkViewMode,
     sortBy,
     rootDrives,
+    sistemaOuterExtensoesFolder,
+    sistemaInnerExtensoesFolder,
+    allSystemAppFiles,
     dbCollectionFolders,
     dbJsonSubfolders,
     allDbTextFiles,
@@ -1153,6 +1438,31 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     [visibleFolders, selectedItemId]
   );
 
+  // Sync editable application draft whenever opening a .app file
+  useEffect(() => {
+    if (notepadFile && notepadFile.kind === 'system-app') {
+      const initialDraft: EditableSiteExtensionPayload = {
+        extensionId: notepadFile.extensionId,
+        name: notepadFile.originalName,
+        description: notepadFile.description,
+        category: notepadFile.category,
+        enabled: notepadFile.enabled,
+        activeTheme: notepadFile.activeTheme,
+        publicConfig: true,
+      };
+      setAppDraft(initialDraft);
+      setAppRawJson(JSON.stringify(initialDraft, null, 2));
+      setAppEditorTab('form');
+      setAppEditorError(null);
+      setAppEditorSavedMsg(null);
+    } else {
+      setAppDraft(null);
+      setAppRawJson('');
+      setAppEditorError(null);
+      setAppEditorSavedMsg(null);
+    }
+  }, [notepadFile]);
+
   // Auto-load content for preview when selecting a repo file
   useEffect(() => {
     if (showPreviewPane && selectedFile && selectedFile.kind === 'repo-file') {
@@ -1167,8 +1477,87 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     }
   }, [notepadFile, loadRepoFileContent]);
 
+  const handleSaveEditableSystemApp = async () => {
+    if (!notepadFile || notepadFile.kind !== 'system-app' || !appDraft) return;
+    if (!onSaveSiteExtension) {
+      setAppEditorError('Manipulador de salvamento indisponível.');
+      return;
+    }
+
+    let candidate: EditableSiteExtensionPayload = appDraft;
+    if (appEditorTab === 'raw') {
+      try {
+        const parsed = JSON.parse(appRawJson) as Record<string, unknown>;
+        const rawCategory = String(parsed.category || appDraft.category);
+        const validCategory: SiteExtensionCategory =
+          rawCategory === 'themes' ||
+          rawCategory === 'security' ||
+          rawCategory === 'mobile' ||
+          rawCategory === 'system'
+            ? rawCategory
+            : 'system';
+        const rawTheme = String(parsed.activeTheme || 'default') as SiteThemeId;
+        if (!VALID_SITE_THEME_IDS.has(rawTheme)) {
+          setAppEditorError(
+            `Tema inválido ("${rawTheme}"). Use um dos temas oficiais do catálogo.`
+          );
+          return;
+        }
+        candidate = {
+          extensionId: notepadFile.extensionId,
+          name: String(parsed.name || ''),
+          description: String(parsed.description || ''),
+          category: validCategory,
+          enabled: Boolean(parsed.enabled),
+          activeTheme: rawTheme,
+          publicConfig: true,
+        };
+      } catch {
+        setAppEditorError('JSON inválido no código da aplicação. Corrija a sintaxe antes de salvar.');
+        return;
+      }
+    }
+
+    const trimmedName = candidate.name.trim();
+    const trimmedDesc = candidate.description.trim();
+    if (trimmedName.length < 1 || trimmedName.length > BLUEPRINT_LIMITS.EXTENSION_NAME_MAX) {
+      setAppEditorError(
+        `O nome da aplicação deve ter entre 1 e ${BLUEPRINT_LIMITS.EXTENSION_NAME_MAX} caracteres.`
+      );
+      return;
+    }
+    if (trimmedDesc.length > BLUEPRINT_LIMITS.EXTENSION_DESC_MAX) {
+      setAppEditorError(
+        `A descrição não pode ultrapassar ${BLUEPRINT_LIMITS.EXTENSION_DESC_MAX} caracteres.`
+      );
+      return;
+    }
+
+    setSavingAppFile(true);
+    setAppEditorError(null);
+    setAppEditorSavedMsg(null);
+    try {
+      const cleanPayload: EditableSiteExtensionPayload = {
+        ...candidate,
+        name: trimmedName,
+        description: trimmedDesc,
+        publicConfig: true,
+      };
+      await onSaveSiteExtension(cleanPayload);
+      setAppDraft(cleanPayload);
+      setAppRawJson(JSON.stringify(cleanPayload, null, 2));
+      setAppEditorSavedMsg('Aplicação atualizada no Firestore em tempo real.');
+    } catch (err) {
+      setAppEditorError(
+        err instanceof Error ? err.message : 'Erro ao gravar arquivo de aplicação.'
+      );
+    } finally {
+      setSavingAppFile(false);
+    }
+  };
+
   const getFileTextPayload = (file: ExplorerAnyFileItem): string | null => {
-    if (file.kind === 'db') {
+    if (file.kind === 'db' || file.kind === 'system-app') {
       return JSON.stringify(file.rawObject, null, 2);
     }
     return repoFileContents[file.key]?.textContent ?? null;
@@ -1176,17 +1565,21 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
 
   const handleDownloadFile = async (
     file: ExplorerAnyFileItem,
-    extOverride?: 'txt' | 'json'
+    extOverride?: 'txt' | 'json' | 'app'
   ) => {
-    if (file.kind === 'db') {
-      const ext = extOverride || 'txt';
+    if (file.kind === 'db' || file.kind === 'system-app') {
+      const defaultExt = file.kind === 'system-app' ? 'app' : 'txt';
+      const ext = extOverride || defaultExt;
       const content = JSON.stringify(file.rawObject, null, 2);
-      const mime = ext === 'txt' ? 'text/plain;charset=utf-8;' : 'application/json;charset=utf-8;';
+      const mime =
+        ext === 'json'
+          ? 'application/json;charset=utf-8;'
+          : 'text/plain;charset=utf-8;';
       const blob = new Blob([content], { type: mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const baseName = file.fileName.replace(/\.txt$/i, '');
+      const baseName = file.fileName.replace(/\.(txt|app)$/i, '');
       a.download = `${baseName}.${ext}`;
       document.body.appendChild(a);
       a.click();
@@ -1348,6 +1741,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             <Network className="w-3.5 h-3.5 text-sky-700 shrink-0 mr-1" />
           ) : currentPath[0] === 'db' ? (
             <Database className="w-3.5 h-3.5 text-emerald-700 shrink-0 mr-1" />
+          ) : currentPath[0] === 'sistema' ? (
+            <Cpu className="w-3.5 h-3.5 text-indigo-700 shrink-0 mr-1" />
           ) : (
             <Monitor className="w-3.5 h-3.5 text-slate-700 shrink-0 mr-1" />
           )}
@@ -1364,6 +1759,10 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 ? 'Banco Central'
                 : idx === 0 && seg === 'network'
                 ? `Ambiente de Rede (${GITHUB_ORG_OR_USER})`
+                : idx === 0 && seg === 'sistema'
+                ? 'sistema'
+                : currentPath[0] === 'sistema' && seg === 'extensoes'
+                ? 'extensões'
                 : seg;
             return (
               <React.Fragment key={`bc-${seg}-${idx}`}>
@@ -1541,15 +1940,25 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         </div>
       </div>
 
-      {/* Classification Filter Strip (when inside Network Neighborhood or Repo) */}
-      {isNetworkScope && (
+      {/* Classification Filter Strip (when inside Network Neighborhood or Sistema) */}
+      {(isNetworkScope || currentPath[0] === 'sistema') && (
         <div className="bg-slate-50/70 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-slate-500 font-medium mr-1">Classificação:</span>
-            {CLASSIFICATION_FILTERS.map((cf) => {
+            {CLASSIFICATION_FILTERS.filter((cf) =>
+              currentPath[0] === 'sistema'
+                ? cf.id === 'all' || cf.id === 'folder' || cf.id === 'app'
+                : cf.id !== 'app'
+            ).map((cf) => {
               const isActive = classificationFilter === cf.id;
               const count =
-                cf.id === 'all'
+                currentPath[0] === 'sistema'
+                  ? cf.id === 'all'
+                    ? allSystemAppFiles.length
+                    : cf.id === 'app'
+                    ? allSystemAppFiles.length
+                    : 2
+                  : cf.id === 'all'
                   ? indexedRepoStats.totalFiles
                   : indexedRepoStats.counts[cf.id as RepoFileClassification] || 0;
               return (
@@ -1559,6 +1968,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   onClick={() => {
                     setClassificationFilter(cf.id);
                     if (
+                      isNetworkScope &&
                       currentPath.length === 1 &&
                       cf.id !== 'all' &&
                       cf.id !== 'folder' &&
@@ -1582,15 +1992,20 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             })}
           </div>
           <span className="font-mono text-slate-500 tabular-nums">
-            {indexedRepoStats.indexedRepoCount}/{repos.length} repo(s) indexado(s)
-            {rateLimit.coreRemaining !== null ? ` · API GitHub: ${rateLimit.coreRemaining}/${rateLimit.coreLimit}` : ''}
+            {currentPath[0] === 'sistema'
+              ? `${allSystemAppFiles.length} aplicação(ões) editável(eis) em /sistema/extensões/extensões`
+              : `${indexedRepoStats.indexedRepoCount}/${repos.length} repo(s) indexado(s)${
+                  rateLimit.coreRemaining !== null
+                    ? ` · API GitHub: ${rateLimit.coreRemaining}/${rateLimit.coreLimit}`
+                    : ''
+                }`}
           </span>
         </div>
       )}
 
       {/* Main 3-Pane Explorer Area */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[390px] max-h-[540px]">
-        {/* Left Navigation Tree (Este Computador: Banco Central + Ambiente de Rede) */}
+        {/* Left Navigation Tree (Este Computador: Banco Central + sistema + Ambiente de Rede) */}
         <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/70 p-2.5 overflow-y-auto space-y-2">
           <div>
             <button
@@ -1606,7 +2021,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 <Monitor className="w-3.5 h-3.5 text-slate-700 shrink-0" />
                 <span className="truncate">Este Computador</span>
               </span>
-              <span className="font-mono text-[11px] text-slate-500">2</span>
+              <span className="font-mono text-[11px] text-slate-500">3</span>
             </button>
           </div>
 
@@ -1695,7 +2110,90 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             </div>
           </div>
 
-          {/* Drive 2: Ambiente de Rede (Repositórios GitHub) */}
+          {/* Drive 2: sistema > extensões > extensões */}
+          <div className="space-y-0.5 pt-1 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => navigateTo(['sistema'])}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const sistemaNode = rootDrives.find((d) => d.kind === 'drive-sistema');
+                if (sistemaNode) {
+                  setSelectedItemId(sistemaNode.id);
+                  setExplorerContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    folder: sistemaNode,
+                  });
+                }
+              }}
+              title="Pasta sistema · Clique direito para Propriedades do Ecossistema"
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer ${
+                currentPath[0] === 'sistema' && currentPath.length === 1
+                  ? 'bg-indigo-100 text-indigo-950 font-semibold'
+                  : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Cpu className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                <span className="font-mono truncate">sistema</span>
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">1</span>
+            </button>
+
+            <div className="pl-3 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => navigateTo(['sistema', 'extensoes'])}
+                className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] text-left cursor-pointer ${
+                  currentPath[0] === 'sistema' &&
+                  currentPath[1] === 'extensoes' &&
+                  currentPath.length === 2
+                    ? 'bg-sky-100 text-sky-950 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-200/60'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {currentPath[0] === 'sistema' && currentPath[1] === 'extensoes' ? (
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  ) : (
+                    <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  )}
+                  <span className="font-mono truncate">extensões</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">1</span>
+              </button>
+
+              <div className="pl-3.5 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => navigateTo(['sistema', 'extensoes', 'extensoes'])}
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] text-left cursor-pointer ${
+                    currentPath[0] === 'sistema' &&
+                    currentPath[1] === 'extensoes' &&
+                    currentPath[2] === 'extensoes'
+                      ? 'bg-indigo-100 text-indigo-950 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-200/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    {currentPath[0] === 'sistema' && currentPath[2] === 'extensoes' ? (
+                      <FolderOpen className="w-3 h-3 text-indigo-600 shrink-0" />
+                    ) : (
+                      <Folder className="w-3 h-3 text-indigo-600 shrink-0" />
+                    )}
+                    <span className="font-mono truncate">extensões</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    {allSystemAppFiles.length}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Drive 3: Ambiente de Rede (Repositórios GitHub) */}
           <div className="space-y-0.5 pt-1 border-t border-slate-200">
             <button
               type="button"
@@ -1866,6 +2364,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   >
                     {folder.kind === 'drive-db' ? (
                       <HardDrive className="w-10 h-10 text-emerald-700" />
+                    ) : folder.kind === 'drive-sistema' ? (
+                      <Cpu className="w-10 h-10 text-indigo-700" />
                     ) : folder.kind === 'drive-network' ? (
                       <Network className="w-10 h-10 text-sky-700" />
                     ) : folder.kind === 'repo-root' ? (
@@ -1967,6 +2467,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                         <span className="inline-flex items-center gap-2">
                           {folder.kind === 'drive-db' ? (
                             <HardDrive className="w-4 h-4 text-emerald-700 shrink-0" />
+                          ) : folder.kind === 'drive-sistema' ? (
+                            <Cpu className="w-4 h-4 text-indigo-700 shrink-0" />
                           ) : folder.kind === 'drive-network' ? (
                             <Network className="w-4 h-4 text-sky-700 shrink-0" />
                           ) : folder.kind === 'repo-root' ? (
@@ -2026,7 +2528,11 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                         {file.typeLabel}
                       </td>
                       <td className="py-2 px-2.5 text-slate-500 truncate max-w-[190px] font-mono text-[11px]">
-                        {file.kind === 'repo-file' ? file.subtitle : `/${file.collection}`}
+                        {file.kind === 'repo-file'
+                          ? file.subtitle
+                          : file.kind === 'system-app'
+                          ? '/sistema/extensões/extensões'
+                          : `/${file.collection}`}
                       </td>
                       <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                         {formatBytes(file.sizeBytes)}
@@ -2061,7 +2567,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                     onClick={() => setNotepadFile(selectedFile)}
                     className="px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 rounded hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Abrir
+                    {selectedFile.kind === 'system-app' ? 'Editar Aplicação' : 'Abrir'}
                   </button>
                 </div>
 
@@ -2119,7 +2625,28 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   )}
                 </div>
 
-                {selectedFile.kind === 'db' ? (
+                {selectedFile.kind === 'system-app' ? (
+                  <div className="p-3.5 overflow-auto flex-1 space-y-3 text-xs">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-slate-900">{selectedFile.originalName}</p>
+                      <p className="text-slate-600 leading-relaxed">{selectedFile.description}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                      <span>Estado: {selectedFile.enabled ? 'Ativa' : 'Inativa'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Categoria: {selectedFile.category}</span>
+                      {selectedFile.extensionId === 'site-themes' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Tema: {selectedFile.activeTheme}</span>
+                        </>
+                      )}
+                    </div>
+                    <pre className="p-2.5 text-[11px] font-mono text-slate-800 bg-white border border-slate-200 rounded-lg overflow-auto leading-relaxed select-text">
+                      {JSON.stringify(selectedFile.rawObject, null, 2)}
+                    </pre>
+                  </div>
+                ) : selectedFile.kind === 'db' ? (
                   <pre className="p-3.5 text-[11px] font-mono text-slate-800 overflow-auto flex-1 leading-relaxed select-text">
                     {JSON.stringify(selectedFile.rawObject, null, 2)}
                   </pre>
@@ -2174,6 +2701,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               <div className="p-5 m-auto text-center space-y-2.5 max-w-xs">
                 {selectedFolder.kind === 'drive-db' ? (
                   <HardDrive className="w-12 h-12 text-emerald-700 mx-auto" />
+                ) : selectedFolder.kind === 'drive-sistema' ? (
+                  <Cpu className="w-12 h-12 text-indigo-700 mx-auto" />
                 ) : selectedFolder.kind === 'drive-network' ? (
                   <Network className="w-12 h-12 text-sky-700 mx-auto" />
                 ) : selectedFolder.kind === 'repo-root' ? (
@@ -2224,7 +2753,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             : selectedFolder
             ? `${selectedFolder.name} (${selectedFolder.typeLabel})`
             : currentPath.length === 0
-            ? 'Este Computador (Banco Central + Ambiente de Rede)'
+            ? 'Este Computador (Banco Central + sistema + Ambiente de Rede)'
             : `/${currentPath.join('/')}`}
         </span>
       </div>
@@ -2275,6 +2804,23 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   <span>Abrir repositório no GitHub</span>
                 </a>
               )}
+              {(explorerContextMenu.folder.kind === 'drive-sistema' ||
+                explorerContextMenu.folder.targetPath[0] === 'sistema') && (
+                <>
+                  <div className="my-1 border-t border-slate-200" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSistemaPropertiesOpen(true);
+                      setExplorerContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-indigo-50 hover:text-indigo-950 text-left font-medium cursor-pointer"
+                  >
+                    <Info className="w-3.5 h-3.5 text-indigo-700" />
+                    <span>Propriedades</span>
+                  </button>
+                </>
+              )}
             </>
           )}
           {explorerContextMenu.file && (
@@ -2287,10 +2833,16 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-sky-50 hover:text-sky-900 text-left font-medium cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5 text-sky-700" />
+                {explorerContextMenu.file.kind === 'system-app' ? (
+                  <Edit3 className="w-3.5 h-3.5 text-indigo-700" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-sky-700" />
+                )}
                 <span>
-                  {explorerContextMenu.file.kind === 'repo-file' &&
-                  explorerContextMenu.file.isImagePreviewable
+                  {explorerContextMenu.file.kind === 'system-app'
+                    ? 'Editar arquivo de aplicação'
+                    : explorerContextMenu.file.kind === 'repo-file' &&
+                      explorerContextMenu.file.isImagePreviewable
                     ? 'Visualizar imagem'
                     : 'Abrir no Bloco de Notas'}
                 </span>
@@ -2314,17 +2866,25 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               <button
                 type="button"
                 onClick={() => {
-                  void handleDownloadFile(explorerContextMenu.file!, 'txt');
+                  void handleDownloadFile(
+                    explorerContextMenu.file!,
+                    explorerContextMenu.file!.kind === 'system-app' ? 'app' : 'txt'
+                  );
                   setExplorerContextMenu(null);
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-slate-100 text-left cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {explorerContextMenu.file.kind === 'db' ? 'Baixar como .txt' : 'Baixar arquivo'}
+                  {explorerContextMenu.file.kind === 'system-app'
+                    ? 'Baixar aplicação (.app)'
+                    : explorerContextMenu.file.kind === 'db'
+                    ? 'Baixar como .txt'
+                    : 'Baixar arquivo'}
                 </span>
               </button>
-              {explorerContextMenu.file.kind === 'db' && (
+              {(explorerContextMenu.file.kind === 'db' ||
+                explorerContextMenu.file.kind === 'system-app') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2405,7 +2965,9 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
 
             <div className="px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-mono text-[11px] text-slate-500 truncate max-w-md">
-                {notepadFile.kind === 'db'
+                {notepadFile.kind === 'system-app'
+                  ? `Pasta: /sistema/extensões/extensões · ${formatBytes(notepadFile.sizeBytes)}`
+                  : notepadFile.kind === 'db'
                   ? `Pasta: /${notepadFile.collection}${notepadFile.subfolder ? `/${notepadFile.subfolder}` : ''} · ${formatBytes(notepadFile.sizeBytes)}`
                   : `\\\\${GITHUB_ORG_OR_USER}\\${notepadFile.repoName}\\${notepadFile.path.replace(/\//g, '\\')} · ${formatBytes(notepadFile.sizeBytes)}`}
               </span>
@@ -2433,7 +2995,13 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{notepadFile.kind === 'db' ? 'Salvar .txt' : 'Baixar'}</span>
+                  <span>
+                    {notepadFile.kind === 'system-app'
+                      ? 'Baixar .app'
+                      : notepadFile.kind === 'db'
+                      ? 'Salvar .txt'
+                      : 'Baixar'}
+                  </span>
                 </button>
                 {notepadFile.kind === 'repo-file' && (
                   <a
@@ -2450,7 +3018,201 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               </div>
             </div>
 
-            {notepadFile.kind === 'db' ? (
+            {notepadFile.kind === 'system-app' && appDraft ? (
+              <div className="p-4 overflow-y-auto flex-1 space-y-4 bg-white text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                  <div className="inline-flex items-center border border-slate-200 rounded-lg overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setAppEditorTab('form')}
+                      className={`px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                        appEditorTab === 'form'
+                          ? 'bg-indigo-700 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Editor Visual da Aplicação
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppRawJson(JSON.stringify(appDraft, null, 2));
+                        setAppEditorTab('raw');
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium border-l border-slate-200 cursor-pointer ${
+                        appEditorTab === 'raw'
+                          ? 'bg-indigo-700 text-white'
+                          : 'bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Código Editável (.app JSON)
+                    </button>
+                  </div>
+
+                  {!notepadFile.editable && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Somente o primeiro administrador pode gravar no Firestore</span>
+                    </span>
+                  )}
+                </div>
+
+                {appEditorError && (
+                  <div className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs">
+                    {appEditorError}
+                  </div>
+                )}
+                {appEditorSavedMsg && (
+                  <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{appEditorSavedMsg}</span>
+                  </div>
+                )}
+
+                {appEditorTab === 'form' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-slate-700">ID da Aplicação</span>
+                        <input
+                          type="text"
+                          value={appDraft.extensionId}
+                          disabled
+                          className="w-full h-9 px-3 font-mono text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-600"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-slate-700">Categoria</span>
+                        <select
+                          value={appDraft.category}
+                          onChange={(e) =>
+                            setAppDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    category: e.target.value as SiteExtensionCategory,
+                                  }
+                                : prev
+                            )
+                          }
+                          className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          <option value="themes">themes (Temas)</option>
+                          <option value="security">security (Segurança)</option>
+                          <option value="mobile">mobile (Mobile)</option>
+                          <option value="system">system (Sistema)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="font-semibold text-slate-700">
+                        Nome da Aplicação (máx. {BLUEPRINT_LIMITS.EXTENSION_NAME_MAX} caracteres)
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={BLUEPRINT_LIMITS.EXTENSION_NAME_MAX}
+                        value={appDraft.name}
+                        onChange={(e) =>
+                          setAppDraft((prev) =>
+                            prev ? { ...prev, name: e.target.value } : prev
+                          )
+                        }
+                        className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="font-semibold text-slate-700">
+                        Descrição (máx. {BLUEPRINT_LIMITS.EXTENSION_DESC_MAX} caracteres)
+                      </span>
+                      <textarea
+                        rows={3}
+                        maxLength={BLUEPRINT_LIMITS.EXTENSION_DESC_MAX}
+                        value={appDraft.description}
+                        onChange={(e) =>
+                          setAppDraft((prev) =>
+                            prev ? { ...prev, description: e.target.value } : prev
+                          )
+                        }
+                        className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-slate-700">Tema Padrão Associado</span>
+                        <select
+                          value={appDraft.activeTheme}
+                          onChange={(e) =>
+                            setAppDraft((prev) =>
+                              prev
+                                ? { ...prev, activeTheme: e.target.value as SiteThemeId }
+                                : prev
+                            )
+                          }
+                          className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {SITE_THEME_CATALOG.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="flex items-center gap-2.5 h-9 px-3 border border-slate-200 rounded-lg bg-slate-50 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={appDraft.enabled}
+                          onChange={(e) =>
+                            setAppDraft((prev) =>
+                              prev ? { ...prev, enabled: e.target.checked } : prev
+                            )
+                          }
+                          className="w-4 h-4 accent-indigo-700"
+                        />
+                        <span className="font-semibold text-slate-800">
+                          Aplicação Ativa no Portal ({appDraft.enabled ? 'Ativa' : 'Inativa'})
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-slate-500">
+                      Edite diretamente a estrutura JSON da aplicação editável e clique em Salvar alterações.
+                    </p>
+                    <textarea
+                      rows={13}
+                      value={appRawJson}
+                      onChange={(e) => setAppRawJson(e.target.value)}
+                      spellCheck={false}
+                      className="w-full p-3 font-mono text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    />
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono text-slate-500">
+                    Caminho: /sistema/extensões/extensões/{notepadFile.fileName}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!notepadFile.editable || savingAppFile}
+                    onClick={() => void handleSaveEditableSystemApp()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-700 rounded-lg hover:bg-indigo-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingAppFile ? 'Salvando...' : 'Salvar alterações no Firebase'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : notepadFile.kind === 'system-app' ? (
+              <pre className="p-4 text-xs font-mono text-slate-900 overflow-auto flex-1 leading-relaxed bg-white select-text">
+                {JSON.stringify(notepadFile.rawObject, null, 2)}
+              </pre>
+            ) : notepadFile.kind === 'db' ? (
               <pre className="p-4 text-xs font-mono text-slate-900 overflow-auto flex-1 leading-relaxed bg-white select-text">
                 {JSON.stringify(notepadFile.rawObject, null, 2)}
               </pre>
@@ -2459,7 +3221,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 <RefreshCw className="w-6 h-6 text-sky-600 animate-spin" />
                 <span>Baixando conteúdo do arquivo...</span>
               </div>
-            ) : notepadFile.isImagePreviewable ? (
+            ) : notepadFile.kind === 'repo-file' && notepadFile.isImagePreviewable ? (
               <div className="p-6 flex-1 flex items-center justify-center bg-slate-100 overflow-auto">
                 <img
                   src={notepadFile.rawUrl}
@@ -2527,6 +3289,359 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               >
                 {deletingKey === confirmDeleteFile.key ? 'Excluindo...' : 'Excluir'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ecosystem Properties Popup ("Propriedades da pasta sistema") */}
+      {sistemaPropertiesOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Propriedades de sistema — Ecossistema WazzimaGiygg"
+          className="fixed inset-0 z-[97] bg-slate-950/55 flex items-center justify-center p-4"
+          onClick={() => setSistemaPropertiesOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-300 rounded-xl shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden"
+          >
+            {/* OS Properties Title Bar */}
+            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cpu className="w-4 h-4 text-indigo-700 shrink-0" />
+                <span className="text-xs font-semibold text-slate-900 truncate">
+                  Propriedades de sistema — Ecossistema WazzimaGiygg
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSistemaPropertiesOpen(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                aria-label="Fechar propriedades"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-6 text-xs text-slate-700 bg-white select-text">
+              {/* Hero Summary */}
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div className="space-y-1.5 max-w-2xl">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <h3 className="text-lg font-bold text-slate-900">
+                      Ecossistema WazzimaGiygg
+                    </h3>
+                  </div>
+                  <p className="text-xs italic text-slate-600">
+                    «Όχι, ο Χρόνος δεν είναι ο άρχοντας της γνώσης!»
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Arquitetura aberta de conhecimento, enciclopédias independentes, ferramentas
+                    editoriais e transparência operacional em tempo real com isolamento por login,
+                    escudo anti-rastreio e barreiras contra arquivamento e redes anonimizadoras.
+                  </p>
+                  <div className="pt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                    <span className="font-mono text-slate-700">/sistema</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Tema ativo: {getSiteThemeDefinition(activeThemeId).name} (
+                      {getSiteThemeDefinition(activeThemeId).era})
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">
+                      Banco: {FIREBASE_META.projectId} / {FIREBASE_META.databaseId}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Ecosystem & System Counters */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Indicadores em Tempo Real do Ecossistema
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Projetos / Abas</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      {projects.length}
+                    </p>
+                  </div>
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Updates Ativos</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      {updates.length}
+                    </p>
+                  </div>
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Textos / JSON</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      {jsonFiles.length}
+                    </p>
+                  </div>
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Extensões (.app)</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-indigo-800">
+                      {allSystemAppFiles.filter((e) => e.enabled).length}/{allSystemAppFiles.length}
+                    </p>
+                  </div>
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Páginas UID</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      {ecosystemPages.length}
+                    </p>
+                  </div>
+                  <div className="p-3 border border-slate-200 rounded-lg bg-slate-50/70">
+                    <p className="text-[11px] text-slate-500">Plataformas / Repos</p>
+                    <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      {Math.max(repos.length, WAZZIMAGIYGG_REPOSITORIES.length)}
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Structural Pillars & Legal Compliance */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Pilares Estruturais, Licenciamento e Segurança
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1">
+                    <p className="font-semibold text-slate-900">Conhecimento Aberto</p>
+                    <p className="text-slate-600 leading-relaxed">
+                      Acervo textual sob licença Creative Commons CC BY-SA 4.0 e motores de código
+                      aberto sob GNU GPL v2.0+.
+                    </p>
+                  </div>
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1">
+                    <p className="font-semibold text-slate-900">Privacidade &amp; LGPD</p>
+                    <p className="text-slate-600 leading-relaxed">
+                      Conformidade com a LGPD (Lei nº 13.709/2018) e Marco Civil (Lei nº
+                      12.965/2014). Zero exposição pública de IPs ou telemetria comercial.
+                    </p>
+                  </div>
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1">
+                    <p className="font-semibold text-slate-900">Barreiras de Proteção</p>
+                    <p className="text-slate-600 leading-relaxed">
+                      Acesso restrito a sessão autenticada, 2FA TOTP para admins, bloqueio
+                      anti-Wayback Machine e bloqueio ativo contra saída Tor/anonimizadores.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Connected WazzimaGiygg Platforms & Repositories */}
+              <section className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                    Plataformas e Bancos Conectados ({WAZZIMAGIYGG_REPOSITORIES.length})
+                  </h4>
+                  <span className="text-[11px] text-slate-500">
+                    Organização GitHub: {GITHUB_ORG_OR_USER}
+                  </span>
+                </div>
+                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-3">Plataforma</th>
+                        <th className="py-2 px-3">Descrição</th>
+                        <th className="py-2 px-3">Firestore / Banco</th>
+                        <th className="py-2 px-3 text-right">Coleções</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {WAZZIMAGIYGG_REPOSITORIES.map((platform) => (
+                        <tr key={platform.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                            <a
+                              href={platform.repoUrl}
+                              target="_blank"
+                              rel="noopener noreferrer nofollow"
+                              referrerPolicy="no-referrer"
+                              className="inline-flex items-center gap-1 text-sky-800 hover:underline"
+                            >
+                              <span>{platform.name}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">{platform.description}</td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500 max-w-[180px] truncate">
+                            {platform.projectId} · {platform.firestoreDatabaseId}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {platform.collections.length}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Published UID Ecosystem Pages */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Edições Compartilháveis do Ecossistema (UID)
+                </h4>
+                {ecosystemPages.length === 0 ? (
+                  <p className="text-xs text-slate-500 border border-slate-200 rounded-lg p-3 bg-slate-50/50">
+                    Nenhuma edição personalizada por UID salva no momento. Use o aplicativo
+                    Ecossistema WazzimaGiygg (UID) para publicar edições compartilháveis.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+                    {ecosystemPages.map((page) => (
+                      <div key={page.shareUid} className="p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-semibold text-slate-900 truncate">{page.title}</p>
+                          <p className="text-[11px] text-slate-600 truncate">{page.subtitle}</p>
+                          <p className="text-[11px] font-mono text-slate-500">
+                            UID: {page.shareUid} · Autor: {page.authorName} ·{' '}
+                            {page.published ? 'Público' : 'Rascunho'}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* System Extensions & Portals Summary */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Aplicações do Sistema (/sistema/extensões/extensões) &amp; Portais
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 border border-slate-200 rounded-lg space-y-1.5">
+                    <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-700" />
+                      <span>Extensões Editáveis (.app)</span>
+                    </p>
+                    <ul className="space-y-1 text-[11px] text-slate-600">
+                      {allSystemAppFiles.map((ext) => (
+                        <li key={ext.key} className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-slate-800 truncate">{ext.fileName}</span>
+                          <span className="shrink-0">
+                            {ext.enabled ? 'Ativa' : 'Inativa'} · {ext.category}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="p-3 border border-slate-200 rounded-lg space-y-1.5">
+                    <p className="font-semibold text-slate-900">Portais &amp; Ferramentas Oficiais</p>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                      <a
+                        href="https://wazzimagiygg.com/home.html"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Portal Home
+                      </a>
+                      <a
+                        href="https://wikiwazzimagiygg.wazzimagiygg.com/#/wiki/P%C3%A1gina_principal"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Wiki World
+                      </a>
+                      <a
+                        href="https://ciphersafex.wazzimagiygg.com"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        CipherSafeX
+                      </a>
+                      <a
+                        href="https://quill-sync.wazzimagiygg.com/"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Quill Sync
+                      </a>
+                      <a
+                        href="https://tabwriter.wazzimagiygg.com/"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Tab Writer
+                      </a>
+                      <a
+                        href="https://encryptojson.wazzimagiygg.com/"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Encrypto JSON
+                      </a>
+                      <a
+                        href="https://wazzimagiygg.com/bibliotecas/"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Bibliotecas de Estudo
+                      </a>
+                      <a
+                        href="https://wazzimagiygg.com/admin/privacidade/compromisso/"
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="text-sky-800 hover:underline truncate"
+                      >
+                        Compromisso Privacidade
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            {/* Footer Action Bar */}
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono text-slate-500">
+                Propriedades de /sistema · Ecossistema WazzimaGiygg
+              </span>
+              <div className="flex items-center gap-2">
+                {onOpenEcosystemApp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSistemaPropertiesOpen(false);
+                      onOpenEcosystemApp();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Abrir Ecossistema (UID)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSistemaPropertiesOpen(false)}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+                >
+                  OK
+                </button>
+              </div>
             </div>
           </div>
         </div>

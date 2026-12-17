@@ -327,4 +327,6 @@ export type ActiveWorkspaceTab =
   | 'firebase'
   | 'files'
   | 'repos'
-  | 'minesweeper';
+  | 'sistema'
+  | 'minesweeper'
+  | 'help';

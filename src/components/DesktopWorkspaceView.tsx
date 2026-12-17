@@ -8,6 +8,8 @@ import {
   BookOpen,
   Braces,
   Check,
+  Copy,
+  Cpu,
   Database,
   Edit3,
   ExternalLink,
@@ -18,7 +20,9 @@ import {
   Globe,
   Grid,
   Heart,
+  HelpCircle,
   Image as ImageIcon,
+  Info,
   KeyRound,
   Layers,
   LayoutGrid,
@@ -97,7 +101,9 @@ export type DesktopInternalAppId =
   | 'firebase'
   | 'files'
   | 'repos'
-  | 'minesweeper';
+  | 'sistema'
+  | 'minesweeper'
+  | 'help';
 
 export type DesktopWindowMode =
   | 'iframe'
@@ -111,7 +117,9 @@ export type DesktopWindowMode =
   | 'app-firebase'
   | 'app-files'
   | 'app-repos'
-  | 'app-minesweeper';
+  | 'app-sistema'
+  | 'app-minesweeper'
+  | 'app-help';
 
 const INTERNAL_APP_META: Record<
   DesktopInternalAppId,
@@ -157,10 +165,20 @@ const INTERNAL_APP_META: Record<
     iconKey: 'network',
     mode: 'app-repos',
   },
+  sistema: {
+    title: 'Sistema & Extensões (.app)',
+    iconKey: 'cpu',
+    mode: 'app-sistema',
+  },
   minesweeper: {
     title: 'Campo Minado',
     iconKey: 'bomb',
     mode: 'app-minesweeper',
+  },
+  help: {
+    title: 'Central de Ajuda & README',
+    iconKey: 'help-circle',
+    mode: 'app-help',
   },
 };
 
@@ -182,8 +200,12 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'files';
     case 'app-repos':
       return 'repos';
+    case 'app-sistema':
+      return 'sistema';
     case 'app-minesweeper':
       return 'minesweeper';
+    case 'app-help':
+      return 'help';
     default:
       return null;
   }
@@ -296,6 +318,10 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
       return <Folder className={className} />;
     case 'network':
       return <Network className={className} />;
+    case 'cpu':
+      return <Cpu className={className} />;
+    case 'help-circle':
+      return <HelpCircle className={className} />;
     case 'bomb':
       return <Bomb className={className} />;
     case 'lock':
@@ -503,6 +529,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [themesModalOpen, setThemesModalOpen] = useState(false);
+  const [shortcutPropertiesTarget, setShortcutPropertiesTarget] =
+    useState<DesktopShortcutItem | null>(null);
+  const [copiedShortcutUrl, setCopiedShortcutUrl] = useState(false);
 
   // Dragging floating windows
   const dragSessionRef = useRef<{
@@ -1106,6 +1135,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       if (e.key === 'Escape') {
         setOpenMenu(null);
         setContextMenu(null);
+        setShortcutPropertiesTarget(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -1276,8 +1306,8 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     setOpenMenu(null);
 
     const rect = containerRef.current?.getBoundingClientRect();
-    const relX = rect ? Math.min(e.clientX - rect.left, rect.width - 230) : e.clientX;
-    const relY = rect ? Math.min(e.clientY - rect.top, rect.height - 200) : e.clientY;
+    const relX = rect ? Math.min(e.clientX - rect.left, rect.width - 235) : e.clientX;
+    const relY = rect ? Math.min(e.clientY - rect.top, rect.height - 240) : e.clientY;
 
     setContextMenu({
       x: Math.max(8, relX),
@@ -2081,6 +2111,26 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   <Network className="w-3.5 h-3.5 shrink-0 text-sky-400" />
                   <span>Ambiente de Rede (Repositórios)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openInternalAppWindow('sistema')}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left font-medium cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Cpu className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
+                  <span>Sistema &amp; Extensões (.app)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openInternalAppWindow('help')}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left font-medium cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <HelpCircle className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  <span>Central de Ajuda &amp; README</span>
+                </button>
                 <div
                   className={`my-1 border-t ${
                     isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
@@ -2173,6 +2223,25 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     <span>Abrir em nova guia</span>
                   </a>
                 )}
+                <div
+                  className={`my-1 border-t ${
+                    isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCopiedShortcutUrl(false);
+                    setShortcutPropertiesTarget(contextMenu.targetShortcut);
+                    setContextMenu(null);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>Propriedades</span>
+                </button>
                 <div
                   className={`my-1 border-t ${
                     isLightRetroMenu ? 'border-slate-400' : 'border-white/10'
@@ -2337,7 +2406,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 'firebase',
                 'files',
                 'repos',
+                'sistema',
                 'minesweeper',
+                'help',
               ] as DesktopInternalAppId[]
             ).map((appId) => {
               const meta = INTERNAL_APP_META[appId];
@@ -3696,6 +3767,436 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Desktop Shortcut Properties Popup ("Propriedades" via Right-Click on any Shortcut) */}
+      {shortcutPropertiesTarget &&
+        (() => {
+          const target = shortcutPropertiesTarget;
+          const isExternal = !target.url.startsWith('internal://');
+          const parsedInternal = parseInternalAction(target.url);
+          const catalogMatch = ALL_DESKTOP_CATALOG_LINKS.find((l) => l.url === target.url);
+
+          let parsedUrlHost = 'Workspace Local (WazzimaGiygg Core)';
+          let parsedUrlProtocol = 'internal://';
+          let parsedUrlPath = target.url.replace(/^internal:\/\//, '/');
+          if (isExternal) {
+            try {
+              const u = new URL(target.url);
+              parsedUrlHost = u.hostname;
+              parsedUrlProtocol = u.protocol.replace(':', '').toUpperCase();
+              parsedUrlPath = `${u.pathname}${u.search}${u.hash}` || '/';
+            } catch {
+              parsedUrlHost = 'URL externa';
+              parsedUrlProtocol = 'WEB';
+            }
+          }
+
+          const internalTabMeta =
+            parsedInternal?.kind === 'tab' && parsedInternal.tab !== 'desktop'
+              ? INTERNAL_APP_META[parsedInternal.tab]
+              : null;
+
+          const openWinMatch = windows.find((w) => {
+            if (parsedInternal?.kind === 'tab') {
+              return modeToInternalAppId(w.mode) === parsedInternal.tab;
+            }
+            if (parsedInternal?.kind === 'action' && parsedInternal.action === 'live-updates') {
+              return w.mode === 'live-updates';
+            }
+            return w.url === target.url;
+          });
+
+          const windowStatusLabel = openWinMatch
+            ? openWinMatch.minimized
+              ? 'Aberta (minimizada na barra de tarefas)'
+              : activeWindowId === openWinMatch.id
+              ? 'Aberta e em primeiro plano'
+              : 'Aberta em segundo plano'
+            : 'Fechada no momento';
+
+          const sourceLabel =
+            target.source === 'internal'
+              ? 'Módulo Interno do Sistema'
+              : target.source === 'default'
+              ? 'Atalho Padrão do Ecossistema'
+              : target.source === 'dynamic'
+              ? 'Catálogo Dinâmico WazzimaGiygg'
+              : 'Personalizado pelo Usuário';
+
+          const typeLabel =
+            parsedInternal?.kind === 'tab'
+              ? 'Aplicação Interna do OS'
+              : parsedInternal?.kind === 'action'
+              ? 'Ação / Ferramenta do Sistema'
+              : target.source === 'custom'
+              ? 'Atalho Web Personalizado'
+              : 'Portal / Ferramenta Web WazzimaGiygg';
+
+          const menuSectionLabel = catalogMatch
+            ? catalogMatch.menuTarget === 'menu_iniciar'
+              ? 'Menu Iniciar'
+              : catalogMatch.menuTarget === 'wiki_pedia'
+              ? 'Wiki Not Pédia'
+              : 'Ferramentas'
+            : 'Desktop (Grade 16×16)';
+
+          const internalDetailsMap: Record<
+            string,
+            { summary: string; details: string[]; liveMetric?: string }
+          > = {
+            'tab/sheet': {
+              summary:
+                'Planilha principal em tempo real para consulta, filtragem, criação e auditoria de updates por projeto.',
+              details: [
+                'Sincronização contínua com o Firestore e filtros por categoria, data e código de atualização.',
+                'Suporte a inserção rápida, edição inline (para administradores) e exportação CSV/PDF.',
+              ],
+              liveMetric: `${updates.length} update(s) · ${projects.length} projeto(s) ativo(s)`,
+            },
+            'tab/daily': {
+              summary:
+                'Relatório diário organizado por data com descrições formatadas e caixas informativas editoriais.',
+              details: [
+                'Ideal para acompanhamento cronológico de mudanças e leitura rápida de publicações diárias.',
+                'Integração direta com a Planilha de Atualizações.',
+              ],
+              liveMetric: `${updates.length} registro(s) disponíveis para leitura`,
+            },
+            'tab/ecosystem': {
+              summary:
+                'Apresentação institucional do Ecossistema WazzimaGiygg com geração e visualização de páginas compartilháveis por UID.',
+              details: [
+                'Exibe manifesto, pilares estruturais, plataformas conectadas e edições públicas por UID.',
+                'Permite publicar e compartilhar links dedicados com métricas em tempo real.',
+              ],
+            },
+            'tab/commits': {
+              summary:
+                'Monitor em tempo real dos commits e alterações recentes nos repositórios GitHub da organização WazzimaGiygg.',
+              details: [
+                'Acompanha histórico de commits, autores, hashes e mensagens em múltiplos repositórios.',
+                'Permite promover commits relevantes diretamente para a Planilha de Updates.',
+              ],
+            },
+            'tab/users': {
+              summary:
+                'Painel unificado de administração e consulta de usuários das 3 Wikis integradas ao ecossistema.',
+              details: [
+                'Gerenciamento centralizado de contas, status e permissões administrativas.',
+                'Acesso protegido por autenticação e verificação em duas etapas (2FA TOTP) para admins.',
+              ],
+            },
+            'tab/firebase': {
+              summary:
+                'Painel de banco de dados e textos (Firestore) com inspeção de coleções, documentos JSON e consumo da cota Spark.',
+              details: [
+                'Monitora leituras, escritas, exclusões e uso de heap de memória do navegador.',
+                'Permite envio, inspeção e manutenção de arquivos de texto estruturados (JSON).',
+              ],
+            },
+            'tab/files': {
+              summary:
+                'Explorador de Arquivos unificado estilo sistema operacional, reunindo Banco Central, pastas, arquivos de texto e Ambiente de Rede.',
+              details: [
+                'Classifica coleções do Firestore como pastas e arquivos JSON como arquivos de texto editáveis/visualizáveis.',
+                'Inclui árvore lateral de navegação, menus de contexto e acesso rápido ao diretório /sistema.',
+              ],
+            },
+            'tab/repos': {
+              summary:
+                'Navegador em formato Ambiente de Rede que unifica todos os repositórios GitHub do ecossistema em pastas e arquivos classificados.',
+              details: [
+                'Organiza código-fonte, documentações, imagens e configurações de cada repositório conectado.',
+                'Visualização nativa em grade ou tabela com pré-visualização de conteúdo.',
+              ],
+            },
+            'tab/sistema': {
+              summary:
+                'Diretório principal do sistema operacional (/sistema), contendo a hierarquia extensões > extensões com aplicações editáveis (.app).',
+              details: [
+                'Permite editar configurações e extensões do site em modo visual ou JSON bruto sincronizado no Firestore.',
+                'Clique com o botão direito na pasta sistema dentro do explorador para ver o dossiê completo do Ecossistema WazzimaGiygg.',
+              ],
+              liveMetric: `Tema ativo: ${activeTheme.name} (${activeTheme.era})`,
+            },
+            'tab/minesweeper': {
+              summary:
+                'Jogo clássico de Campo Minado integrado nativamente ao Desktop WazzimaGiygg Core.',
+              details: [
+                'Modos Iniciante (9×9), Intermediário (16×16) e Avançado (30×16) com cronômetro e bandeiras.',
+                'Persistência local de melhores tempos e recordes no navegador.',
+              ],
+            },
+            'tab/help': {
+              summary:
+                'Central de Ajuda do sistema operacional com documentação de atalhos, recursos de segurança e README completo do repositório.',
+              details: [
+                'Explica a navegação por janelas, Explorador de Arquivos, Campo Minado e camadas de proteção.',
+                'Oferece acesso direto ao README e aos principais aplicativos internos.',
+              ],
+            },
+            'action/pdf': {
+              summary:
+                'Gerador de relatórios em PDF com seleção de período, projeto, orientação da folha e caixas informativas configuráveis.',
+              details: [
+                'Permite pré-visualizar e exportar boletins estruturados de atualizações.',
+                'Compatível com filtros personalizados e predefinições salvas.',
+              ],
+            },
+            'action/privacy': {
+              summary:
+                'Portal de conformidade LGPD e Escudo Anti-Rastreio do ecossistema WazzimaGiygg.',
+              details: [
+                'Detalha proteção contra Wayback Machine, bloqueio ativo a navegadores Tor/redes anônimas e isolamento de sessão.',
+                'Zero exposição pública de endereços IP ou rastreadores comerciais.',
+              ],
+              liveMetric: `${shieldSnapshot.linksHardened} link(s) protegido(s) · ${shieldSnapshot.trackersBlocked} rastreador(es) bloqueado(s)`,
+            },
+            'live-updates': {
+              summary:
+                'Janela flutuante com stream ao vivo das atualizações mais recentes publicadas na Central de Updates.',
+              details: [
+                'Busca instantânea por código, projeto, categoria ou descrição.',
+                'Sincronizada em tempo real com a planilha principal.',
+              ],
+              liveMetric: `${updates.length} update(s) · ${projects.length} projeto(s)`,
+            },
+          };
+
+          const internalKey =
+            parsedInternal?.kind === 'tab'
+              ? `tab/${parsedInternal.tab}`
+              : parsedInternal?.kind === 'action'
+              ? parsedInternal.action === 'live-updates'
+                ? 'live-updates'
+                : `action/${parsedInternal.action}`
+              : '';
+
+          const resolvedInfo = internalKey ? internalDetailsMap[internalKey] : undefined;
+          const descriptionText =
+            resolvedInfo?.summary ||
+            catalogMatch?.description ||
+            (isExternal
+              ? `Atalho externo apontando para ${parsedUrlHost}. Pode ser aberto em janela incorporada no Desktop ou diretamente em uma nova guia.`
+              : 'Atalho integrado ao ambiente WazzimaGiygg Core.');
+
+          const securitySummary = isExternal
+            ? 'Navegação externa com política no-referrer, rel="noopener noreferrer nofollow" e sandbox restrito na janela flutuante.'
+            : 'Execução local protegida por sessão autenticada, barreira anti-Wayback Machine e bloqueio contra saída Tor.';
+
+          const persistenceSummary = isAuthenticated
+            ? `Sincronizado na conta (${userEmail || userDisplayName || 'autenticada'}) e cache local`
+            : 'Salvo localmente no navegador (localStorage)';
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Propriedades de ${target.title}`}
+              onClick={() => setShortcutPropertiesTarget(null)}
+              className="fixed inset-0 z-[95] bg-slate-950/55 flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white border border-slate-300 rounded-xl shadow-2xl w-full max-w-xl max-h-[86dvh] flex flex-col overflow-hidden text-slate-900 select-text"
+              >
+                {/* OS Properties Title Bar */}
+                <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-slate-700 shrink-0">
+                      {renderDesktopIcon(target.iconKey, 'w-4 h-4')}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-900 truncate">
+                      Propriedades de {target.title}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShortcutPropertiesTarget(null)}
+                    aria-label="Fechar propriedades do atalho"
+                    className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Body */}
+                <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs text-slate-700">
+                  {/* Identity Header */}
+                  <div className="flex items-start gap-3.5 border-b border-slate-200 pb-4">
+                    <div className="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0">
+                      {renderDesktopIcon(target.iconKey, 'w-6 h-6')}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="text-base font-bold text-slate-900 truncate">
+                        {target.title}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">{descriptionText}</p>
+                      <div className="pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                        <span>{typeLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{menuSectionLabel}</span>
+                        {resolvedInfo?.liveMetric && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums text-slate-700">
+                              {resolvedInfo.liveMetric}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Key-Value Technical Details */}
+                  <section className="space-y-2">
+                    <h4 className="text-[11px] font-bold text-slate-900 uppercase tracking-wide">
+                      Especificações do Atalho
+                    </h4>
+                    <dl className="border border-slate-200 rounded-lg divide-y divide-slate-200 bg-slate-50/50">
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3 items-baseline">
+                        <dt className="text-[11px] font-semibold text-slate-500">Destino / Alvo</dt>
+                        <dd className="font-mono text-[11px] text-slate-900 break-all flex items-start justify-between gap-2">
+                          <span>{target.url}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(target.url);
+                              setCopiedShortcutUrl(true);
+                              window.setTimeout(() => setCopiedShortcutUrl(false), 1800);
+                            }}
+                            title="Copiar endereço do atalho"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-sans font-medium bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 shrink-0 cursor-pointer"
+                          >
+                            {copiedShortcutUrl ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                <span>Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">
+                          {isExternal ? 'Domínio / Protocolo' : 'Módulo / Rota'}
+                        </dt>
+                        <dd className="font-mono text-[11px] text-slate-800 break-all">
+                          {parsedUrlHost} · {parsedUrlProtocol} ({parsedUrlPath})
+                        </dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">Origem</dt>
+                        <dd className="text-slate-800">{sourceLabel}</dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">
+                          Posição na Grade
+                        </dt>
+                        <dd className="font-mono tabular-nums text-[11px] text-slate-800">
+                          Coluna {target.x + 1}, Linha {target.y + 1} (célula {target.x},{target.y}{' '}
+                          em grade {BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE}×
+                          {BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE})
+                        </dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">
+                          Estado da Janela
+                        </dt>
+                        <dd className="text-slate-800">{windowStatusLabel}</dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">Identificador</dt>
+                        <dd className="font-mono text-[11px] text-slate-600 break-all">
+                          {target.id} · ícone: {target.iconKey}
+                        </dd>
+                      </div>
+
+                      <div className="px-3.5 py-2 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-1 sm:gap-3">
+                        <dt className="text-[11px] font-semibold text-slate-500">Persistência</dt>
+                        <dd className="text-slate-700">{persistenceSummary}</dd>
+                      </div>
+                    </dl>
+                  </section>
+
+                  {/* Capabilities / Functional Notes */}
+                  {resolvedInfo && resolvedInfo.details.length > 0 && (
+                    <section className="space-y-1.5">
+                      <h4 className="text-[11px] font-bold text-slate-900 uppercase tracking-wide">
+                        Recursos &amp; Comportamento
+                      </h4>
+                      <ul className="border border-slate-200 rounded-lg p-3.5 space-y-1.5 bg-white text-slate-600 leading-relaxed list-disc pl-7">
+                        {resolvedInfo.details.map((detail, idx) => (
+                          <li key={idx}>{detail}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+
+                  {/* Security & Privacy */}
+                  <section className="p-3.5 border border-slate-200 rounded-lg bg-slate-50/70 space-y-1">
+                    <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>Segurança &amp; Privacidade</span>
+                    </p>
+                    <p className="text-slate-600 leading-relaxed">{securitySummary}</p>
+                    {internalTabMeta && (
+                      <p className="text-[11px] text-slate-500 pt-0.5">
+                        Janela associada: {internalTabMeta.title}
+                      </p>
+                    )}
+                  </section>
+                </div>
+
+                {/* Footer */}
+                <div className="px-4 py-3 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShortcutPropertiesTarget(null);
+                        openWindowUrl(target.title, target.url, target.iconKey);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <AppWindow className="w-3.5 h-3.5" />
+                      <span>Abrir atalho</span>
+                    </button>
+                    {isExternal && (
+                      <a
+                        href={target.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 no-underline whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Abrir em nova guia</span>
+                      </a>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShortcutPropertiesTarget(null)}
+                    className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </main>
   );
 };

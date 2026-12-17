@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { signOut } from 'firebase/auth';
-import { AlertTriangle, LogOut, RotateCcw, ShieldAlert } from 'lucide-react';
 import { auth } from '../firebase';
+import { BlueScreenOfDeath } from './BlueScreenOfDeath';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -10,6 +10,11 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  stopCode: string;
+  errorSource: string;
+  stackTrace: string | null;
+  componentStack: string | null;
+  occurredAtIso: string;
   signingOut: boolean;
 }
 
@@ -23,10 +28,30 @@ interface ParsedFirestoreError {
   };
 }
 
+function shouldIgnoreGlobalError(message: string, name = ''): boolean {
+  const combined = `${name} ${message}`.trim();
+  if (!combined) return true;
+  if (/ResizeObserver loop/i.test(combined)) return true;
+  if (/Script error\.?$/i.test(message.trim())) return true;
+  if (/AbortError/i.test(name) || /The operation was aborted/i.test(combined)) return true;
+  if (/WebSocket|vite\/client|hmr/i.test(combined)) return true;
+  if (
+    /popup-closed-by-user|cancelled-popup-request|NotAllowedError/i.test(combined)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   public state: ErrorBoundaryState = {
     hasError: false,
     message: '',
+    stopCode: 'CRITICAL_UNEXPECTED_SYSTEM_ERROR',
+    errorSource: 'Boundary de Renderização React',
+    stackTrace: null,
+    componentStack: null,
+    occurredAtIso: '',
     signingOut: false,
   };
 
@@ -34,15 +59,103 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return {
       hasError: true,
       message: error.message || 'Erro inesperado ao carregar o portal.',
+      stopCode:
+        error.name && error.name !== 'Error'
+          ? `REACT_${error.name.toUpperCase()}`
+          : 'CRITICAL_UNEXPECTED_SYSTEM_ERROR',
+      errorSource: 'Boundary de Renderização React',
+      stackTrace: error.stack || null,
+      occurredAtIso: new Date().toISOString(),
     };
+  }
+
+  public componentDidMount() {
+    window.addEventListener('error', this.handleWindowError);
+    window.addEventListener('unhandledrejection', this.handleUnhandledRejection);
+  }
+
+  public componentWillUnmount() {
+    window.removeEventListener('error', this.handleWindowError);
+    window.removeEventListener('unhandledrejection', this.handleUnhandledRejection);
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught application error:', error, errorInfo);
+    this.setState((prev) => ({
+      stackTrace: prev.stackTrace || error.stack || null,
+      componentStack: errorInfo.componentStack || prev.componentStack,
+    }));
   }
 
+  private handleWindowError = (event: ErrorEvent) => {
+    const errObj = event.error instanceof Error ? event.error : null;
+    const rawMsg = errObj?.message || event.message || '';
+    const errName = errObj?.name || '';
+
+    if (shouldIgnoreGlobalError(rawMsg, errName)) {
+      return;
+    }
+
+    if (!errObj && !/RangeError|TypeError|ReferenceError|SyntaxError|ChunkLoadError|stack|dynamically imported module/i.test(rawMsg)) {
+      return;
+    }
+
+    const locationInfo =
+      event.filename && event.lineno
+        ? `${event.filename}:${event.lineno}:${event.colno || 0}`
+        : null;
+
+    this.setState({
+      hasError: true,
+      message: rawMsg || 'Falha crítica inesperada em tempo de execução.',
+      stopCode:
+        errObj instanceof RangeError || /maximum call stack|stack overflow/i.test(rawMsg)
+          ? 'RUNTIME_STACK_OVERFLOW_FAULT'
+          : errName
+          ? `RUNTIME_${errName.toUpperCase()}`
+          : 'UNHANDLED_RUNTIME_SYSTEM_FAULT',
+      errorSource: locationInfo
+        ? `Execução Global JavaScript (${locationInfo})`
+        : 'Execução Global JavaScript',
+      stackTrace: errObj?.stack || (locationInfo ? `Origem: ${locationInfo}` : null),
+      componentStack: null,
+      occurredAtIso: new Date().toISOString(),
+    });
+  };
+
+  private handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+    const reason = event.reason;
+    if (!(reason instanceof Error)) {
+      return;
+    }
+    if (shouldIgnoreGlobalError(reason.message, reason.name)) {
+      return;
+    }
+
+    this.setState({
+      hasError: true,
+      message: reason.message || 'Falha assíncrona não tratada no sistema.',
+      stopCode:
+        reason instanceof RangeError || /maximum call stack|stack overflow/i.test(reason.message)
+          ? 'ASYNC_STACK_OVERFLOW_FAULT'
+          : reason.name
+          ? `ASYNC_${reason.name.toUpperCase()}`
+          : 'UNHANDLED_PROMISE_SYSTEM_FAULT',
+      errorSource: 'Rejeição Assíncrona Não Tratada (Promise)',
+      stackTrace: reason.stack || null,
+      componentStack: null,
+      occurredAtIso: new Date().toISOString(),
+    });
+  };
+
   private handleReload = () => {
-    this.setState({ hasError: false, message: '', signingOut: false });
+    this.setState({
+      hasError: false,
+      message: '',
+      stackTrace: null,
+      componentStack: null,
+      signingOut: false,
+    });
     window.location.reload();
   };
 
@@ -58,7 +171,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     } catch (err) {
       console.error('Falha ao sair da conta:', err);
     } finally {
-      this.setState({ hasError: false, message: '', signingOut: false });
+      this.setState({
+        hasError: false,
+        message: '',
+        stackTrace: null,
+        componentStack: null,
+        signingOut: false,
+      });
     }
   };
 
@@ -69,12 +188,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         this.state.message
       );
       let activeEmail = auth.currentUser?.email || null;
+      let stopCode = this.state.stopCode;
 
       try {
         const parsed = JSON.parse(this.state.message) as ParsedFirestoreError;
         if (parsed && parsed.error) {
           if (/missing or insufficient permissions|permission[-_]denied/i.test(parsed.error)) {
             isPermissionError = true;
+            stopCode = 'FIRESTORE_PERMISSION_DENIED';
+          } else {
+            stopCode = 'FIRESTORE_SYNC_EXCEPTION';
           }
           if (parsed.authInfo?.email) {
             activeEmail = parsed.authInfo.email;
@@ -90,66 +213,26 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       const canLogout = Boolean(activeEmail || auth.currentUser || isPermissionError);
 
       return (
-        <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-          <section
-            role="alert"
-            className="max-w-lg w-full bg-slate-900 border border-rose-500/40 rounded-xl p-6 sm:p-7 space-y-5 shadow-2xl"
-          >
-            <div className="flex items-center gap-3 text-rose-400">
-              {isPermissionError ? (
-                <ShieldAlert className="w-6 h-6 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-6 h-6 shrink-0" />
-              )}
-              <h1 className="text-lg font-bold tracking-tight text-white">
-                {isPermissionError
-                  ? 'Falta de permissões para acessar os dados'
-                  : 'Falha na sincronização com o banco'}
-              </h1>
-            </div>
-
-            {activeEmail && (
-              <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-3.5 py-2.5 text-xs text-slate-300 flex items-center justify-between gap-2">
-                <span className="text-slate-400 shrink-0">Conta conectada:</span>
-                <span className="font-mono font-semibold text-white truncate">{activeEmail}</span>
-              </div>
-            )}
-
-            <p className="text-sm text-slate-300 leading-relaxed break-words">{readableMessage}</p>
-
-            {isPermissionError && (
-              <p className="text-xs text-amber-200 bg-amber-950/40 border border-amber-500/30 rounded-lg px-3.5 py-2.5 leading-relaxed">
-                Esta conta não possui autorização atual ou a verificação em 2 etapas (Google
-                Autenticador) expirou. Faça logout para entrar com outra conta ou validar
-                novamente.
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {canLogout && (
-                <button
-                  type="button"
-                  disabled={this.state.signingOut}
-                  onClick={() => void this.handleLogout()}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-950 bg-rose-400 rounded-lg hover:bg-rose-300 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4 shrink-0" />
-                  <span>{this.state.signingOut ? 'Saindo...' : 'Sair da conta (Logout)'}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={this.state.signingOut}
-                onClick={this.handleReload}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>Recarregar página</span>
-              </button>
-            </div>
-          </section>
-        </main>
+        <BlueScreenOfDeath
+          variant="unexpected-error"
+          stopCode={stopCode}
+          errorTitle={
+            isPermissionError
+              ? 'Falta de permissões para acessar os dados do sistema'
+              : 'Erro inesperado detectado no sistema'
+          }
+          errorMessage={readableMessage}
+          errorSource={this.state.errorSource}
+          stackTrace={this.state.stackTrace}
+          componentStack={this.state.componentStack}
+          activeAccountEmail={activeEmail}
+          isPermissionError={isPermissionError}
+          occurredAtIso={this.state.occurredAtIso || new Date().toISOString()}
+          signingOut={this.state.signingOut}
+          canLogout={canLogout}
+          onReload={this.handleReload}
+          onLogout={() => void this.handleLogout()}
+        />
       );
     }
 

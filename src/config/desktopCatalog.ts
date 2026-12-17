@@ -91,12 +91,28 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
     description: 'Navegador de arquivos de repositórios GitHub em formato Ambiente de Rede',
   },
   {
+    id: 'internal-sistema-explorer',
+    name: 'Sistema & Extensões (.app)',
+    url: 'internal://tab/sistema',
+    iconKey: 'cpu',
+    menuTarget: 'menu_iniciar',
+    description: 'Abrir pasta sistema > extensões > extensões com aplicações editáveis',
+  },
+  {
     id: 'internal-minesweeper',
     name: 'Campo Minado',
     url: 'internal://tab/minesweeper',
     iconKey: 'bomb',
     menuTarget: 'menu_iniciar',
     description: 'Jogo clássico de Campo Minado integrado ao Desktop',
+  },
+  {
+    id: 'internal-help',
+    name: 'Ajuda & README',
+    url: 'internal://tab/help',
+    iconKey: 'help-circle',
+    menuTarget: 'menu_iniciar',
+    description: 'Central de ajuda do OS, documentação e README do repositório',
   },
   {
     id: 'termos-servico',
@@ -339,12 +355,28 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
     description: 'Classificar e explorar todos os arquivos dos repositórios GitHub',
   },
   {
+    id: 'internal-sistema-tools',
+    name: 'Sistema & Extensões (.app)',
+    url: 'internal://tab/sistema',
+    iconKey: 'cpu',
+    menuTarget: 'ferramentas',
+    description: 'Abrir sistema > extensões > extensões e editar extensões do site',
+  },
+  {
     id: 'internal-minesweeper-tools',
     name: 'Campo Minado (Jogo)',
     url: 'internal://tab/minesweeper',
     iconKey: 'bomb',
     menuTarget: 'ferramentas',
     description: 'Abrir o jogo clássico Campo Minado com recordes locais',
+  },
+  {
+    id: 'internal-help-tools',
+    name: 'Central de Ajuda & README',
+    url: 'internal://tab/help',
+    iconKey: 'help-circle',
+    menuTarget: 'ferramentas',
+    description: 'Guia do sistema, atalhos e README completo do repositório',
   },
   {
     id: 'internal-pdf',
@@ -524,6 +556,24 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
     y: 5,
     source: 'internal',
   },
+  {
+    id: 'shortcut-sistema',
+    title: 'Sistema',
+    url: 'internal://tab/sistema',
+    iconKey: 'cpu',
+    x: 3,
+    y: 0,
+    source: 'internal',
+  },
+  {
+    id: 'shortcut-help',
+    title: 'Ajuda & README',
+    url: 'internal://tab/help',
+    iconKey: 'help-circle',
+    x: 3,
+    y: 1,
+    source: 'internal',
+  },
 ];
 
 export function isValidDesktopUrl(raw: string): boolean {
@@ -566,7 +616,9 @@ export function parseInternalAction(
       tab === 'firebase' ||
       tab === 'files' ||
       tab === 'repos' ||
-      tab === 'minesweeper'
+      tab === 'sistema' ||
+      tab === 'minesweeper' ||
+      tab === 'help'
     ) {
       return { kind: 'tab', tab };
     }
