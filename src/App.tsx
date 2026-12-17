@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  AlertTriangle,
   KeyRound,
   LogIn,
   LogOut,
@@ -155,11 +156,18 @@ import {
 } from './config/desktopCatalog';
 import { sanitizeFormattedLongText } from './utils/formattedText';
 import { detectMobileClient, MobileBlockStatus } from './utils/deviceGate';
+import {
+  BrowserCompatibilityStatus,
+  detectBraveBrowserAsync,
+  evaluateBrowserCompatibility,
+} from './utils/browserGate';
+import { ChromiumCompatibilityGate } from './components/ChromiumCompatibilityGate';
 import { WazzimaPaintProjectV1 } from './utils/paintProject';
 import { WazzimaWordDocumentV1 } from './utils/wordDocument';
 
 const GUEST_DESKTOP_STORAGE_KEY = 'wzm_desktop_workspace_v1';
 const LAST_ACTIVITY_STORAGE_KEY = 'wazzima_last_activity_at';
+const CHROMIUM_COMPAT_ACK_STORAGE_KEY = 'wzm_chromium_compat_ack_v1';
 const VALID_DESKTOP_SOURCES = new Set(['default', 'custom', 'dynamic', 'internal']);
 const VALID_DESKTOP_WALLPAPER_IDS = new Set(DESKTOP_WALLPAPERS.map((w) => w.id));
 
@@ -436,6 +444,17 @@ export default function App() {
     evaluateTrackingProtection()
   );
   const [mobileBlock, setMobileBlock] = useState<MobileBlockStatus>(() => detectMobileClient());
+  const [browserGate, setBrowserGate] = useState<BrowserCompatibilityStatus>(() =>
+    evaluateBrowserCompatibility()
+  );
+  const [chromiumCompatAckBrowser, setChromiumCompatAckBrowser] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.sessionStorage.getItem(CHROMIUM_COMPAT_ACK_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   useEffect(() => {
     const syncDeviceGate = () => {
@@ -449,10 +468,22 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void detectBraveBrowserAsync().then((isBrave) => {
+      if (!active || !isBrave) return;
+      setBrowserGate(evaluateBrowserCompatibility({ forceBraveDetected: true }));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const isGoogleAuthenticated = Boolean(user && user.emailVerified);
   const canAccessPortal =
     trackingProtection.allowed &&
     !mobileBlock.blocked &&
+    browserGate.allowed &&
     authReady &&
     isGoogleAuthenticated &&
     totpVerified &&
@@ -1631,7 +1662,7 @@ export default function App() {
 
   // Auth actions
   const handleSignIn = async () => {
-    if (mobileBlock.blocked) return;
+    if (mobileBlock.blocked || !browserGate.allowed) return;
     setAuthLoading(true);
     setAuthMessage(null);
     try {
@@ -3482,6 +3513,50 @@ export default function App() {
     );
   }
 
+  const refreshBrowserGate = () => {
+    const next = evaluateBrowserCompatibility();
+    setBrowserGate(next);
+    void detectBraveBrowserAsync().then((isBrave) => {
+      if (isBrave) {
+        setBrowserGate(evaluateBrowserCompatibility({ forceBraveDetected: true }));
+      }
+    });
+  };
+
+  if (!browserGate.allowed) {
+    return (
+      <BlueScreenOfDeath
+        variant="browser-restriction"
+        browserGate={browserGate}
+        onRetryBrowserCheck={refreshBrowserGate}
+        onReload={() => window.location.reload()}
+      />
+    );
+  }
+
+  const needsChromiumWarningConfirmation =
+    browserGate.requiresWarning && chromiumCompatAckBrowser !== browserGate.browserName;
+
+  if (needsChromiumWarningConfirmation) {
+    return (
+      <ChromiumCompatibilityGate
+        browserGate={browserGate}
+        onAcknowledge={() => {
+          try {
+            window.sessionStorage.setItem(
+              CHROMIUM_COMPAT_ACK_STORAGE_KEY,
+              browserGate.browserName
+            );
+          } catch {
+            // Ignora indisponibilidade de sessionStorage
+          }
+          setChromiumCompatAckBrowser(browserGate.browserName);
+        }}
+        onRetryBrowserCheck={refreshBrowserGate}
+      />
+    );
+  }
+
   if (!authReady) {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
@@ -3578,6 +3653,23 @@ export default function App() {
               Desktop, relatórios e páginas do ecossistema.
             </p>
           </div>
+
+          {browserGate.requiresWarning && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-amber-100">
+                  Aviso de Compatibilidade ({browserGate.browserName})
+                </p>
+                <p className="text-[11px] text-amber-200/90 mt-0.5">
+                  Navegador baseado em Chromium em modo assistido. Recomendado usar o Google Chrome oficial.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-slate-800/80 px-3 py-2 text-white font-semibold">
@@ -3763,6 +3855,11 @@ export default function App() {
             : null
         }
         readOnlyNoticeMode={Boolean(siteSettings?.readOnlyNoticeMode)}
+        browserCompatibilityNotice={
+          browserGate.requiresWarning
+            ? `Aviso de Compatibilidade: exibindo em ${browserGate.browserName} (motor Chromium). O navegador homologado oficialmente é o Google Chrome.`
+            : null
+        }
         renderAppWindow={renderDesktopAppWindow}
         onActiveInternalAppChange={setFocusedInternalApp}
         onChangeDesktopState={handleChangeDesktopState}

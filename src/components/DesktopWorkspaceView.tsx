@@ -257,6 +257,7 @@ export interface DesktopWorkspaceViewProps {
   openAppSignal?: { app: DesktopInternalAppId; seq: number; maximized?: boolean } | null;
   announcementText?: string | null;
   readOnlyNoticeMode?: boolean;
+  browserCompatibilityNotice?: string | null;
   renderAppWindow: (appId: DesktopInternalAppId) => React.ReactNode;
   onActiveInternalAppChange?: (appId: DesktopInternalAppId | null) => void;
   onChangeDesktopState: (
@@ -496,6 +497,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   openAppSignal = null,
   announcementText = null,
   readOnlyNoticeMode = false,
+  browserCompatibilityNotice = null,
   renderAppWindow,
   onActiveInternalAppChange,
   onChangeDesktopState,
@@ -1424,6 +1426,22 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           isRetroTheme ? '' : currentWallpaper.surfaceClass
         }`}
       >
+        {/* Chromium Compatibility Mode Notice */}
+        {browserCompatibilityNotice && (
+          <div
+            role="status"
+            className="bg-amber-950/90 backdrop-blur-xs border-b border-amber-500/40 px-3 py-1.5 flex items-center justify-between gap-3 text-[11px] text-amber-100 z-20 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate font-medium">{browserCompatibilityNotice}</span>
+            </div>
+            <span className="text-[10px] font-mono text-amber-300 whitespace-nowrap shrink-0">
+              MODO DE COMPATIBILIDADE CHROMIUM
+            </span>
+          </div>
+        )}
+
         {/* Optional Admin Announcement / Read-Only Notice Strip */}
         {((announcementText && !announcementDismissed) || readOnlyNoticeMode) && (
           <div className="bg-slate-950/75 backdrop-blur-xs border-b border-white/10 px-3 py-1.5 flex items-center justify-between gap-3 text-[11px] text-slate-200 z-20 shrink-0">

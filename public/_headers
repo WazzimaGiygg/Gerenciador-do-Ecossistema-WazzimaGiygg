@@ -1,12 +1,20 @@
 /*
-  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai
-  X-Robots-Tag: Googlebot: noindex, nofollow, noarchive, nosnippet, noimageindex
-  X-Robots-Tag: Bingbot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai, max-snippet:0, max-image-preview:none, max-video-preview:0
+  X-Robots-Tag: Googlebot: noindex, nofollow, noarchive, nosnippet, noimageindex, max-snippet:0, max-image-preview:none, max-video-preview:0
+  X-Robots-Tag: GoogleOther: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Google-Extended: noindex, nofollow, noarchive, nosnippet, noimageai, noai
+  X-Robots-Tag: Bingbot: noindex, nofollow, noarchive, nosnippet, noimageindex, max-snippet:0, max-image-preview:none, max-video-preview:0
   X-Robots-Tag: DuckDuckBot: noindex, nofollow, noarchive, nosnippet, noimageindex
   X-Robots-Tag: Slurp: noindex, nofollow, noarchive, nosnippet, noimageindex
   X-Robots-Tag: YandexBot: noindex, nofollow, noarchive, nosnippet, noimageindex
   X-Robots-Tag: Baiduspider: noindex, nofollow, noarchive, nosnippet, noimageindex
   X-Robots-Tag: Applebot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: PetalBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: KagiBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: MojeekBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: Qwantify: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Robots-Tag: SeznamBot: noindex, nofollow, noarchive, nosnippet, noimageindex
+  X-Search-Visibility: hidden-private-portal
   X-Robots-Tag: Wikipedia: noindex, noarchive, nofollow, nosnippet
   X-Robots-Tag: Wikimedia: noindex, noarchive, nofollow, nosnippet
   X-Robots-Tag: MediaWiki: noindex, noarchive, nofollow, nosnippet

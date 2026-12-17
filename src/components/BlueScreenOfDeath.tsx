@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Check, Copy, LogOut, Monitor, RefreshCw } from 'lucide-react';
+import { Check, Copy, Globe, LogOut, Monitor, RefreshCw } from 'lucide-react';
 import { MobileBlockStatus } from '../utils/deviceGate';
+import { BrowserCompatibilityStatus } from '../utils/browserGate';
 
 export interface UnexpectedErrorBsodProps {
   variant: 'unexpected-error';
@@ -26,9 +27,17 @@ export interface MobileRestrictionBsodProps {
   onReload: () => void;
 }
 
+export interface BrowserRestrictionBsodProps {
+  variant: 'browser-restriction';
+  browserGate: BrowserCompatibilityStatus;
+  onRetryBrowserCheck?: () => void;
+  onReload: () => void;
+}
+
 export type BlueScreenOfDeathProps =
   | UnexpectedErrorBsodProps
-  | MobileRestrictionBsodProps;
+  | MobileRestrictionBsodProps
+  | BrowserRestrictionBsodProps;
 
 export const BlueScreenOfDeath: React.FC<BlueScreenOfDeathProps> = (props) => {
   const [copied, setCopied] = useState(false);
@@ -52,6 +61,29 @@ export const BlueScreenOfDeath: React.FC<BlueScreenOfDeathProps> = (props) => {
       d.triggeredChecks.forEach((chk, idx) => {
         lines.push(
           `[${idx + 1}] ${chk.label} (${chk.stopCode}) -> Detectado: ${chk.detectedValue} | Exigido: ${chk.requiredRule} | ${chk.description}`
+        );
+      });
+    } else if (props.variant === 'browser-restriction') {
+      const b = props.browserGate;
+      lines.push('=== WAZZIMAGIYGG CORE · TELA AZUL DA MORTE (NAVEGADOR INCOMPATÍVEL) ===');
+      lines.push(`STOP_CODE: ${b.stopCode}`);
+      lines.push(`HORARIO_DETECCAO: ${b.detectedAtIso}`);
+      lines.push(`NAVEGADOR_DETECTADO: ${b.browserName}${b.browserVersion ? ` ${b.browserVersion}` : ''}`);
+      lines.push(`MOTOR_RENDERIZACAO: ${b.engineName}`);
+      lines.push(`MOTIVO_BLOQUEIO: ${b.reason || 'Navegador não compatível com Google Chrome / Chromium'}`);
+      lines.push(`PLATAFORMA: ${b.platform} · VENDOR: ${b.vendor}`);
+      lines.push(
+        `BRANDS_CLIENT_HINTS: ${
+          b.detectedBrands.length > 0
+            ? b.detectedBrands.map((item) => `${item.brand}/${item.version}`).join(', ')
+            : 'Não exposto'
+        }`
+      );
+      lines.push(`USER_AGENT: ${b.userAgent}`);
+      lines.push('--- VERIFICAÇÕES DO NAVEGADOR ---');
+      b.checks.forEach((chk, idx) => {
+        lines.push(
+          `[${idx + 1}] ${chk.label} [${chk.status.toUpperCase()}] -> Detectado: ${chk.detectedValue} | Exigido: ${chk.expectedRule} | ${chk.description}`
         );
       });
     } else {
@@ -79,6 +111,173 @@ export const BlueScreenOfDeath: React.FC<BlueScreenOfDeathProps> = (props) => {
       window.setTimeout(() => setCopied(false), 2200);
     });
   };
+
+  if (props.variant === 'browser-restriction') {
+    const b = props.browserGate;
+    const formattedTime = new Date(b.detectedAtIso).toLocaleString('pt-BR');
+
+    return (
+      <main
+        role="alert"
+        aria-live="assertive"
+        className="min-h-dvh w-screen bg-[#005a9e] text-white overflow-y-auto select-text px-5 py-8 sm:px-10 sm:py-12"
+      >
+        <div className="max-w-5xl mx-auto space-y-7">
+          <header className="space-y-4">
+            <div className="text-6xl sm:text-7xl font-light tracking-tight leading-none select-none">
+              :(
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight leading-snug max-w-4xl">
+              Este navegador não é compatível com a exibição do portal WazzimaGiygg Core.
+            </h1>
+            <p className="text-sm sm:text-base text-sky-100 leading-relaxed max-w-3xl">
+              Por exigência técnica e de homologação do sistema, o site só é permitido no navegador{' '}
+              <strong className="text-white">Google Chrome</strong> ou, mediante aviso de compatibilidade, em outros navegadores baseados no motor{' '}
+              <strong className="text-white">Chromium</strong>.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono text-sky-100 tabular-nums pt-1">
+              <span>STOP_CODE: {b.stopCode}</span>
+              <span aria-hidden="true">·</span>
+              <span>NAVEGADOR: {b.browserName}</span>
+              <span aria-hidden="true">·</span>
+              <span>MOTOR: {b.engineName}</span>
+              <span aria-hidden="true">·</span>
+              <span>DETECÇÃO: {formattedTime}</span>
+            </div>
+          </header>
+
+          {b.reason && (
+            <section className="bg-[#004578] border border-white/25 rounded-lg p-4 space-y-1.5">
+              <p className="text-xs font-mono uppercase tracking-wider text-sky-200">
+                Motivo do Bloqueio de Navegador
+              </p>
+              <p className="text-sm sm:text-base font-medium text-white leading-relaxed">
+                {b.reason}
+              </p>
+            </section>
+          )}
+
+          <section className="space-y-2.5">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-sky-100 font-semibold">
+              Critérios Avaliados ({b.checks.length})
+            </h2>
+            <div className="border border-white/25 rounded-lg bg-[#004578] divide-y divide-white/15">
+              {b.checks.map((chk, idx) => (
+                <div key={chk.checkId} className="p-4 space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">
+                      {idx + 1}. {chk.label}
+                    </h3>
+                    <span className="font-mono text-xs text-sky-200">
+                      {chk.status === 'failed' ? 'BLOQUEADO' : 'VERIFICADO'}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-sky-100 leading-relaxed">
+                    {chk.description}
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 text-xs font-mono">
+                    <div className="bg-[#00355d] border border-white/15 rounded px-3 py-2">
+                      <span className="text-sky-200 block text-[11px]">Valor Detectado:</span>
+                      <span className="text-white break-words">{chk.detectedValue}</span>
+                    </div>
+                    <div className="bg-[#00355d] border border-white/15 rounded px-3 py-2">
+                      <span className="text-sky-200 block text-[11px]">Requisito do Sistema:</span>
+                      <span className="text-white break-words">{chk.expectedRule}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-2.5">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-sky-100 font-semibold">
+              Telemetria Técnica do Navegador Detectado
+            </h2>
+            <dl className="border border-white/25 rounded-lg bg-[#004578] divide-y divide-white/15 text-xs">
+              <div className="px-4 py-2.5 grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-1 sm:gap-4">
+                <dt className="font-semibold text-sky-200">Navegador &amp; Versão</dt>
+                <dd className="font-mono tabular-nums text-white">
+                  {b.browserName}
+                  {b.browserVersion ? ` v${b.browserVersion}` : ''} · Motor: {b.engineName}
+                </dd>
+              </div>
+              <div className="px-4 py-2.5 grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-1 sm:gap-4">
+                <dt className="font-semibold text-sky-200">Plataforma &amp; Vendor</dt>
+                <dd className="font-mono text-white">
+                  {b.platform} · Vendor: {b.vendor}
+                </dd>
+              </div>
+              <div className="px-4 py-2.5 grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-1 sm:gap-4">
+                <dt className="font-semibold text-sky-200">Client Hints (brands)</dt>
+                <dd className="font-mono text-white break-words">
+                  {b.detectedBrands.length > 0
+                    ? b.detectedBrands.map((item) => `${item.brand} (${item.version})`).join(' · ')
+                    : 'Não exposto pelo navegador'}
+                </dd>
+              </div>
+              <div className="px-4 py-2.5 grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-1 sm:gap-4">
+                <dt className="font-semibold text-sky-200">User-Agent Completo</dt>
+                <dd className="font-mono text-[11px] text-sky-100 break-all leading-relaxed">
+                  {b.userAgent}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <footer className="border-t border-white/25 pt-5 flex flex-col gap-4">
+            <div className="text-xs sm:text-sm text-sky-100 space-y-1">
+              <p className="font-semibold text-white">Como acessar o site:</p>
+              <p>
+                1. Abra este endereço utilizando o navegador oficial <strong className="text-white">Google Chrome</strong> em um computador Desktop.
+              </p>
+              <p>
+                2. Alternativamente, navegadores baseados em <strong className="text-white">Chromium</strong> (como Microsoft Edge, Opera, Vivaldi ou Brave) são permitidos com aviso de compatibilidade.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={props.onReload}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#004578] bg-white rounded-md hover:bg-sky-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4 shrink-0" />
+                <span>Atualizar a página</span>
+              </button>
+              {props.onRetryBrowserCheck && (
+                <button
+                  type="button"
+                  onClick={props.onRetryBrowserCheck}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#004578] border border-white/35 rounded-md hover:bg-[#003a66] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Globe className="w-4 h-4 shrink-0" />
+                  <span>Reavaliar navegador agora</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyDiagnostics}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-transparent border border-white/35 rounded-md hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>Relatório copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 shrink-0" />
+                    <span>Copiar diagnóstico</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </footer>
+        </div>
+      </main>
+    );
+  }
 
   if (props.variant === 'mobile-restriction') {
     const { details, reason } = props.mobileBlock;

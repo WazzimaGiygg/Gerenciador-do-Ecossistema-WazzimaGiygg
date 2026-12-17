@@ -211,9 +211,9 @@ export interface AntiTrackingLayerSpec {
 export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
   {
     id: 'http-robots-headers',
-    title: 'Camada 1 · Bloqueio HTTP, Referrer e Anti-Arquivo',
-    mechanism: 'Referrer-Policy: no-referrer, X-Robots-Tag noindex/noarchive/noai, X-Archive-Control',
-    scope: 'Impede vazamento de origem, indexação automática, captura em caches e mineração de IA.',
+    title: 'Camada 1 · Ocultação Total em Motores de Busca & Anti-Arquivo',
+    mechanism: 'X-Robots-Tag noindex/nofollow/nosnippet/max-snippet:0, meta robots, data-nosnippet e no-referrer',
+    scope: 'Oculta o site de buscadores (Google, Bing, DuckDuckGo, Yahoo, Yandex), caches e mineração de IA.',
   },
   {
     id: 'permissions-privacy-sandbox',
@@ -259,9 +259,9 @@ export const ANTI_TRACKING_LAYERS: AntiTrackingLayerSpec[] = [
   },
   {
     id: 'http-server-403-nostore',
-    title: 'Camada 9 · Rejeição HTTP 403, robots.txt & Cache-Control no-store',
-    mechanism: 'Servidor Express + robots.txt Disallow: / + HTTP 403 para bots/Memento/Wayback + Cache-Control: no-store',
-    scope: 'Impede que crawlers do Wayback Machine, SavePageNow e CommonCrawl recebam, indexem ou salvem páginas.',
+    title: 'Camada 9 · Rejeição HTTP 403/410, robots.txt & Cache-Control no-store',
+    mechanism: 'Servidor Express + robots.txt Disallow: / + HTTP 410 em /sitemap.xml e HTTP 403 para crawlers',
+    scope: 'Impede que buscadores, bots do Wayback Machine e rastreadores recebam, indexem ou descubram rotas.',
   },
   {
     id: 'webrtc-windowopen-guard',
@@ -710,7 +710,12 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
       checkedAt,
     };
   }
-  if (SEARCH_ENGINE_UA_REGEX.test(userAgent) || SEARCH_ENGINE_UA_REGEX.test(uaBrandsText)) {
+  if (
+    SEARCH_ENGINE_UA_REGEX.test(userAgent) ||
+    SEARCH_ENGINE_UA_REGEX.test(uaBrandsText) ||
+    isGoogleServiceUserAgent(userAgent) ||
+    isGoogleServiceUserAgent(uaBrandsText)
+  ) {
     return {
       allowed: false,
       reason: `${CHRONUS_DENIED_MESSAGE} (Motor de busca / rastreador de indexação bloqueado)`,
@@ -718,10 +723,7 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
       checkedAt,
     };
   }
-  if (
-    !isGoogleServiceUserAgent(userAgent) &&
-    (ARCHIVE_UA_REGEX.test(userAgent) || ARCHIVE_UA_REGEX.test(uaBrandsText))
-  ) {
+  if (ARCHIVE_UA_REGEX.test(userAgent) || ARCHIVE_UA_REGEX.test(uaBrandsText)) {
     return {
       allowed: false,
       reason: `${CHRONUS_DENIED_MESSAGE} (Rastreador de arquivo, scraper ou minerador de IA bloqueado)`,
@@ -729,7 +731,7 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
       checkedAt,
     };
   }
-  if (!isGoogleServiceUserAgent(userAgent) && NON_GOOGLE_TRACKER_UA_REGEX.test(userAgent)) {
+  if (NON_GOOGLE_TRACKER_UA_REGEX.test(userAgent)) {
     return {
       allowed: false,
       reason: `${CHRONUS_DENIED_MESSAGE} (Rastreador de terceiros não autorizado bloqueado)`,
@@ -1743,7 +1745,32 @@ export function installAntiTrackingWatchers(
     onBlocked(check);
   };
 
+  const enforceNoIndexMeta = () => {
+    if (document.body && !document.body.hasAttribute('data-nosnippet')) {
+      document.body.setAttribute('data-nosnippet', '');
+    }
+    const head = document.head;
+    if (!head) return;
+    const ensureMeta = (name: string, content: string) => {
+      let tag = head.querySelector(`meta[name="${name}"]`);
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute('name', name);
+        head.appendChild(tag);
+      }
+      if (tag.getAttribute('content') !== content) {
+        tag.setAttribute('content', content);
+      }
+    };
+    const strictRobots =
+      'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai, max-snippet:0, max-image-preview:none, max-video-preview:0';
+    ensureMeta('robots', strictRobots);
+    ensureMeta('googlebot', strictRobots);
+    ensureMeta('google', 'notranslate, nopagereadaloud, nositelinkssearchbox');
+  };
+
   const runPass = () => {
+    enforceNoIndexMeta();
     if (document.body) {
       scrubTrackingDomNodes(document.body);
     }

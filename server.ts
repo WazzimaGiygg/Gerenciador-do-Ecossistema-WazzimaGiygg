@@ -107,6 +107,9 @@ async function refreshTorExitIpList(): Promise<void> {
   }
 }
 
+const BLOCKED_SEARCH_ENGINE_UA =
+  /\b(googlebot|googlebot-image|googlebot-news|googlebot-video|google-inspectiontool|storebot-google|googleother|google-cloudvertexbot|google-extended|adsbot-google|mediapartners-google|feedfetcher-google|apis-google|google-safety|googleproducer|duplexweb-google|googleweblight|bingbot|msnbot|bingpreview|adidxbot|duckduckbot|duckduckgo-favicons-bot|duckassistbot|slurp|yahoo!\s*slurp|yandexbot|yandeximages|yandexmobilebot|yandexaccessibilitybot|yandex\w*bot|baiduspider|sogou|exabot|petalbot|qwantify|qwantbot|seznambot|mojeekbot|applebot|applebot-extended|kagibot|naverbot|yeti|daumoa|zumbot|coccocbot|360spider|sosospider|youdaobot|sputnikbot|mail\.ru_bot|gigabot|blekkoscout|ecosia|startpage|bravesearch|marginalia|stractbot|youbot|teoma|meta-externalfetcher)\b/i;
+
 const BLOCKED_ARCHIVE_AND_TRACKER_UA =
   /ia_archiver|archive\.org_bot|archive-org|internetarchive|wayback|heritrix|archive-it|savepagenow|spn2|pywb|browsertrix|brozzler|webrecorder|conifer|replayweb|warcprox|memento|archiveteam|archivebot|archive_bot|archivebox|arquivo\.pt|perma\.cc|ghostarchive|webcitation|megalodon|commoncrawl|ccbot|singlefile|monolith|httrack|webcopier|teleport|offline explorer|sitegrabber|gptbot|chatgpt-user|oai-searchbot|claudebot|anthropic-ai|google-extended|perplexitybot|bytespider|petalbot|ahrefsbot|semrushbot|mj12bot|dotbot|blexbot|dataforseobot|duckduckbot|yandexbot|baiduspider|sogou|bingbot|msnbot|applebot|facebookexternalhit|facebot|meta-externalagent|twitterbot|linkedinbot|pinterestbot|discordbot|slackbot|telegrambot|whatsapp|wikimedia|wikipedia|mediawiki|fandom|wikia|wikidot|zgrab|masscan|nuclei|nikto|sqlmap|scrapy/i;
 
@@ -117,7 +120,10 @@ const BLOCKED_TOR_PROXY_HEADER =
   /\b(tor|privoxy|polipo|i2p|i2pd|onion|tails|whonix|torsocks|obfs4)\b/i;
 
 const BLOCKED_ARCHIVE_REFERER_OR_ORIGIN =
-  /(^|\.|\/\/)(web\.archive\.org|web-static\.archive\.org|wayback\.archive\.org|save\.archive\.org|liveweb\.archive\.org|spn\.archive\.org|cdx\.archive\.org|archive\.org|archive-it\.org|waybackmachine\.org|archive\.today|archive\.is|archive\.ph|archive\.vn|archive\.md|archive\.li|archive\.fo|perma\.cc|ghostarchive\.org|replayweb\.page|mementoweb\.org|arquivo\.pt|commoncrawl\.org|megalodon\.jp|webcitation\.org|webrecorder\.io|conifer\.rhizome\.org|browsertrix\.cloud|12ft\.io|removepaywall\.com)/i;
+  /(^|\.|\/\/)(web\.archive\.org|web-static\.archive\.org|wayback\.archive\.org|save\.archive\.org|liveweb\.archive\.org|spn\.archive\.org|cdx\.archive\.org|archive\.org|archive-it\.org|waybackmachine\.org|archive\.today|archive\.is|archive\.ph|archive\.vn|archive\.md|archive\.li|archive\.fo|perma\.cc|ghostarchive\.org|replayweb\.page|mementoweb\.org|arquivo\.pt|commoncrawl\.org|megalodon\.jp|webcitation\.org|webrecorder\.io|conifer\.rhizome\.org|browsertrix\.cloud|12ft\.io|removepaywall\.com|webcache\.googleusercontent\.com|cc\.bingj\.com|googleweblight\.com|cachedview\.com|cachedpages\.com)/i;
+
+const BLOCKED_SEARCH_DISCOVERY_PATH =
+  /^\/(?:sitemap(?:[-_a-z0-9]*)?\.xml(?:\.gz)?|sitemaps\/|opensearch\.xml|rss(?:\.xml)?|feed(?:\.xml)?|atom\.xml|humans\.txt|ads\.txt|app-ads\.txt|llms?(?:-full)?\.txt|browserconfig\.xml|\.well-known\/(?:opensearch\.xml|ai-plugin\.json|gpc\.json))$/i;
 
 const BLOCKED_TOR_OR_DARKWEB_ORIGIN =
   /(^|\.|\/\/)(torproject\.org|check\.torproject\.org|tails\.net|tails\.boum\.org|whonix\.org|geti2p\.net|i2pd\.website|lokinet\.org|freenetproject\.org|hyphanet\.org|zeronet\.io|ahmia\.fi|torchsearch\.org|dark\.fail|tor\.taxi|tor2web\.(?:org|fi|xyz|io|su|sh|cc)|onion\.(?:ws|ly|pet|cab|direct|link|to|city|top|sh|nu|live)|mullvad\.net)$|\.(onion|i2p|b32\.i2p|loki|lokinet|bit|freenet|gnunet|ygg|zite|zeronet|anon|exit|relay|darknet|darkweb)(?:$|[/:?#])/i;
@@ -134,13 +140,21 @@ const BLOCKED_ARCHIVE_QUERY =
 const AI_STUDIO_FRAME_ANCESTORS_CSP =
   "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com;";
 
+const STRICT_X_ROBOTS_TAG_DIRECTIVES = [
+  'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai, max-snippet:0, max-image-preview:none, max-video-preview:0',
+  'Googlebot: noindex, nofollow, noarchive, nosnippet, noimageindex, max-snippet:0, max-image-preview:none, max-video-preview:0',
+  'GoogleOther: noindex, nofollow, noarchive, nosnippet, noimageindex',
+  'Google-Extended: noindex, nofollow, noarchive, nosnippet, noimageai, noai',
+  'Bingbot: noindex, nofollow, noarchive, nosnippet, noimageindex',
+  'DuckDuckBot: noindex, nofollow, noarchive, nosnippet, noimageindex',
+  'Applebot: noindex, nofollow, noarchive, nosnippet, noimageindex',
+];
+
 function applyAntiArchiveHeaders(res: Response): void {
   res.removeHeader('Onion-Location');
   res.setHeader('Content-Security-Policy', AI_STUDIO_FRAME_ANCESTORS_CSP);
-  res.setHeader(
-    'X-Robots-Tag',
-    'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai'
-  );
+  res.setHeader('X-Robots-Tag', STRICT_X_ROBOTS_TAG_DIRECTIVES);
+  res.setHeader('X-Search-Visibility', 'hidden-private-portal');
   res.setHeader('X-Archive-Control', 'no-archive, no-store, no-wayback, no-savepagenow');
   res.setHeader('X-No-Archive', '1');
   res.setHeader('X-Wayback-Exclude', 'true');
@@ -269,6 +283,7 @@ function isBlockedArchiveRequest(req: Request): boolean {
   }
 
   const ua = String(req.headers['user-agent'] || '');
+  const secChUa = String(req.headers['sec-ch-ua'] || '');
   const referer = String(req.headers['referer'] || '');
   const origin = String(req.headers['origin'] || '');
   const via = String(req.headers['via'] || '');
@@ -278,7 +293,10 @@ function isBlockedArchiveRequest(req: Request): boolean {
 
   return (
     hasArchiveOrMementoHeaders(req) ||
+    BLOCKED_SEARCH_ENGINE_UA.test(ua) ||
+    BLOCKED_SEARCH_ENGINE_UA.test(secChUa) ||
     BLOCKED_ARCHIVE_AND_TRACKER_UA.test(ua) ||
+    BLOCKED_ARCHIVE_AND_TRACKER_UA.test(secChUa) ||
     BLOCKED_ARCHIVE_REFERER_OR_ORIGIN.test(referer) ||
     BLOCKED_ARCHIVE_REFERER_OR_ORIGIN.test(origin) ||
     BLOCKED_ARCHIVE_REFERER_OR_ORIGIN.test(via) ||
@@ -322,6 +340,12 @@ function antiWaybackMiddleware(req: Request, res: Response, next: NextFunction):
       .status(200)
       .type('text/plain; charset=utf-8')
       .send('User-agent: ia_archiver\nDisallow: /\n\nUser-agent: *\nDisallow: /\n');
+    return;
+  }
+
+  // Explicitly reject sitemaps, feeds, and search/AI discovery manifests with 410 Gone
+  if (BLOCKED_SEARCH_DISCOVERY_PATH.test(reqPath)) {
+    res.status(410).type('text/plain; charset=utf-8').send('Gone');
     return;
   }
 
@@ -383,13 +407,16 @@ async function startServer(): Promise<void> {
   app.get('/api/security/archive-policy', (_req: Request, res: Response) => {
     res.json({
       protected: true,
+      searchEnginesHidden: true,
+      sitemapBlocked: true,
       waybackBlocked: true,
       torBlocked: true,
       torExitNodesCached: torExitIpSet.size,
       loginRequiredForData: true,
       robotsDisallowAll: true,
       headers: [
-        'X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, nocache, noimageai, noai',
+        'X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai, max-snippet:0, max-image-preview:none, max-video-preview:0',
+        'X-Search-Visibility: hidden-private-portal',
         'X-Archive-Control: no-archive, no-store, no-wayback, no-savepagenow',
         'X-Tor-Barrier: block-exit-nodes, block-onion, block-anonymizers',
         'Cache-Control: no-store, no-cache, must-revalidate, private, max-age=0',
@@ -415,15 +442,7 @@ async function startServer(): Promise<void> {
         lastModified: false,
         maxAge: 0,
         setHeaders: (res) => {
-          res.setHeader(
-            'Cache-Control',
-            'no-store, no-cache, must-revalidate, private, max-age=0'
-          );
-          res.setHeader('X-Archive-Control', 'no-archive, no-store, no-wayback, no-savepagenow');
-          res.setHeader(
-            'X-Robots-Tag',
-            'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai'
-          );
+          applyAntiArchiveHeaders(res);
         },
       })
     );
