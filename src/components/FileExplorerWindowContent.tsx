@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   Check,
   ChevronRight,
   Code2,
@@ -23,6 +24,7 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  HelpCircle,
   Image as ImageIcon,
   Info,
   LayoutGrid,
@@ -30,6 +32,7 @@ import {
   Lock,
   Monitor,
   Network,
+  Palette,
   Plus,
   RefreshCw,
   Save,
@@ -77,6 +80,17 @@ import {
   SITE_THEME_CATALOG,
   VALID_SITE_THEME_IDS,
 } from '../utils/siteExtensions';
+import {
+  isWazzimaPaintPayload,
+  parseImportedPaintJson,
+  WazzimaPaintProjectV1,
+} from '../utils/paintProject';
+import {
+  isWazzimaWordPayload,
+  parseImportedWordJson,
+  WazzimaWordDocumentV1,
+} from '../utils/wordDocument';
+import type { DesktopInternalAppId } from './DesktopWorkspaceView';
 
 export type ExplorerCollectionName =
   | 'projects'
@@ -85,7 +99,7 @@ export type ExplorerCollectionName =
   | 'admin_invites'
   | 'usage_logs';
 
-export type ExplorerInitialLocation = 'root' | 'db' | 'network' | 'sistema';
+export type ExplorerInitialLocation = 'root' | 'db' | 'network' | 'sistema' | 'apps';
 
 export type ExplorerClassificationFilter =
   | 'all'
@@ -170,10 +184,27 @@ export interface ExplorerSystemAppFileItem {
   rawObject: Record<string, unknown>;
 }
 
+export interface ExplorerInstalledAppFileItem {
+  kind: 'installed-app';
+  key: string;
+  appId: DesktopInternalAppId;
+  fileName: string;
+  originalName: string;
+  subtitle: string;
+  typeLabel: string;
+  classification: RepoFileClassification;
+  description: string;
+  sizeBytes: number;
+  updatedAtLabel: string;
+  updatedAtMs: number;
+  rawObject: Record<string, unknown>;
+}
+
 export type ExplorerAnyFileItem =
   | ExplorerTextFileItem
   | ExplorerRepoFileItem
-  | ExplorerSystemAppFileItem;
+  | ExplorerSystemAppFileItem
+  | ExplorerInstalledAppFileItem;
 
 interface ExplorerFolderNode {
   id: string;
@@ -182,6 +213,7 @@ interface ExplorerFolderNode {
   typeLabel: string;
   kind:
     | 'drive-db'
+    | 'drive-apps'
     | 'drive-sistema'
     | 'drive-network'
     | 'system-folder'
@@ -214,12 +246,17 @@ interface FileExplorerWindowContentProps {
   onSaveSiteExtension?: (payload: EditableSiteExtensionPayload) => Promise<void>;
   onOpenDatabasePanel?: () => void;
   onOpenEcosystemApp?: () => void;
+  onOpenHelpApp?: () => void;
+  onOpenWordEditor?: (doc?: WazzimaWordDocumentV1) => void;
+  onOpenPaintEditor?: (project?: WazzimaPaintProjectV1) => void;
+  onOpenDesktopApp?: (appId: DesktopInternalAppId) => void;
 }
 
 function getInitialPath(initialLocation: ExplorerInitialLocation): string[] {
   if (initialLocation === 'db') return ['db'];
   if (initialLocation === 'network') return ['network'];
   if (initialLocation === 'sistema') return ['sistema', 'extensoes', 'extensoes'];
+  if (initialLocation === 'apps') return ['apps'];
   return [];
 }
 
@@ -360,6 +397,10 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
   onSaveSiteExtension,
   onOpenDatabasePanel,
   onOpenEcosystemApp,
+  onOpenHelpApp,
+  onOpenWordEditor,
+  onOpenPaintEditor,
+  onOpenDesktopApp,
 }) => {
   const startPath = useMemo(() => getInitialPath(initialLocation), [initialLocation]);
   const [currentPath, setCurrentPath] = useState<string[]>(startPath);
@@ -386,6 +427,18 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<ExplorerTextFileItem | null>(null);
   const [sistemaPropertiesOpen, setSistemaPropertiesOpen] = useState<boolean>(false);
+  const [openTopMenu, setOpenTopMenu] = useState<
+    'arquivo' | 'editar' | 'exibir' | 'informacoes' | 'ajuda' | null
+  >(null);
+  const [pathCopiedNotice, setPathCopiedNotice] = useState<boolean>(false);
+  const [itemPropertiesModal, setItemPropertiesModal] = useState<{
+    title: string;
+    subtitle: string;
+    rows: Array<{ label: string; value: string; mono?: boolean }>;
+  } | null>(null);
+  const [explorerHelpModalMode, setExplorerHelpModalMode] = useState<'guide' | 'about' | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const topMenuBarRef = useRef<HTMLDivElement | null>(null);
   const [explorerContextMenu, setExplorerContextMenu] = useState<{
     x: number;
     y: number;
@@ -1050,9 +1103,98 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     };
   }, [allIndexedRepoFiles, activeRepoName, repoTrees, allSystemAppFiles.length]);
 
+  // Installed Desktop Applications inside /Aplicações
+  const allInstalledAppFiles = useMemo<ExplorerInstalledAppFileItem[]>(() => {
+    const entries: Array<{
+      appId: DesktopInternalAppId;
+      fileName: string;
+      originalName: string;
+      subtitle: string;
+      description: string;
+    }> = [
+      {
+        appId: 'word',
+        fileName: 'Editor_de_Texto_Word.app',
+        originalName: 'Editor de Texto Formatado (Word)',
+        subtitle: 'Editor estilo Word · Exportação e Importação JSON',
+        description:
+          'Editor de texto formatado completo (estilos, fontes, cores, alinhamento e listas) com download em JSON para o computador e reimportação direta.',
+      },
+      {
+        appId: 'paint',
+        fileName: 'Editor_de_Imagem_Paint.app',
+        originalName: 'Editor de Imagem (Paint)',
+        subtitle: 'Editor estilo MS Paint · Exportação JSON, PNG, JPG e GIF',
+        description:
+          'Editor gráfico estilo MS Paint com ferramentas clássicas de desenho, seleção e exportação em JSON (modelo), PNG, JPG e GIF.',
+      },
+      {
+        appId: 'sheet',
+        fileName: 'Planilha_Updates.app',
+        originalName: 'Planilha de Atualizações em Tempo Real',
+        subtitle: 'Produtividade · Central de Updates',
+        description: 'Planilha colaborativa em tempo real da Central de Updates.',
+      },
+      {
+        appId: 'daily',
+        fileName: 'Relatorio_Diario.app',
+        originalName: 'Relatório Diário de Atualizações',
+        subtitle: 'Produtividade · Boletim Diário',
+        description: 'Visualizador diário formatado e exportação PDF.',
+      },
+      {
+        appId: 'ecosystem',
+        fileName: 'Ecossistema_UID.app',
+        originalName: 'Ecossistema WazzimaGiygg (UID)',
+        subtitle: 'Portal · Edições Compartilháveis',
+        description: 'Gerenciamento e publicação de páginas institucionais por UID.',
+      },
+      {
+        appId: 'minesweeper',
+        fileName: 'Campo_Minado.app',
+        originalName: 'Campo Minado',
+        subtitle: 'Entretenimento · Clássico OS',
+        description: 'Jogo clássico Campo Minado integrado com recordes locais.',
+      },
+      {
+        appId: 'help',
+        fileName: 'Central_de_Ajuda_README.app',
+        originalName: 'Central de Ajuda & README',
+        subtitle: 'Documentação · Guia do Sistema',
+        description: 'Manual do Desktop, atalhos e README completo do repositório.',
+      },
+    ];
+
+    return entries.map((entry) => {
+      const rawObject: Record<string, unknown> = {
+        appId: entry.appId,
+        name: entry.originalName,
+        description: entry.description,
+        location: '/Aplicações',
+        launchUrl: `internal://tab/${entry.appId}`,
+      };
+      return {
+        kind: 'installed-app',
+        key: `apps:${entry.appId}`,
+        appId: entry.appId,
+        fileName: entry.fileName,
+        originalName: entry.originalName,
+        subtitle: entry.subtitle,
+        typeLabel: 'Aplicativo do Sistema (.app)',
+        classification: 'app',
+        description: entry.description,
+        sizeBytes: computeJsonBytes(rawObject),
+        updatedAtLabel: 'Sistema OS',
+        updatedAtMs: 0,
+        rawObject,
+      };
+    });
+  }, []);
+
   // Root drives ("Este Computador")
   const rootDrives = useMemo<ExplorerFolderNode[]>(() => {
     const dbTotalBytes = allDbTextFiles.reduce((s, f) => s + f.sizeBytes, 0);
+    const appsTotalBytes = allInstalledAppFiles.reduce((s, f) => s + f.sizeBytes, 0);
     const sistemaTotalBytes = allSystemAppFiles.reduce((s, f) => s + f.sizeBytes, 0);
     const reposTotalBytes = repos.reduce((s, r) => s + r.sizeKb * 1024, 0);
     return [
@@ -1066,6 +1208,17 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         itemCount: dbCollectionFolders.length,
         totalBytes: dbTotalBytes,
         updatedAtLabel: 'Tempo real',
+      },
+      {
+        id: 'drive:apps',
+        name: 'Aplicações',
+        subtitle: 'Pasta de Aplicações · Inclui Editor de Texto Formatado (Word · JSON)',
+        typeLabel: 'Pasta de Aplicações',
+        kind: 'drive-apps',
+        targetPath: ['apps'],
+        itemCount: allInstalledAppFiles.length,
+        totalBytes: appsTotalBytes,
+        updatedAtLabel: 'Sistema OS',
       },
       {
         id: 'drive:sistema',
@@ -1090,7 +1243,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         updatedAtLabel: repos[0]?.pushedAt ? formatIsoDatePt(repos[0].pushedAt) : 'Rede GitHub',
       },
     ];
-  }, [allDbTextFiles, allSystemAppFiles, dbCollectionFolders.length, repos]);
+  }, [allDbTextFiles, allInstalledAppFiles, allSystemAppFiles, dbCollectionFolders.length, repos]);
 
   // Network Share nodes for every repository ("Ambiente de Rede")
   const repoNetworkNodes = useMemo<ExplorerFolderNode[]>(() => {
@@ -1141,6 +1294,12 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
           (fl) => fl.name.toLowerCase().includes(q) || fl.subtitle.toLowerCase().includes(q)
         );
         files = [
+          ...allInstalledAppFiles.filter(
+            (f) =>
+              f.fileName.toLowerCase().includes(q) ||
+              f.originalName.toLowerCase().includes(q) ||
+              f.description.toLowerCase().includes(q)
+          ),
           ...allSystemAppFiles.filter(
             (f) =>
               f.fileName.toLowerCase().includes(q) ||
@@ -1162,6 +1321,21 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         ];
       } else {
         folders = rootDrives;
+        files = [];
+      }
+    }
+    // 1a. Pasta Aplicações ['apps']
+    else if (currentPath[0] === 'apps') {
+      folders = [];
+      if (classificationFilter === 'all' || classificationFilter === 'app') {
+        files = allInstalledAppFiles.filter(
+          (f) =>
+            !q ||
+            f.fileName.toLowerCase().includes(q) ||
+            f.originalName.toLowerCase().includes(q) ||
+            f.description.toLowerCase().includes(q)
+        );
+      } else {
         files = [];
       }
     }
@@ -1416,6 +1590,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     networkViewMode,
     sortBy,
     rootDrives,
+    allInstalledAppFiles,
     sistemaOuterExtensoesFolder,
     sistemaInnerExtensoesFolder,
     allSystemAppFiles,
@@ -1557,18 +1732,65 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
   };
 
   const getFileTextPayload = (file: ExplorerAnyFileItem): string | null => {
-    if (file.kind === 'db' || file.kind === 'system-app') {
+    if (file.kind === 'db' || file.kind === 'system-app' || file.kind === 'installed-app') {
       return JSON.stringify(file.rawObject, null, 2);
     }
     return repoFileContents[file.key]?.textContent ?? null;
+  };
+
+  const tryOpenDbFileInWordEditor = (file: ExplorerAnyFileItem): boolean => {
+    if (!onOpenWordEditor || file.kind !== 'db' || file.collection !== 'json_files') {
+      return false;
+    }
+    const payload = file.rawObject.payload;
+    if (!isWazzimaWordPayload(payload) && file.subfolder !== 'documentos-word') {
+      return false;
+    }
+    const parsed = parseImportedWordJson(payload ?? file.rawObject, file.originalName);
+    if (!parsed.ok) return false;
+    onOpenWordEditor(parsed.doc);
+    return true;
+  };
+
+  const tryOpenDbFileInPaintEditor = (file: ExplorerAnyFileItem): boolean => {
+    if (!onOpenPaintEditor || file.kind !== 'db' || file.collection !== 'json_files') {
+      return false;
+    }
+    const payload = file.rawObject.payload;
+    if (!isWazzimaPaintPayload(payload) && file.subfolder !== 'modelos-paint') {
+      return false;
+    }
+    const parsed = parseImportedPaintJson(payload ?? file.rawObject, file.originalName);
+    if (!parsed.ok) return false;
+    onOpenPaintEditor(parsed.project);
+    return true;
+  };
+
+  const openExplorerFile = (file: ExplorerAnyFileItem) => {
+    if (file.kind === 'installed-app') {
+      if (file.appId === 'word' && onOpenWordEditor) {
+        onOpenWordEditor(undefined);
+        return;
+      }
+      if (file.appId === 'paint' && onOpenPaintEditor) {
+        onOpenPaintEditor(undefined);
+        return;
+      }
+      if (onOpenDesktopApp) {
+        onOpenDesktopApp(file.appId);
+        return;
+      }
+    }
+    setNotepadFile(file);
   };
 
   const handleDownloadFile = async (
     file: ExplorerAnyFileItem,
     extOverride?: 'txt' | 'json' | 'app'
   ) => {
-    if (file.kind === 'db' || file.kind === 'system-app') {
-      const defaultExt = file.kind === 'system-app' ? 'app' : 'txt';
+    if (file.kind === 'db' || file.kind === 'system-app' || file.kind === 'installed-app') {
+      const defaultExt =
+        file.kind === 'system-app' || file.kind === 'installed-app' ? 'app' : 'txt';
       const ext = extOverride || defaultExt;
       const content = JSON.stringify(file.rawObject, null, 2);
       const mime =
@@ -1660,6 +1882,173 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     navigateTo(folder.targetPath);
   };
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenTopMenu(null);
+        setExplorerContextMenu(null);
+        setItemPropertiesModal(null);
+        setExplorerHelpModalMode(null);
+      }
+    };
+    const handleMouseDownOutside = (e: MouseEvent) => {
+      if (
+        openTopMenu &&
+        topMenuBarRef.current &&
+        !topMenuBarRef.current.contains(e.target as Node)
+      ) {
+        setOpenTopMenu(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDownOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDownOutside);
+    };
+  }, [openTopMenu]);
+
+  const currentLocationPathLabel =
+    currentPath.length === 0 ? 'Este Computador' : `/${currentPath.join('/')}`;
+
+  const handleCopyCurrentPath = async () => {
+    try {
+      await navigator.clipboard.writeText(currentLocationPathLabel);
+      setPathCopiedNotice(true);
+      window.setTimeout(() => setPathCopiedNotice(false), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const openCurrentSelectionProperties = () => {
+    if (selectedFile) {
+      const rows: Array<{ label: string; value: string; mono?: boolean }> = [
+        { label: 'Nome do arquivo', value: selectedFile.fileName, mono: true },
+        { label: 'Tipo / Classificação', value: selectedFile.typeLabel },
+        { label: 'Tamanho', value: formatBytes(selectedFile.sizeBytes), mono: true },
+        { label: 'Atualizado em', value: selectedFile.updatedAtLabel },
+      ];
+      if (selectedFile.kind === 'installed-app') {
+        rows.push(
+          { label: 'Pasta', value: '/Aplicações', mono: true },
+          { label: 'ID do aplicativo', value: selectedFile.appId, mono: true },
+          { label: 'Descrição', value: selectedFile.description }
+        );
+      } else if (selectedFile.kind === 'system-app') {
+        rows.push(
+          { label: 'Caminho do sistema', value: '/sistema/extensões/extensões', mono: true },
+          { label: 'ID da extensão', value: selectedFile.extensionId, mono: true },
+          { label: 'Categoria', value: selectedFile.category },
+          { label: 'Estado', value: selectedFile.enabled ? 'Ativa' : 'Inativa' },
+          { label: 'Tema associado', value: selectedFile.activeTheme, mono: true },
+          { label: 'Descrição', value: selectedFile.description }
+        );
+      } else if (selectedFile.kind === 'db') {
+        rows.push(
+          {
+            label: 'Coleção Firestore',
+            value: `/${selectedFile.collection}${selectedFile.subfolder ? `/${selectedFile.subfolder}` : ''}`,
+            mono: true,
+          },
+          { label: 'ID do documento', value: selectedFile.id, mono: true },
+          { label: 'Nome original', value: selectedFile.originalName },
+          { label: 'Payload JSON', value: formatBytes(selectedFile.payloadBytes), mono: true }
+        );
+      } else {
+        rows.push(
+          { label: 'Repositório', value: `${GITHUB_ORG_OR_USER}/${selectedFile.repoName}`, mono: true },
+          { label: 'Branch', value: selectedFile.branch, mono: true },
+          { label: 'Caminho no repositório', value: selectedFile.path, mono: true },
+          { label: 'SHA do objeto', value: selectedFile.sha, mono: true }
+        );
+      }
+      setItemPropertiesModal({
+        title: `Propriedades de ${selectedFile.fileName}`,
+        subtitle: selectedFile.typeLabel,
+        rows,
+      });
+      return;
+    }
+
+    if (selectedFolder) {
+      if (
+        selectedFolder.kind === 'drive-sistema' ||
+        selectedFolder.targetPath[0] === 'sistema'
+      ) {
+        setSistemaPropertiesOpen(true);
+        return;
+      }
+      const rows: Array<{ label: string; value: string; mono?: boolean }> = [
+        { label: 'Nome da pasta', value: selectedFolder.name, mono: true },
+        { label: 'Tipo', value: selectedFolder.typeLabel },
+        { label: 'Caminho', value: `/${selectedFolder.targetPath.join('/')}`, mono: true },
+        { label: 'Itens contidos', value: String(selectedFolder.itemCount), mono: true },
+        { label: 'Tamanho total', value: formatBytes(selectedFolder.totalBytes), mono: true },
+        { label: 'Atualizado em', value: selectedFolder.updatedAtLabel },
+        { label: 'Descrição', value: selectedFolder.subtitle },
+      ];
+      if (selectedFolder.repo) {
+        rows.push(
+          { label: 'Branch padrão', value: selectedFolder.repo.defaultBranch, mono: true },
+          {
+            label: 'Linguagem principal',
+            value: selectedFolder.repo.language || 'Não informada',
+          }
+        );
+      }
+      setItemPropertiesModal({
+        title: `Propriedades de ${selectedFolder.name}`,
+        subtitle: selectedFolder.typeLabel,
+        rows,
+      });
+      return;
+    }
+
+    if (currentPath[0] === 'sistema') {
+      setSistemaPropertiesOpen(true);
+      return;
+    }
+
+    openFolderSummaryInfo();
+  };
+
+  const openFolderSummaryInfo = () => {
+    const folderBytes = visibleFolders.reduce((sum, f) => sum + f.totalBytes, 0);
+    const filesBytes = visibleFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const scopeLabel =
+      currentPath.length === 0
+        ? 'Este Computador (Banco Central, Aplicações, Sistema e Rede)'
+        : currentPath[0] === 'db'
+        ? 'Banco Central (Firestore)'
+        : currentPath[0] === 'apps'
+        ? 'Pasta de Aplicações (/Aplicações)'
+        : currentPath[0] === 'sistema'
+        ? 'Sistema OS (/sistema)'
+        : 'Ambiente de Rede (GitHub)';
+    setItemPropertiesModal({
+      title: `Informações de ${currentLocationPathLabel}`,
+      subtitle: scopeLabel,
+      rows: [
+        { label: 'Local atual', value: currentLocationPathLabel, mono: true },
+        { label: 'Escopo', value: scopeLabel },
+        { label: 'Subpastas / locais visíveis', value: String(visibleFolders.length), mono: true },
+        { label: 'Arquivos visíveis', value: String(visibleFiles.length), mono: true },
+        {
+          label: 'Tamanho acumulado (visível)',
+          value: formatBytes(folderBytes + filesBytes),
+          mono: true,
+        },
+        { label: 'Filtro de classificação', value: classificationFilter },
+        { label: 'Modo de exibição', value: viewMode === 'details' ? 'Detalhes' : 'Ícones' },
+        {
+          label: 'Tema ativo',
+          value: `${getSiteThemeDefinition(activeThemeId).name} (${activeThemeId})`,
+        },
+      ],
+    });
+  };
+
   // Top-level directories for the expanded repository in the left sidebar tree
   const activeRepoTopDirs = useMemo<GitHubTreeEntry[]>(() => {
     if (!activeRepoName || !repoTrees[activeRepoName]) return [];
@@ -1676,11 +2065,726 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
   const notepadRepoFileLoaded =
     notepadFile?.kind === 'repo-file' ? repoFileContents[notepadFile.key] || null : null;
 
+  const activeGithubHref =
+    selectedFile?.kind === 'repo-file'
+      ? selectedFile.htmlUrl
+      : selectedFolder?.repo
+      ? selectedFolder.repo.htmlUrl
+      : activeRepoSummary
+      ? activeRepoSummary.htmlUrl
+      : null;
+
+  const handleRefreshCurrentLocation = () => {
+    if (activeRepoSummary) {
+      void mountRepositoryTree(activeRepoSummary, true);
+    } else {
+      void loadReposList(true);
+    }
+  };
+
   return (
     <div
-      onClick={() => setExplorerContextMenu(null)}
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col min-h-[560px] relative select-none"
+      onClick={() => {
+        setExplorerContextMenu(null);
+        setOpenTopMenu(null);
+      }}
+      className="bg-white border border-slate-200 rounded-xl flex flex-col min-h-[560px] relative select-none"
     >
+      {/* Windows-style Top Header Sliding Menu Bar (Arquivo, Editar, Exibir, Informações, Ajuda) */}
+      <div
+        ref={topMenuBarRef}
+        role="menubar"
+        aria-label="Menu do Explorador de Arquivos"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-100/95 border-b border-slate-200 px-2 py-1 flex items-center justify-between gap-2 rounded-t-xl relative z-30"
+      >
+        <div className="flex items-center gap-0.5 flex-wrap">
+          {/* Menu: Arquivo */}
+          <div className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openTopMenu === 'arquivo'}
+              onClick={() => setOpenTopMenu((prev) => (prev === 'arquivo' ? null : 'arquivo'))}
+              onMouseEnter={() => {
+                if (openTopMenu !== null && openTopMenu !== 'arquivo') {
+                  setOpenTopMenu('arquivo');
+                }
+              }}
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                openTopMenu === 'arquivo'
+                  ? 'bg-sky-700 text-white font-semibold'
+                  : 'text-slate-800 hover:bg-slate-200/80 font-medium'
+              }`}
+            >
+              Arquivo
+            </button>
+
+            {openTopMenu === 'arquivo' && (
+              <div
+                role="menu"
+                className="explorer-menu-slide absolute left-0 top-full mt-0.5 z-[85] w-72 bg-white border border-slate-300 rounded-md shadow-xl py-1 text-xs text-slate-800"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!selectedFolder && !selectedFile}
+                  onClick={() => {
+                    if (selectedFolder) {
+                      openFolderNode(selectedFolder);
+                    } else if (selectedFile) {
+                      openExplorerFile(selectedFile);
+                    }
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Abrir item selecionado</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">Enter</span>
+                </button>
+
+                {isAdmin && onOpenJsonUpload && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenJsonUpload();
+                      setOpenTopMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>Novo arquivo de texto...</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleRefreshCurrentLocation();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                    <span>Atualizar pasta / rede</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">F5</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!selectedFile}
+                  onClick={() => {
+                    if (selectedFile) {
+                      void handleDownloadFile(selectedFile);
+                    }
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <span>Baixar arquivo selecionado</span>
+                </button>
+
+                {activeGithubHref ? (
+                  <a
+                    href={activeGithubHref}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    referrerPolicy="no-referrer"
+                    role="menuitem"
+                    onClick={() => setOpenTopMenu(null)}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 no-underline text-slate-800"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                    <span>Abrir no GitHub</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left opacity-40 cursor-not-allowed"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>Abrir no GitHub</span>
+                  </button>
+                )}
+
+                {selectedFile?.kind === 'db' && selectedFile.deletable && (
+                  <>
+                    <div className="my-1 border-t border-slate-200" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setConfirmDeleteFile(selectedFile);
+                        setOpenTopMenu(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Excluir arquivo...</span>
+                    </button>
+                  </>
+                )}
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    openCurrentSelectionProperties();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 font-medium cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Info className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                    <span>Propriedades</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">Alt+Enter</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigateTo([]);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <Monitor className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <span>Ir para Este Computador</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigateTo(['apps']);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <AppWindow className="w-3.5 h-3.5 text-[#185abd] shrink-0" />
+                  <span>Ir para Aplicações</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigateTo(['sistema', 'extensoes', 'extensoes']);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span>Ir para /sistema/extensões/extensões</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigateTo(['network']);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <Network className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>Ir para Ambiente de Rede</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Menu: Editar */}
+          <div className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openTopMenu === 'editar'}
+              onClick={() => setOpenTopMenu((prev) => (prev === 'editar' ? null : 'editar'))}
+              onMouseEnter={() => {
+                if (openTopMenu !== null && openTopMenu !== 'editar') {
+                  setOpenTopMenu('editar');
+                }
+              }}
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                openTopMenu === 'editar'
+                  ? 'bg-sky-700 text-white font-semibold'
+                  : 'text-slate-800 hover:bg-slate-200/80 font-medium'
+              }`}
+            >
+              Editar
+            </button>
+
+            {openTopMenu === 'editar' && (
+              <div
+                role="menu"
+                className="explorer-menu-slide absolute left-0 top-full mt-0.5 z-[85] w-72 bg-white border border-slate-300 rounded-md shadow-xl py-1 text-xs text-slate-800"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={selectedFile?.kind !== 'system-app'}
+                  onClick={() => {
+                    if (selectedFile?.kind === 'system-app') {
+                      setNotepadFile(selectedFile);
+                    }
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-indigo-50 hover:text-indigo-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span>Editar aplicação selecionada (.app)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!selectedFile}
+                  onClick={() => {
+                    if (selectedFile) {
+                      void handleCopyContent(selectedFile);
+                    }
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Copy className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span>Copiar conteúdo / URL</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">Ctrl+C</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void handleCopyCurrentPath();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>Copiar caminho atual</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={visibleFolders.length === 0 && visibleFiles.length === 0}
+                  onClick={() => {
+                    if (visibleFolders.length > 0) {
+                      setSelectedItemId(visibleFolders[0].id);
+                    } else if (visibleFiles.length > 0) {
+                      setSelectedItemId(visibleFiles[0].key);
+                    }
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Selecionar primeiro item</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={selectedItemId === null}
+                  onClick={() => {
+                    setSelectedItemId(null);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Desmarcar seleção</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenTopMenu(null);
+                    window.setTimeout(() => searchInputRef.current?.focus(), 20);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Search className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span>Pesquisar nesta pasta</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">Ctrl+F</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!searchQuery && classificationFilter === 'all'}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setClassificationFilter('all');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <span>Limpar busca e filtros</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Menu: Exibir */}
+          <div className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openTopMenu === 'exibir'}
+              onClick={() => setOpenTopMenu((prev) => (prev === 'exibir' ? null : 'exibir'))}
+              onMouseEnter={() => {
+                if (openTopMenu !== null && openTopMenu !== 'exibir') {
+                  setOpenTopMenu('exibir');
+                }
+              }}
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                openTopMenu === 'exibir'
+                  ? 'bg-sky-700 text-white font-semibold'
+                  : 'text-slate-800 hover:bg-slate-200/80 font-medium'
+              }`}
+            >
+              Exibir
+            </button>
+
+            {openTopMenu === 'exibir' && (
+              <div
+                role="menu"
+                className="explorer-menu-slide absolute left-0 top-full mt-0.5 z-[85] w-68 bg-white border border-slate-300 rounded-md shadow-xl py-1 text-xs text-slate-800"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setViewMode('grid');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <LayoutGrid className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span>Ícones grandes</span>
+                  </span>
+                  {viewMode === 'grid' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setViewMode('details');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <List className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span>Detalhes</span>
+                  </span>
+                  {viewMode === 'details' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowPreviewPane((v) => !v);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Eye className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <span>Painel de visualização</span>
+                  </span>
+                  {showPreviewPane && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigateTo(['network']);
+                    void handleIndexAllRepositories();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <FolderGit2 className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>Índice Unificado (Repositórios)</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSortBy('name');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>Ordenar por Nome</span>
+                  {sortBy === 'name' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSortBy('type');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>Ordenar por Classificação / Tipo</span>
+                  {sortBy === 'type' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSortBy('sizeDesc');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>Ordenar por Maior tamanho</span>
+                  {sortBy === 'sizeDesc' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSortBy('dateDesc');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>Ordenar por Mais recente</span>
+                  {sortBy === 'dateDesc' && <Check className="w-3.5 h-3.5 text-sky-700 shrink-0" />}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Menu: Informações */}
+          <div className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openTopMenu === 'informacoes'}
+              onClick={() =>
+                setOpenTopMenu((prev) => (prev === 'informacoes' ? null : 'informacoes'))
+              }
+              onMouseEnter={() => {
+                if (openTopMenu !== null && openTopMenu !== 'informacoes') {
+                  setOpenTopMenu('informacoes');
+                }
+              }}
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                openTopMenu === 'informacoes'
+                  ? 'bg-sky-700 text-white font-semibold'
+                  : 'text-slate-800 hover:bg-slate-200/80 font-medium'
+              }`}
+            >
+              Informações
+            </button>
+
+            {openTopMenu === 'informacoes' && (
+              <div
+                role="menu"
+                className="explorer-menu-slide absolute left-0 top-full mt-0.5 z-[85] w-72 bg-white border border-slate-300 rounded-md shadow-xl py-1 text-xs text-slate-800"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    openCurrentSelectionProperties();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 font-medium cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>Propriedades da seleção / pasta</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSistemaPropertiesOpen(true);
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-indigo-50 hover:text-indigo-950 cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span>Propriedades de /sistema (Ecossistema)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    openFolderSummaryInfo();
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <HardDrive className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Resumo da pasta atual</span>
+                </button>
+
+                {(onOpenDatabasePanel || onOpenEcosystemApp) && (
+                  <div className="my-1 border-t border-slate-200" />
+                )}
+
+                {onOpenDatabasePanel && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenDatabasePanel();
+                      setOpenTopMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Database className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>Cotas &amp; JSON Firestore</span>
+                  </button>
+                )}
+
+                {onOpenEcosystemApp && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenEcosystemApp();
+                      setOpenTopMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                    <span>Abrir Ecossistema (UID)</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Menu: Ajuda */}
+          <div className="relative">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={openTopMenu === 'ajuda'}
+              onClick={() => setOpenTopMenu((prev) => (prev === 'ajuda' ? null : 'ajuda'))}
+              onMouseEnter={() => {
+                if (openTopMenu !== null && openTopMenu !== 'ajuda') {
+                  setOpenTopMenu('ajuda');
+                }
+              }}
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                openTopMenu === 'ajuda'
+                  ? 'bg-sky-700 text-white font-semibold'
+                  : 'text-slate-800 hover:bg-slate-200/80 font-medium'
+              }`}
+            >
+              Ajuda
+            </button>
+
+            {openTopMenu === 'ajuda' && (
+              <div
+                role="menu"
+                className="explorer-menu-slide absolute left-0 top-full mt-0.5 z-[85] w-68 bg-white border border-slate-300 rounded-md shadow-xl py-1 text-xs text-slate-800"
+              >
+                {onOpenHelpApp && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenHelpApp();
+                      setOpenTopMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 font-medium cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                    <span>Central de Ajuda &amp; README</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExplorerHelpModalMode('guide');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-sky-50 hover:text-sky-950 cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span>Guia do Explorador de Arquivos</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExplorerHelpModalMode('about');
+                    setOpenTopMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <span>Sobre o Explorador WazzimaGiygg</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <span className="hidden md:inline text-[11px] font-mono text-slate-500 truncate max-w-[260px] pr-1">
+          {pathCopiedNotice ? 'Caminho copiado' : currentLocationPathLabel}
+        </span>
+      </div>
+
       {/* OS Top Toolbar: Navigation + Address Bar + Search */}
       <div className="bg-slate-50 border-b border-slate-200 px-3 py-2.5 flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1 shrink-0">
@@ -1741,6 +2845,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             <Network className="w-3.5 h-3.5 text-sky-700 shrink-0 mr-1" />
           ) : currentPath[0] === 'db' ? (
             <Database className="w-3.5 h-3.5 text-emerald-700 shrink-0 mr-1" />
+          ) : currentPath[0] === 'apps' ? (
+            <AppWindow className="w-3.5 h-3.5 text-[#185abd] shrink-0 mr-1" />
           ) : currentPath[0] === 'sistema' ? (
             <Cpu className="w-3.5 h-3.5 text-indigo-700 shrink-0 mr-1" />
           ) : (
@@ -1757,6 +2863,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
             const label =
               idx === 0 && seg === 'db'
                 ? 'Banco Central'
+                : idx === 0 && seg === 'apps'
+                ? 'Aplicações'
                 : idx === 0 && seg === 'network'
                 ? `Ambiente de Rede (${GITHUB_ORG_OR_USER})`
                 : idx === 0 && seg === 'sistema'
@@ -1783,6 +2891,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
         <div className="relative w-full sm:w-64">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -2021,7 +3130,28 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 <Monitor className="w-3.5 h-3.5 text-slate-700 shrink-0" />
                 <span className="truncate">Este Computador</span>
               </span>
-              <span className="font-mono text-[11px] text-slate-500">3</span>
+              <span className="font-mono text-[11px] text-slate-500">4</span>
+            </button>
+          </div>
+
+          {/* Drive 0: Aplicações */}
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => navigateTo(['apps'])}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left cursor-pointer ${
+                currentPath[0] === 'apps'
+                  ? 'bg-sky-100 text-sky-950 font-semibold'
+                  : 'text-slate-700 hover:bg-slate-200/60 font-medium'
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <AppWindow className="w-3.5 h-3.5 text-[#185abd] shrink-0" />
+                <span className="truncate">Aplicações</span>
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">
+                {allInstalledAppFiles.length}
+              </span>
             </button>
           </div>
 
@@ -2364,6 +3494,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   >
                     {folder.kind === 'drive-db' ? (
                       <HardDrive className="w-10 h-10 text-emerald-700" />
+                    ) : folder.kind === 'drive-apps' ? (
+                      <AppWindow className="w-10 h-10 text-[#185abd]" />
                     ) : folder.kind === 'drive-sistema' ? (
                       <Cpu className="w-10 h-10 text-indigo-700" />
                     ) : folder.kind === 'drive-network' ? (
@@ -2399,7 +3531,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      setNotepadFile(file);
+                      openExplorerFile(file);
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -2467,6 +3599,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                         <span className="inline-flex items-center gap-2">
                           {folder.kind === 'drive-db' ? (
                             <HardDrive className="w-4 h-4 text-emerald-700 shrink-0" />
+                          ) : folder.kind === 'drive-apps' ? (
+                            <AppWindow className="w-4 h-4 text-[#185abd] shrink-0" />
                           ) : folder.kind === 'drive-sistema' ? (
                             <Cpu className="w-4 h-4 text-indigo-700 shrink-0" />
                           ) : folder.kind === 'drive-network' ? (
@@ -2506,7 +3640,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                       }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
-                        setNotepadFile(file);
+                        openExplorerFile(file);
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2530,6 +3664,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                       <td className="py-2 px-2.5 text-slate-500 truncate max-w-[190px] font-mono text-[11px]">
                         {file.kind === 'repo-file'
                           ? file.subtitle
+                          : file.kind === 'installed-app'
+                          ? '/Aplicações'
                           : file.kind === 'system-app'
                           ? '/sistema/extensões/extensões'
                           : `/${file.collection}`}
@@ -2564,14 +3700,50 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setNotepadFile(selectedFile)}
+                    onClick={() => openExplorerFile(selectedFile)}
                     className="px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 rounded hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {selectedFile.kind === 'system-app' ? 'Editar Aplicação' : 'Abrir'}
+                    {selectedFile.kind === 'system-app'
+                      ? 'Editar Aplicação'
+                      : selectedFile.kind === 'installed-app'
+                      ? 'Executar App'
+                      : 'Abrir'}
                   </button>
                 </div>
 
                 <div className="px-3.5 py-2 border-b border-slate-200 flex flex-wrap items-center gap-1.5 bg-white/60">
+                  {onOpenWordEditor &&
+                    selectedFile.kind === 'db' &&
+                    selectedFile.collection === 'json_files' &&
+                    (isWazzimaWordPayload(selectedFile.rawObject.payload) ||
+                      selectedFile.subfolder === 'documentos-word') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tryOpenDbFileInWordEditor(selectedFile);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-white bg-[#185abd] rounded hover:bg-[#144ba0] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>Abrir no Editor Word</span>
+                      </button>
+                    )}
+                  {onOpenPaintEditor &&
+                    selectedFile.kind === 'db' &&
+                    selectedFile.collection === 'json_files' &&
+                    (isWazzimaPaintPayload(selectedFile.rawObject.payload) ||
+                      selectedFile.subfolder === 'modelos-paint') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tryOpenDbFileInPaintEditor(selectedFile);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-white bg-rose-600 rounded hover:bg-rose-700 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Palette className="w-3 h-3" />
+                        <span>Abrir no Editor Paint</span>
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={() => void handleCopyContent(selectedFile)}
@@ -2646,6 +3818,20 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                       {JSON.stringify(selectedFile.rawObject, null, 2)}
                     </pre>
                   </div>
+                ) : selectedFile.kind === 'installed-app' ? (
+                  <div className="p-3.5 overflow-auto flex-1 space-y-3 text-xs">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-slate-900">{selectedFile.originalName}</p>
+                      <p className="text-slate-600 leading-relaxed">{selectedFile.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openExplorerFile(selectedFile)}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-[#185abd] rounded-lg hover:bg-[#144ba0] cursor-pointer"
+                    >
+                      Executar {selectedFile.originalName}
+                    </button>
+                  </div>
                 ) : selectedFile.kind === 'db' ? (
                   <pre className="p-3.5 text-[11px] font-mono text-slate-800 overflow-auto flex-1 leading-relaxed select-text">
                     {JSON.stringify(selectedFile.rawObject, null, 2)}
@@ -2701,6 +3887,8 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               <div className="p-5 m-auto text-center space-y-2.5 max-w-xs">
                 {selectedFolder.kind === 'drive-db' ? (
                   <HardDrive className="w-12 h-12 text-emerald-700 mx-auto" />
+                ) : selectedFolder.kind === 'drive-apps' ? (
+                  <AppWindow className="w-12 h-12 text-[#185abd] mx-auto" />
                 ) : selectedFolder.kind === 'drive-sistema' ? (
                   <Cpu className="w-12 h-12 text-indigo-700 mx-auto" />
                 ) : selectedFolder.kind === 'drive-network' ? (
@@ -2743,7 +3931,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
       </div>
 
       {/* OS Status Bar */}
-      <div className="bg-slate-50 border-t border-slate-200 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums">
+      <div className="bg-slate-50 border-t border-slate-200 rounded-b-xl px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums">
         <span>
           {visibleFolders.length} pasta(s)/locais · {visibleFiles.length} arquivo(s)
         </span>
@@ -2828,25 +4016,63 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               <button
                 type="button"
                 onClick={() => {
-                  setNotepadFile(explorerContextMenu.file!);
+                  openExplorerFile(explorerContextMenu.file!);
                   setExplorerContextMenu(null);
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-sky-50 hover:text-sky-900 text-left font-medium cursor-pointer"
               >
                 {explorerContextMenu.file.kind === 'system-app' ? (
                   <Edit3 className="w-3.5 h-3.5 text-indigo-700" />
+                ) : explorerContextMenu.file.kind === 'installed-app' ? (
+                  <AppWindow className="w-3.5 h-3.5 text-[#185abd]" />
                 ) : (
                   <FileText className="w-3.5 h-3.5 text-sky-700" />
                 )}
                 <span>
                   {explorerContextMenu.file.kind === 'system-app'
                     ? 'Editar arquivo de aplicação'
+                    : explorerContextMenu.file.kind === 'installed-app'
+                    ? 'Executar aplicativo'
                     : explorerContextMenu.file.kind === 'repo-file' &&
                       explorerContextMenu.file.isImagePreviewable
                     ? 'Visualizar imagem'
                     : 'Abrir no Bloco de Notas'}
                 </span>
               </button>
+              {onOpenWordEditor &&
+                explorerContextMenu.file.kind === 'db' &&
+                explorerContextMenu.file.collection === 'json_files' &&
+                (isWazzimaWordPayload(explorerContextMenu.file.rawObject.payload) ||
+                  explorerContextMenu.file.subfolder === 'documentos-word') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      tryOpenDbFileInWordEditor(explorerContextMenu.file!);
+                      setExplorerContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-sky-50 text-[#185abd] text-left font-semibold cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Abrir no Editor Word</span>
+                  </button>
+                )}
+              {onOpenPaintEditor &&
+                explorerContextMenu.file.kind === 'db' &&
+                explorerContextMenu.file.collection === 'json_files' &&
+                (isWazzimaPaintPayload(explorerContextMenu.file.rawObject.payload) ||
+                  explorerContextMenu.file.subfolder === 'modelos-paint') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      tryOpenDbFileInPaintEditor(explorerContextMenu.file!);
+                      setExplorerContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-rose-50 text-rose-700 text-left font-semibold cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Abrir no Editor Paint</span>
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => {
@@ -2967,11 +4193,49 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
               <span className="font-mono text-[11px] text-slate-500 truncate max-w-md">
                 {notepadFile.kind === 'system-app'
                   ? `Pasta: /sistema/extensões/extensões · ${formatBytes(notepadFile.sizeBytes)}`
+                  : notepadFile.kind === 'installed-app'
+                  ? `Pasta: /Aplicações · ${formatBytes(notepadFile.sizeBytes)}`
                   : notepadFile.kind === 'db'
                   ? `Pasta: /${notepadFile.collection}${notepadFile.subfolder ? `/${notepadFile.subfolder}` : ''} · ${formatBytes(notepadFile.sizeBytes)}`
                   : `\\\\${GITHUB_ORG_OR_USER}\\${notepadFile.repoName}\\${notepadFile.path.replace(/\//g, '\\')} · ${formatBytes(notepadFile.sizeBytes)}`}
               </span>
               <div className="flex items-center gap-1.5">
+                {onOpenWordEditor &&
+                  notepadFile.kind === 'db' &&
+                  notepadFile.collection === 'json_files' &&
+                  (isWazzimaWordPayload(notepadFile.rawObject.payload) ||
+                    notepadFile.subfolder === 'documentos-word') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (tryOpenDbFileInWordEditor(notepadFile)) {
+                          setNotepadFile(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#185abd] rounded hover:bg-[#144ba0] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Abrir no Editor Word</span>
+                    </button>
+                  )}
+                {onOpenPaintEditor &&
+                  notepadFile.kind === 'db' &&
+                  notepadFile.collection === 'json_files' &&
+                  (isWazzimaPaintPayload(notepadFile.rawObject.payload) ||
+                    notepadFile.subfolder === 'modelos-paint') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (tryOpenDbFileInPaintEditor(notepadFile)) {
+                          setNotepadFile(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-rose-600 rounded hover:bg-rose-700 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>Abrir no Editor Paint</span>
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => void handleCopyContent(notepadFile)}
@@ -3209,6 +4473,10 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                 </div>
               </div>
             ) : notepadFile.kind === 'system-app' ? (
+              <pre className="p-4 text-xs font-mono text-slate-900 overflow-auto flex-1 leading-relaxed bg-white select-text">
+                {JSON.stringify(notepadFile.rawObject, null, 2)}
+              </pre>
+            ) : notepadFile.kind === 'installed-app' ? (
               <pre className="p-4 text-xs font-mono text-slate-900 overflow-auto flex-1 leading-relaxed bg-white select-text">
                 {JSON.stringify(notepadFile.rawObject, null, 2)}
               </pre>
@@ -3642,6 +4910,190 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
                   OK
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Generic File / Folder Properties Dialog ("Propriedades") */}
+      {itemPropertiesModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={itemPropertiesModal.title}
+          className="fixed inset-0 z-[97] bg-slate-950/55 flex items-center justify-center p-4"
+          onClick={() => setItemPropertiesModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-300 rounded-xl shadow-2xl w-full max-w-lg overflow-hidden"
+          >
+            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Info className="w-4 h-4 text-sky-700 shrink-0" />
+                <span className="text-xs font-semibold text-slate-900 truncate">
+                  {itemPropertiesModal.title}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setItemPropertiesModal(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                aria-label="Fechar propriedades"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs text-slate-700 select-text">
+              <p className="text-slate-500 border-b border-slate-200 pb-2">
+                {itemPropertiesModal.subtitle}
+              </p>
+              <dl className="space-y-2">
+                {itemPropertiesModal.rows.map((row) => (
+                  <div
+                    key={row.label}
+                    className="grid grid-cols-3 gap-2 items-start border-b border-slate-100 pb-1.5 last:border-b-0"
+                  >
+                    <dt className="font-semibold text-slate-600">{row.label}</dt>
+                    <dd
+                      className={`col-span-2 text-slate-900 break-words ${
+                        row.mono ? 'font-mono tabular-nums text-[11px]' : ''
+                      }`}
+                    >
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setItemPropertiesModal(null)}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Explorer Help & About Dialog ("Ajuda" menu) */}
+      {explorerHelpModalMode && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            explorerHelpModalMode === 'guide'
+              ? 'Guia do Explorador de Arquivos'
+              : 'Sobre o Explorador WazzimaGiygg'
+          }
+          className="fixed inset-0 z-[97] bg-slate-950/55 flex items-center justify-center p-4"
+          onClick={() => setExplorerHelpModalMode(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-300 rounded-xl shadow-2xl w-full max-w-lg overflow-hidden"
+          >
+            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <HelpCircle className="w-4 h-4 text-sky-700 shrink-0" />
+                <span className="text-xs font-semibold text-slate-900 truncate">
+                  {explorerHelpModalMode === 'guide'
+                    ? 'Guia do Explorador de Arquivos'
+                    : 'Sobre o Explorador WazzimaGiygg'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExplorerHelpModalMode(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                aria-label="Fechar ajuda"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-700 leading-relaxed select-text">
+              {explorerHelpModalMode === 'guide' ? (
+                <>
+                  <p className="font-semibold text-slate-900">
+                    Navegação Unificada (Estilo Sistema Operacional)
+                  </p>
+                  <ul className="space-y-1.5 list-disc pl-4">
+                    <li>
+                      <strong className="text-slate-900">Banco Central:</strong> armazena coleções
+                      Firestore em tempo real classificadas como arquivos de texto (.txt).
+                    </li>
+                    <li>
+                      <strong className="text-slate-900">sistema &gt; extensões &gt; extensões:</strong>{' '}
+                      contém todas as aplicações editáveis (.app) e exibe propriedades completas do
+                      ecossistema ao selecionar Propriedades.
+                    </li>
+                    <li>
+                      <strong className="text-slate-900">Ambiente de Rede:</strong> conecta cada
+                      repositório GitHub como um compartilhamento de rede com classificação por tipo
+                      e índice unificado.
+                    </li>
+                    <li>
+                      <strong className="text-slate-900">Menu Superior:</strong> utilize Arquivo,
+                      Editar, Exibir, Informações e Ajuda para abrir, copiar, baixar, ordenar ou
+                      inspecionar propriedades da pasta atual.
+                    </li>
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2.5 pb-2 border-b border-slate-200">
+                    <Monitor className="w-6 h-6 text-sky-700 shrink-0" />
+                    <div>
+                      <p className="font-bold text-slate-900 text-sm">
+                        Explorador Unificado WazzimaGiygg
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Tema ativo: {getSiteThemeDefinition(activeThemeId).name} (
+                        {getSiteThemeDefinition(activeThemeId).era})
+                      </p>
+                    </div>
+                  </div>
+                  <p>
+                    Navegador de arquivos integrado ao workspace com suporte a arquivos Firestore,
+                    extensões do sistema (.app) e repositórios GitHub em rede.
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-500">
+                    Projeto: {FIREBASE_META.projectId} · Repositórios: {repos.length} · Extensões:{' '}
+                    {allSystemAppFiles.length}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Licenças: CC BY-SA 4.0 (conteúdo) · GNU GPL v2.0+ (código).
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              {onOpenHelpApp && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExplorerHelpModalMode(null);
+                    onOpenHelpApp();
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 cursor-pointer"
+                >
+                  Abrir Central de Ajuda
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setExplorerHelpModalMode(null)}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                OK
+              </button>
             </div>
           </div>
         </div>

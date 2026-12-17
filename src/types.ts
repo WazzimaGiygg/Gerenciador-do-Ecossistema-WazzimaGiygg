@@ -328,5 +328,8 @@ export type ActiveWorkspaceTab =
   | 'files'
   | 'repos'
   | 'sistema'
+  | 'apps'
+  | 'word'
+  | 'paint'
   | 'minesweeper'
   | 'help';

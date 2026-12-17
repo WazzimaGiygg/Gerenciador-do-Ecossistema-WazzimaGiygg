@@ -41,8 +41,25 @@
   animation: rowHighlightFade 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes explorerMenuSlideDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scaleY(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+.explorer-menu-slide {
+  transform-origin: top left;
+  animation: explorerMenuSlideDown 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-row-arrive {
+  .animate-row-arrive,
+  .explorer-menu-slide {
     animation: none;
   }
 }

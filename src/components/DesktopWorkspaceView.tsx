@@ -102,6 +102,9 @@ export type DesktopInternalAppId =
   | 'files'
   | 'repos'
   | 'sistema'
+  | 'apps'
+  | 'word'
+  | 'paint'
   | 'minesweeper'
   | 'help';
 
@@ -118,6 +121,9 @@ export type DesktopWindowMode =
   | 'app-files'
   | 'app-repos'
   | 'app-sistema'
+  | 'app-apps'
+  | 'app-word'
+  | 'app-paint'
   | 'app-minesweeper'
   | 'app-help';
 
@@ -170,6 +176,21 @@ const INTERNAL_APP_META: Record<
     iconKey: 'cpu',
     mode: 'app-sistema',
   },
+  apps: {
+    title: 'Aplicações',
+    iconKey: 'apps-folder',
+    mode: 'app-apps',
+  },
+  word: {
+    title: 'Editor de Texto Formatado (Word · JSON)',
+    iconKey: 'word-doc',
+    mode: 'app-word',
+  },
+  paint: {
+    title: 'Editor de Imagem (Paint · JSON / PNG / JPG / GIF)',
+    iconKey: 'paint-palette',
+    mode: 'app-paint',
+  },
   minesweeper: {
     title: 'Campo Minado',
     iconKey: 'bomb',
@@ -202,6 +223,12 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'repos';
     case 'app-sistema':
       return 'sistema';
+    case 'app-apps':
+      return 'apps';
+    case 'app-word':
+      return 'word';
+    case 'app-paint':
+      return 'paint';
     case 'app-minesweeper':
       return 'minesweeper';
     case 'app-help':
@@ -313,9 +340,14 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
     case 'library':
       return <BookOpen className={className} />;
     case 'file-text':
+    case 'word-doc':
       return <FileText className={className} />;
     case 'folder':
       return <Folder className={className} />;
+    case 'apps-folder':
+      return <Layers className={className} />;
+    case 'paint-palette':
+      return <Palette className={className} />;
     case 'network':
       return <Network className={className} />;
     case 'cpu':
@@ -2398,6 +2430,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               </p>
             {(
               [
+                'apps',
+                'word',
+                'paint',
                 'sheet',
                 'daily',
                 'ecosystem',
@@ -3918,6 +3953,30 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 'Clique com o botão direito na pasta sistema dentro do explorador para ver o dossiê completo do Ecossistema WazzimaGiygg.',
               ],
               liveMetric: `Tema ativo: ${activeTheme.name} (${activeTheme.era})`,
+            },
+            'tab/apps': {
+              summary:
+                'Pasta de Aplicações do Desktop WazzimaGiygg, reunindo o Editor de Texto Formatado (Word) e todos os programas internos.',
+              details: [
+                'Contém o Editor de Texto Formatado estilo Word com exportação e importação em JSON (.json).',
+                'Permite abrir documentos salvos, importar arquivos do computador e iniciar qualquer aplicativo do sistema.',
+              ],
+            },
+            'tab/word': {
+              summary:
+                'Editor de Texto Formatado estilo Word integrado ao sistema operacional, com download e importação de arquivos JSON.',
+              details: [
+                'Formatação completa: estilos de título, fontes, tamanhos, negrito, itálico, sublinhado, cores, alinhamento e listas.',
+                'Os arquivos são baixados em JSON estruturado (wazzima-word-json/v1) para o computador e reimportados no site.',
+              ],
+            },
+            'tab/paint': {
+              summary:
+                'Editor de Imagem estilo MS Paint integrado à pasta Aplicações, com desenho em camadas de operação e exportação multipadrão.',
+              details: [
+                'Ferramentas de desenho: Lápis, Pincel, Borracha, Balde de tinta, Conta-gotas, Texto, Linha, Retângulo, Elipse e Seleção.',
+                'Exporta para JSON (modelo wazzima-paint-json/v1), PNG, JPG e GIF (GIF89a) e importa modelos ou imagens do computador.',
+              ],
             },
             'tab/minesweeper': {
               summary:

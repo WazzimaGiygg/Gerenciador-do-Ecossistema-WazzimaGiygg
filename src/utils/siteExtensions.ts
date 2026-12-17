@@ -9,7 +9,11 @@ import {
 export const SITE_THEMES_EXTENSION_ID = 'site-themes';
 export const WIKI_SECURITY_EXTENSION_ID = 'wiki-security-hardening';
 export const MOBILE_ADAPTIVE_EXTENSION_ID = 'mobile-adaptive-ui';
+export const SESSION_BOT_AGENTS_EXTENSION_ID = 'session-watchdog-bots';
 export const GLOBAL_SETTINGS_DOC_ID = 'global';
+
+export const BOT_AGENT_CHECK_INTERVAL_MS = 60_000;
+export const BOT_AGENT_INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
 
 export interface SiteThemeDefinition {
   id: SiteThemeId;
@@ -603,6 +607,15 @@ export const BUILTIN_EXTENSIONS_CATALOG: BuiltinExtensionSeed[] = [
     description:
       'Habilita visualização otimizada em cartões para smartphones, barra rápida de abas e alvos táteis ampliados.',
     category: 'mobile',
+    defaultEnabled: true,
+    defaultTheme: 'default',
+  },
+  {
+    extensionId: SESSION_BOT_AGENTS_EXTENSION_ID,
+    name: 'Bots Agentes de Vigília (Inatividade 5m)',
+    description:
+      'Bots verificam de minuto em minuto se o usuário logado está com a janela oculta ou inativo por mais de 5 minutos, bloqueando o desktop e exigindo o Google Autenticador.',
+    category: 'security',
     defaultEnabled: true,
     defaultTheme: 'default',
   },

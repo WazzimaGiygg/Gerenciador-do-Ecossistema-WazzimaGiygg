@@ -80,7 +80,7 @@ import { HelpWindowContent } from './components/HelpWindowContent';
 import { BlueScreenOfDeath } from './components/BlueScreenOfDeath';
 import { JsonUploadModal } from './components/JsonUploadModal';
 import { MinesweeperWindowContent } from './components/MinesweeperWindowContent';
-import { TotpAuthModal } from './components/TotpAuthModal';
+import { TotpAuthModal, TotpLockNotice } from './components/TotpAuthModal';
 import { GitHubCommitsMonitor } from './components/GitHubCommitsMonitor';
 import { clearCachedGitHubData, GitHubCommitEntry } from './services/githubCommitsService';
 import { generateAutoUpdateId } from './utils/updateIdGenerator';
@@ -108,12 +108,15 @@ import {
 } from './utils/antiTracking';
 import {
   applySiteThemeToDocument,
+  BOT_AGENT_CHECK_INTERVAL_MS,
+  BOT_AGENT_INACTIVITY_LIMIT_MS,
   BUILTIN_EXTENSIONS_CATALOG,
   DEFAULT_SITE_SETTINGS,
   GLOBAL_SETTINGS_DOC_ID,
   MOBILE_ADAPTIVE_EXTENSION_ID,
   resolveActiveSiteTheme,
   resolveExtensionEnabled,
+  SESSION_BOT_AGENTS_EXTENSION_ID,
   SITE_THEMES_EXTENSION_ID,
   VALID_DESKTOP_THEME_PREFS,
   VALID_SITE_THEME_IDS,
@@ -141,15 +144,22 @@ import {
 } from './components/DesktopWorkspaceView';
 import { ThemeIntroOverlay } from './components/ThemeIntroOverlay';
 import { SpreadsheetWindowContent } from './components/SpreadsheetWindowContent';
+import { AppsFolderWindowContent } from './components/AppsFolderWindowContent';
+import { PaintEditorWindowContent } from './components/PaintEditorWindowContent';
+import { WordEditorWindowContent } from './components/WordEditorWindowContent';
 import {
   DEFAULT_DESKTOP_SHORTCUTS,
   DESKTOP_WALLPAPERS,
+  findEmptyGridPosition,
   sanitizeDesktopUrl,
 } from './config/desktopCatalog';
 import { sanitizeFormattedLongText } from './utils/formattedText';
 import { detectMobileClient, MobileBlockStatus } from './utils/deviceGate';
+import { WazzimaPaintProjectV1 } from './utils/paintProject';
+import { WazzimaWordDocumentV1 } from './utils/wordDocument';
 
 const GUEST_DESKTOP_STORAGE_KEY = 'wzm_desktop_workspace_v1';
+const LAST_ACTIVITY_STORAGE_KEY = 'wazzima_last_activity_at';
 const VALID_DESKTOP_SOURCES = new Set(['default', 'custom', 'dynamic', 'internal']);
 const VALID_DESKTOP_WALLPAPER_IDS = new Set(DESKTOP_WALLPAPERS.map((w) => w.id));
 
@@ -232,6 +242,9 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'files' ||
       tabParam === 'repos' ||
       tabParam === 'sistema' ||
+      tabParam === 'apps' ||
+      tabParam === 'word' ||
+      tabParam === 'paint' ||
       tabParam === 'minesweeper' ||
       tabParam === 'help'
     ) {
@@ -352,6 +365,17 @@ export default function App() {
     isInvitedAdmin: boolean;
     hasUserTotpDoc: boolean;
   } | null>(null);
+  const verifiedTotpContextRef = useRef<{
+    email: string;
+    secret: string;
+    isAdminCandidate: boolean;
+    isInvitedAdmin: boolean;
+    hasUserTotpDoc: boolean;
+  } | null>(null);
+  const [botLockNotice, setBotLockNotice] = useState<TotpLockNotice | null>(null);
+  const lastUserActivityAtRef = useRef<number>(Date.now());
+  const lastSavedActivityTsRef = useRef<number>(0);
+  const windowHiddenSinceRef = useRef<number | null>(null);
 
   const [dataLoading, setDataLoading] = useState(true);
   const [liveSyncedAt, setLiveSyncedAt] = useState<Date | null>(null);
@@ -385,6 +409,14 @@ export default function App() {
   const [seeding, setSeeding] = useState(false);
   const [commitsRefreshTrigger, setCommitsRefreshTrigger] = useState(0);
   const [usersCreateTrigger, setUsersCreateTrigger] = useState(0);
+  const [pendingWordDocumentSignal, setPendingWordDocumentSignal] = useState<{
+    doc: WazzimaWordDocumentV1;
+    seq: number;
+  } | null>(null);
+  const [pendingPaintProjectSignal, setPendingPaintProjectSignal] = useState<{
+    project: WazzimaPaintProjectV1;
+    seq: number;
+  } | null>(null);
   const [privacyModalState, setPrivacyModalState] = useState<{
     open: boolean;
     tab: PrivacyModalTab;
@@ -653,6 +685,10 @@ export default function App() {
     () => resolveExtensionEnabled(siteExtensions, MOBILE_ADAPTIVE_EXTENSION_ID, true),
     [siteExtensions]
   );
+  const botAgentsExtensionEnabled = useMemo(
+    () => resolveExtensionEnabled(siteExtensions, SESSION_BOT_AGENTS_EXTENSION_ID, true),
+    [siteExtensions]
+  );
 
   useEffect(() => {
     applySiteThemeToDocument(effectiveDesktopThemeId);
@@ -693,6 +729,165 @@ export default function App() {
       securityExtensionEnabled;
     return installWikiSecurityHardening(strictActive);
   }, [siteSettings, securityExtensionEnabled]);
+
+  const lockDesktopByBotAgents = useCallback(
+    (reason: string) => {
+      try {
+        sessionStorage.removeItem('totp_verified_uid');
+        sessionStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      } catch {
+        // Ignore storage access errors
+      }
+
+      const ctx = verifiedTotpContextRef.current;
+      const emailLower = ctx?.email || (user?.email || '').toLowerCase();
+
+      setIsAdmin(false);
+      setTotpVerified(false);
+      setBotLockNotice({
+        reason,
+        lockedAtIso: new Date().toISOString(),
+      });
+
+      if (ctx && ctx.secret) {
+        setTotpGate({
+          mode: 'verify',
+          email: emailLower,
+          secret: ctx.secret,
+          isAdminCandidate: ctx.isAdminCandidate,
+          isInvitedAdmin: ctx.isInvitedAdmin,
+          hasUserTotpDoc: ctx.hasUserTotpDoc,
+        });
+      } else if (emailLower) {
+        setTotpGate({
+          mode: 'enroll',
+          email: emailLower,
+          secret: null,
+          isAdminCandidate: false,
+          isInvitedAdmin: false,
+          hasUserTotpDoc: false,
+        });
+      }
+    },
+    [user]
+  );
+
+  // Bot Agents Watchdog Extension: checks every 1 minute whether the logged-in user
+  // keeps the window open/visible and has not been inactive for more than 5 minutes.
+  useEffect(() => {
+    if (!canAccessPortal || extensionsGateStatus !== 'ready' || !botAgentsExtensionEnabled) {
+      windowHiddenSinceRef.current = null;
+      return;
+    }
+
+    const persistActivityTimestamp = (ts: number, force = false) => {
+      if (!force && ts - lastSavedActivityTsRef.current < 5_000) return;
+      lastSavedActivityTsRef.current = ts;
+      try {
+        sessionStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(ts));
+      } catch {
+        // Ignore storage access errors
+      }
+    };
+
+    const now = Date.now();
+    if (now - lastUserActivityAtRef.current >= BOT_AGENT_INACTIVITY_LIMIT_MS) {
+      lockDesktopByBotAgents(
+        'Os bots agentes detectaram inatividade superior a 5 minutos na sessão. Confirme no Google Autenticador para desbloquear.'
+      );
+      return;
+    }
+
+    windowHiddenSinceRef.current = document.hidden ? now : null;
+
+    const recordActivity = () => {
+      if (document.hidden) return;
+      const ts = Date.now();
+      lastUserActivityAtRef.current = ts;
+      persistActivityTimestamp(ts);
+    };
+
+    const runBotVerification = () => {
+      const checkTs = Date.now();
+      const idleDurationMs = checkTs - lastUserActivityAtRef.current;
+
+      if (document.hidden) {
+        const hiddenMs =
+          windowHiddenSinceRef.current !== null ? checkTs - windowHiddenSinceRef.current : 0;
+        const hiddenMinutes = Math.max(1, Math.round(hiddenMs / 60_000));
+        lockDesktopByBotAgents(
+          `Verificação de minuto em minuto: janela fechada, minimizada ou oculta (${hiddenMinutes} min). Confirme no Google Autenticador para desbloquear.`
+        );
+        return;
+      }
+
+      if (idleDurationMs >= BOT_AGENT_INACTIVITY_LIMIT_MS) {
+        const idleMinutes = Math.max(5, Math.floor(idleDurationMs / 60_000));
+        lockDesktopByBotAgents(
+          `Verificação de minuto em minuto: usuário inativo por mais de 5 minutos (${idleMinutes} min sem atividade). Confirme no Google Autenticador para desbloquear.`
+        );
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      const ts = Date.now();
+      if (document.hidden) {
+        windowHiddenSinceRef.current = ts;
+        persistActivityTimestamp(lastUserActivityAtRef.current, true);
+        return;
+      }
+
+      const hiddenDurationMs =
+        windowHiddenSinceRef.current !== null ? ts - windowHiddenSinceRef.current : 0;
+      const idleDurationMs = ts - lastUserActivityAtRef.current;
+
+      if (idleDurationMs >= BOT_AGENT_INACTIVITY_LIMIT_MS) {
+        const idleMinutes = Math.max(5, Math.floor(idleDurationMs / 60_000));
+        lockDesktopByBotAgents(
+          `Retorno à janela após ${idleMinutes} minutos de inatividade (limite de 5 min excedido). Confirme no Google Autenticador para desbloquear.`
+        );
+        return;
+      }
+
+      if (hiddenDurationMs >= BOT_AGENT_CHECK_INTERVAL_MS) {
+        const hiddenMinutes = Math.max(1, Math.round(hiddenDurationMs / 60_000));
+        lockDesktopByBotAgents(
+          `A janela permaneceu fechada ou em segundo plano durante o ciclo de vigilância (${hiddenMinutes} min). Confirme no Google Autenticador para desbloquear.`
+        );
+        return;
+      }
+
+      windowHiddenSinceRef.current = null;
+      lastUserActivityAtRef.current = ts;
+      persistActivityTimestamp(ts, true);
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'wheel',
+      'touchstart',
+      'pointerdown',
+      'scroll',
+      'focus',
+    ];
+
+    activityEvents.forEach((eventName) => {
+      window.addEventListener(eventName, recordActivity, { passive: true });
+    });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const botCheckTimer = window.setInterval(runBotVerification, BOT_AGENT_CHECK_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(botCheckTimer);
+      activityEvents.forEach((eventName) => {
+        window.removeEventListener(eventName, recordActivity);
+      });
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [canAccessPortal, extensionsGateStatus, botAgentsExtensionEnabled, lockDesktopByBotAgents]);
 
   // Highlight newly arrived real-time rows
   const seenUpdateIdsRef = useRef<Set<string>>(new Set());
@@ -740,6 +935,8 @@ export default function App() {
       setAuthMessage(null);
 
       if (!currentUser) {
+        verifiedTotpContextRef.current = null;
+        setBotLockNotice(null);
         setIsAdmin(false);
         setTotpVerified(false);
         setTotpGate(null);
@@ -749,6 +946,8 @@ export default function App() {
 
       const emailLower = (currentUser.email || '').toLowerCase();
       if (!currentUser.emailVerified || !emailLower) {
+        verifiedTotpContextRef.current = null;
+        setBotLockNotice(null);
         setIsAdmin(false);
         setTotpVerified(false);
         setTotpGate(null);
@@ -784,6 +983,7 @@ export default function App() {
         }
 
         if (!activeTotpData) {
+          verifiedTotpContextRef.current = null;
           setIsAdmin(false);
           setTotpVerified(false);
           setTotpGate({
@@ -797,12 +997,33 @@ export default function App() {
           return;
         }
 
+        const activeSecret = String(activeTotpData.secret || '');
+        verifiedTotpContextRef.current = {
+          email: emailLower,
+          secret: activeSecret,
+          isAdminCandidate: isPrimary || isInvited,
+          isInvitedAdmin: isInvited,
+          hasUserTotpDoc: userTotpSnap.exists(),
+        };
+
         const lastVerified = activeTotpData.lastVerifiedAt as Timestamp | undefined;
         const lastVerifiedMs = lastVerified ? lastVerified.toMillis() : 0;
         const withinTwelveHours = Date.now() - lastVerifiedMs < 12 * 60 * 60 * 1000;
         const sessionVerified = sessionStorage.getItem('totp_verified_uid') === currentUser.uid;
 
         if (withinTwelveHours && sessionVerified && userTotpSnap.exists()) {
+          const rawLastActivity = Number(sessionStorage.getItem(LAST_ACTIVITY_STORAGE_KEY) || '0');
+          const validLastActivity =
+            Number.isFinite(rawLastActivity) && rawLastActivity > 0 ? rawLastActivity : Date.now();
+          lastUserActivityAtRef.current = validLastActivity;
+          lastSavedActivityTsRef.current = validLastActivity;
+          if (!rawLastActivity) {
+            try {
+              sessionStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(validLastActivity));
+            } catch {
+              // Ignore storage access errors
+            }
+          }
           setIsAdmin(isPrimary || isInvited);
           setTotpVerified(true);
           setTotpGate(null);
@@ -812,13 +1033,14 @@ export default function App() {
           setTotpGate({
             mode: 'verify',
             email: emailLower,
-            secret: String(activeTotpData.secret || ''),
+            secret: activeSecret,
             isAdminCandidate: isPrimary || isInvited,
             isInvitedAdmin: isInvited,
             hasUserTotpDoc: userTotpSnap.exists(),
           });
         }
       } catch {
+        verifiedTotpContextRef.current = null;
         setIsAdmin(false);
         setTotpVerified(false);
         setTotpGate(null);
@@ -1187,6 +1409,32 @@ export default function App() {
     []
   );
 
+  const openWordEditor = useCallback(
+    (doc?: WazzimaWordDocumentV1) => {
+      if (doc) {
+        setPendingWordDocumentSignal((prev) => ({
+          doc,
+          seq: (prev?.seq || 0) + 1,
+        }));
+      }
+      requestOpenDesktopApp('word');
+    },
+    [requestOpenDesktopApp]
+  );
+
+  const openPaintEditor = useCallback(
+    (project?: WazzimaPaintProjectV1) => {
+      if (project) {
+        setPendingPaintProjectSignal((prev) => ({
+          project,
+          seq: (prev?.seq || 0) + 1,
+        }));
+      }
+      requestOpenDesktopApp('paint');
+    },
+    [requestOpenDesktopApp]
+  );
+
   // 8. Real-time Shareable Ecosystem Pages listener + UID / Desktop deep-link routing
   useEffect(() => {
     const syncFromLocation = () => {
@@ -1345,11 +1593,26 @@ export default function App() {
         }
         const data = snap.data() as Record<string, unknown>;
         const cleanShortcuts = sanitizeDesktopShortcutList(data.shortcuts);
+        const hasAppsShortcut = cleanShortcuts.some((s) => s.url === 'internal://tab/apps');
+        const hydratedShortcuts = [...cleanShortcuts];
+        if (!hasAppsShortcut && hydratedShortcuts.length < BLUEPRINT_LIMITS.DESKTOP_SHORTCUTS_MAX) {
+          const appsDefault = DEFAULT_DESKTOP_SHORTCUTS.find(
+            (s) => s.url === 'internal://tab/apps'
+          );
+          const occupied = new Set(hydratedShortcuts.map((s) => `${s.x},${s.y}`));
+          const slot =
+            appsDefault && !occupied.has(`${appsDefault.x},${appsDefault.y}`)
+              ? { x: appsDefault.x, y: appsDefault.y }
+              : findEmptyGridPosition(hydratedShortcuts);
+          if (appsDefault && slot) {
+            hydratedShortcuts.push({ ...appsDefault, x: slot.x, y: slot.y });
+          }
+        }
         const cleanWallpaper = isValidWallpaperId(data.wallpaperId)
           ? data.wallpaperId
           : 'default';
         const cleanThemePref = isValidDesktopThemePref(data.themeId) ? data.themeId : 'auto';
-        setDesktopShortcuts(cleanShortcuts);
+        setDesktopShortcuts(hydratedShortcuts);
         setDesktopWallpaperId(cleanWallpaper);
         setDesktopThemePref(cleanThemePref);
         setDesktopUnsaved(false);
@@ -1402,10 +1665,13 @@ export default function App() {
     clearSensitivePortalSessionData();
     clearCachedGitHubData();
     try {
+      sessionStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
       window.localStorage.removeItem(GUEST_DESKTOP_STORAGE_KEY);
     } catch {
       // Ignore storage access errors
     }
+    verifiedTotpContextRef.current = null;
+    setBotLockNotice(null);
     setTotpVerified(false);
     setTotpGate(null);
     setIsAdmin(false);
@@ -2518,7 +2784,20 @@ export default function App() {
 
     try {
       await batch.commit();
+      const nowTs = Date.now();
+      lastUserActivityAtRef.current = nowTs;
+      lastSavedActivityTsRef.current = nowTs;
+      windowHiddenSinceRef.current = null;
       sessionStorage.setItem('totp_verified_uid', user.uid);
+      sessionStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowTs));
+      verifiedTotpContextRef.current = {
+        email: emailLower,
+        secret,
+        isAdminCandidate: totpGate.isAdminCandidate,
+        isInvitedAdmin: totpGate.isInvitedAdmin,
+        hasUserTotpDoc: true,
+      };
+      setBotLockNotice(null);
       setIsAdmin(totpGate.isAdminCandidate);
       setTotpVerified(true);
       setTotpGate(null);
@@ -2577,7 +2856,20 @@ export default function App() {
 
     try {
       await batch.commit();
+      const nowTs = Date.now();
+      lastUserActivityAtRef.current = nowTs;
+      lastSavedActivityTsRef.current = nowTs;
+      windowHiddenSinceRef.current = null;
       sessionStorage.setItem('totp_verified_uid', user.uid);
+      sessionStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowTs));
+      verifiedTotpContextRef.current = {
+        email: emailLower,
+        secret: totpGate.secret || verifiedTotpContextRef.current?.secret || '',
+        isAdminCandidate: totpGate.isAdminCandidate,
+        isInvitedAdmin: totpGate.isInvitedAdmin,
+        hasUserTotpDoc: true,
+      };
+      setBotLockNotice(null);
       setIsAdmin(totpGate.isAdminCandidate);
       setTotpVerified(true);
       setTotpGate(null);
@@ -2963,6 +3255,10 @@ export default function App() {
             onSaveSiteExtension={handleSaveSiteExtension}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
             onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
+            onOpenHelpApp={() => requestOpenDesktopApp('help')}
+            onOpenWordEditor={openWordEditor}
+            onOpenPaintEditor={openPaintEditor}
+            onOpenDesktopApp={(targetApp) => requestOpenDesktopApp(targetApp)}
           />
         );
       case 'repos':
@@ -2984,6 +3280,10 @@ export default function App() {
             onSaveSiteExtension={handleSaveSiteExtension}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
             onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
+            onOpenHelpApp={() => requestOpenDesktopApp('help')}
+            onOpenWordEditor={openWordEditor}
+            onOpenPaintEditor={openPaintEditor}
+            onOpenDesktopApp={(targetApp) => requestOpenDesktopApp(targetApp)}
           />
         );
       case 'sistema':
@@ -3005,6 +3305,39 @@ export default function App() {
             onSaveSiteExtension={handleSaveSiteExtension}
             onOpenDatabasePanel={() => requestOpenDesktopApp('firebase')}
             onOpenEcosystemApp={() => requestOpenDesktopApp('ecosystem')}
+            onOpenHelpApp={() => requestOpenDesktopApp('help')}
+            onOpenWordEditor={openWordEditor}
+            onOpenPaintEditor={openPaintEditor}
+            onOpenDesktopApp={(targetApp) => requestOpenDesktopApp(targetApp)}
+          />
+        );
+      case 'apps':
+        return (
+          <AppsFolderWindowContent
+            jsonFiles={jsonFiles}
+            onOpenApp={(targetApp, maximized) => requestOpenDesktopApp(targetApp, maximized)}
+            onOpenWordWithDocument={openWordEditor}
+            onOpenPaintWithProject={openPaintEditor}
+          />
+        );
+      case 'word':
+        return (
+          <WordEditorWindowContent
+            isAdmin={isAdmin}
+            authorName={getAuthorDisplayName()}
+            jsonFiles={jsonFiles}
+            incomingDocumentSignal={pendingWordDocumentSignal}
+            onSaveJsonFile={isAdmin ? handleSaveJsonFile : undefined}
+          />
+        );
+      case 'paint':
+        return (
+          <PaintEditorWindowContent
+            isAdmin={isAdmin}
+            authorName={getAuthorDisplayName()}
+            jsonFiles={jsonFiles}
+            incomingProjectSignal={pendingPaintProjectSignal}
+            onSaveJsonFile={isAdmin ? handleSaveJsonFile : undefined}
           />
         );
       case 'minesweeper':
@@ -3179,6 +3512,7 @@ export default function App() {
             mode={totpGate.mode}
             email={totpGate.email}
             existingSecret={totpGate.secret}
+            lockNotice={botLockNotice}
             onCompleteEnrollment={handleCompleteTotpEnrollment}
             onCompleteVerification={handleCompleteTotpVerification}
             onSignOut={handleSignOut}

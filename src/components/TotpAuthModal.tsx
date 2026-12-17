@@ -1,13 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Copy, KeyRound, LogOut, ShieldCheck, Smartphone } from 'lucide-react';
+import { Bot, Check, Copy, KeyRound, Lock, LogOut, ShieldCheck, Smartphone } from 'lucide-react';
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from '../utils/totp';
+
+export interface TotpLockNotice {
+  reason: string;
+  lockedAtIso: string;
+}
 
 interface TotpAuthModalProps {
   mode: 'enroll' | 'verify';
   email: string;
   existingSecret: string | null;
   embedded?: boolean;
+  lockNotice?: TotpLockNotice | null;
   onCompleteEnrollment: (secret: string) => Promise<void>;
   onCompleteVerification: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -18,6 +24,7 @@ export const TotpAuthModal: React.FC<TotpAuthModalProps> = ({
   email,
   existingSecret,
   embedded = false,
+  lockNotice = null,
   onCompleteEnrollment,
   onCompleteVerification,
   onSignOut,
@@ -152,6 +159,29 @@ export const TotpAuthModal: React.FC<TotpAuthModalProps> = ({
               <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>2. Autenticador</span>
             </div>
+          </div>
+        )}
+
+        {lockNotice && (
+          <div
+            role="status"
+            className={
+              embedded
+                ? 'bg-amber-950/45 border border-amber-500/40 rounded-lg px-3.5 py-3 text-xs text-amber-100 space-y-1.5'
+                : 'bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-3 text-xs text-amber-950 space-y-1.5'
+            }
+          >
+            <div className="flex items-center gap-2 font-semibold">
+              <Bot className={embedded ? 'w-4 h-4 text-amber-300 shrink-0' : 'w-4 h-4 text-amber-700 shrink-0'} />
+              <Lock className={embedded ? 'w-3.5 h-3.5 text-amber-300 shrink-0' : 'w-3.5 h-3.5 text-amber-700 shrink-0'} />
+              <span>Desktop Bloqueado pelos Bots Agentes</span>
+            </div>
+            <p className={embedded ? 'text-amber-200 leading-relaxed' : 'text-amber-900 leading-relaxed'}>
+              {lockNotice.reason}
+            </p>
+            <p className={embedded ? 'text-[11px] font-mono text-amber-300/90 tabular-nums' : 'text-[11px] font-mono text-amber-800 tabular-nums'}>
+              Bloqueio registrado em: {new Date(lockNotice.lockedAtIso).toLocaleTimeString('pt-BR')} · Confirme o código para desbloquear.
+            </p>
           </div>
         )}
 

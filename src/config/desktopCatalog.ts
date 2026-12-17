@@ -99,6 +99,30 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
     description: 'Abrir pasta sistema > extensões > extensões com aplicações editáveis',
   },
   {
+    id: 'internal-apps-folder',
+    name: 'Pasta Aplicações',
+    url: 'internal://tab/apps',
+    iconKey: 'apps-folder',
+    menuTarget: 'menu_iniciar',
+    description: 'Abrir pasta Aplicações com Editor de Texto (Word) e aplicativos do sistema',
+  },
+  {
+    id: 'internal-word-editor',
+    name: 'Editor de Texto (Word)',
+    url: 'internal://tab/word',
+    iconKey: 'word-doc',
+    menuTarget: 'menu_iniciar',
+    description: 'Editor de texto formatado estilo Word com exportação e importação em JSON',
+  },
+  {
+    id: 'internal-paint-editor',
+    name: 'Editor de Imagem (Paint)',
+    url: 'internal://tab/paint',
+    iconKey: 'paint-palette',
+    menuTarget: 'menu_iniciar',
+    description: 'Editor de imagem estilo MS Paint com exportação para JSON (modelo), PNG, JPG e GIF',
+  },
+  {
     id: 'internal-minesweeper',
     name: 'Campo Minado',
     url: 'internal://tab/minesweeper',
@@ -363,6 +387,30 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
     description: 'Abrir sistema > extensões > extensões e editar extensões do site',
   },
   {
+    id: 'internal-apps-tools',
+    name: 'Pasta Aplicações',
+    url: 'internal://tab/apps',
+    iconKey: 'apps-folder',
+    menuTarget: 'ferramentas',
+    description: 'Pasta com Editor de Texto (Word) e todos os aplicativos internos',
+  },
+  {
+    id: 'internal-word-tools',
+    name: 'Editor de Texto Formatado (Word)',
+    url: 'internal://tab/word',
+    iconKey: 'word-doc',
+    menuTarget: 'ferramentas',
+    description: 'Editor estilo Word com download e importação de arquivos JSON',
+  },
+  {
+    id: 'internal-paint-tools',
+    name: 'Editor de Imagem (Paint)',
+    url: 'internal://tab/paint',
+    iconKey: 'paint-palette',
+    menuTarget: 'ferramentas',
+    description: 'Editor de imagem estilo MS Paint com exportação para JSON, PNG, JPG e GIF',
+  },
+  {
     id: 'internal-minesweeper-tools',
     name: 'Campo Minado (Jogo)',
     url: 'internal://tab/minesweeper',
@@ -574,6 +622,15 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
     y: 1,
     source: 'internal',
   },
+  {
+    id: 'shortcut-apps',
+    title: 'Aplicações',
+    url: 'internal://tab/apps',
+    iconKey: 'apps-folder',
+    x: 3,
+    y: 2,
+    source: 'internal',
+  },
 ];
 
 export function isValidDesktopUrl(raw: string): boolean {
@@ -617,6 +674,9 @@ export function parseInternalAction(
       tab === 'files' ||
       tab === 'repos' ||
       tab === 'sistema' ||
+      tab === 'apps' ||
+      tab === 'word' ||
+      tab === 'paint' ||
       tab === 'minesweeper' ||
       tab === 'help'
     ) {

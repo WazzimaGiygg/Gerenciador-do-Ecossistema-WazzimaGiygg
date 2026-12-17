@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bot,
   CheckCircle2,
   Lock,
   Monitor,
@@ -21,6 +22,7 @@ import {
   BUILTIN_EXTENSIONS_CATALOG,
   DEFAULT_SITE_SETTINGS,
   resolveActiveSiteTheme,
+  SESSION_BOT_AGENTS_EXTENSION_ID,
   SITE_THEME_CATALOG,
   SITE_THEMES_EXTENSION_ID,
 } from '../utils/siteExtensions';
@@ -299,7 +301,9 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="space-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            {ext.category === 'themes' ? (
+                            {ext.extensionId === SESSION_BOT_AGENTS_EXTENSION_ID ? (
+                              <Bot className="w-4 h-4 text-emerald-700 shrink-0" />
+                            ) : ext.category === 'themes' ? (
                               <Palette className="w-4 h-4 text-emerald-700 shrink-0" />
                             ) : ext.category === 'security' ? (
                               <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
