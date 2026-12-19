@@ -4,6 +4,7 @@ import {
   DANGEROUS_URL_PAYLOAD_REGEX,
 } from '../lib/trackingNetworkRules';
 import { getAntiTrackingSnapshot } from './antiTracking';
+import { isSameOriginBlobDownloadAnchor } from './fileDownload';
 
 export interface SecurityAuditCheck {
   id: string;
@@ -58,6 +59,7 @@ export function installWikiSecurityHardening(strictMode: boolean): () => void {
     if (!(target instanceof Element)) return;
     const anchor = target.closest('a[href]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
+    if (isSameOriginBlobDownloadAnchor(anchor)) return;
     const href = anchor.getAttribute('href') || '';
     if (!href || href.startsWith('#') || href.startsWith('/')) return;
 

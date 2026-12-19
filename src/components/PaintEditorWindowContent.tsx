@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { BLUEPRINT_LIMITS, JsonFileRecord } from '../types';
 import { computeJsonBytes, formatBytes } from '../utils/firebaseTelemetry';
+import { dataUrlToBlob, exportBlobWithSaveDialog } from '../utils/fileDownload';
 import { encodeImageDataToGifBlob } from '../utils/gifEncoder';
 import {
   createEmptyPaintProject,
@@ -119,17 +120,6 @@ function normalizeRect(x1: number, y1: number, x2: number, y2: number): Selectio
   const w = Math.abs(x2 - x1);
   const h = Math.abs(y2 - y1);
   return { x, y, w, h };
-}
-
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> = ({
@@ -1075,72 +1065,118 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
   };
 
   // --- Export Handlers: PNG, JPG, GIF, JSON (Modelo) ---
-  const handleExportPng = () => {
-    const canvas = mainCanvasRef.current;
-    if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        showNotice('Falha ao gerar arquivo PNG.', 'error');
-        return;
-      }
-      const fileName = normalizePaintFileName(projectMeta.title, 'png');
-      triggerBlobDownload(blob, fileName);
-      showNotice(`Imagem PNG exportada: ${fileName} (${formatBytes(blob.size)})`, 'ok');
-    }, 'image/png');
-  };
-
-  const handleExportJpg = () => {
-    const canvas = mainCanvasRef.current;
-    if (!canvas) return;
-    const out = document.createElement('canvas');
-    out.width = canvas.width;
-    out.height = canvas.height;
-    const octx = out.getContext('2d');
-    if (!octx) return;
-    octx.fillStyle = '#ffffff';
-    octx.fillRect(0, 0, out.width, out.height);
-    octx.drawImage(canvas, 0, 0);
-
-    out.toBlob(
-      (blob) => {
-        if (!blob) {
-          showNotice('Falha ao gerar arquivo JPG.', 'error');
-          return;
-        }
-        const fileName = normalizePaintFileName(projectMeta.title, 'jpg');
-        triggerBlobDownload(blob, fileName);
-        showNotice(`Imagem JPG exportada: ${fileName} (${formatBytes(blob.size)})`, 'ok');
-      },
-      'image/jpeg',
-      0.92
+  const reportExportResult = (
+    formatLabel: string,
+    result: Awaited<ReturnType<typeof exportBlobWithSaveDialog>>
+  ) => {
+    if (result.status === 'cancelled') {
+      showNotice(`Exportação ${formatLabel} cancelada pelo usuário.`, 'info');
+      return;
+    }
+    if (result.status === 'saved') {
+      showNotice(
+        `${formatLabel} salvo em "${result.fileName}" (${formatBytes(result.sizeBytes)}).`,
+        'ok'
+      );
+      return;
+    }
+    showNotice(
+      `Download ${formatLabel} iniciado: ${result.fileName} (${formatBytes(result.sizeBytes)}).`,
+      'ok'
     );
   };
 
-  const handleExportGif = () => {
+  const handleExportPng = async () => {
     const canvas = mainCanvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
+    if (!canvas) return;
+    const fileName = normalizePaintFileName(projectMeta.title, 'png');
     try {
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const blob = encodeImageDataToGifBlob(imageData);
-      const fileName = normalizePaintFileName(projectMeta.title, 'gif');
-      triggerBlobDownload(blob, fileName);
-      showNotice(`Imagem GIF exportada: ${fileName} (${formatBytes(blob.size)})`, 'ok');
+      const result = await exportBlobWithSaveDialog(
+        () => dataUrlToBlob(canvas.toDataURL('image/png'), 'image/png'),
+        fileName,
+        {
+          mimeType: 'image/png',
+          description: 'Imagem PNG (.png)',
+          extensions: ['.png'],
+        }
+      );
+      reportExportResult('PNG', result);
     } catch {
-      showNotice('Erro ao codificar imagem GIF.', 'error');
+      showNotice('Falha ao gerar ou salvar arquivo PNG.', 'error');
     }
   };
 
-  const handleExportJsonModel = () => {
-    const project = buildCurrentPaintProject(true);
-    const jsonStr = JSON.stringify(project, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
-    const fileName = normalizePaintFileName(project.title, 'json');
-    triggerBlobDownload(blob, fileName);
-    showNotice(
-      `Modelo JSON exportado: ${fileName} (${formatBytes(blob.size)})`,
-      'ok'
-    );
+  const handleExportJpg = async () => {
+    const canvas = mainCanvasRef.current;
+    if (!canvas) return;
+    const fileName = normalizePaintFileName(projectMeta.title, 'jpg');
+    try {
+      const result = await exportBlobWithSaveDialog(
+        () => {
+          const out = document.createElement('canvas');
+          out.width = canvas.width;
+          out.height = canvas.height;
+          const octx = out.getContext('2d');
+          if (!octx) {
+            throw new Error('Contexto 2D indisponível');
+          }
+          octx.fillStyle = '#ffffff';
+          octx.fillRect(0, 0, out.width, out.height);
+          octx.drawImage(canvas, 0, 0);
+          return dataUrlToBlob(out.toDataURL('image/jpeg', 0.92), 'image/jpeg');
+        },
+        fileName,
+        {
+          mimeType: 'image/jpeg',
+          description: 'Imagem JPEG (.jpg)',
+          extensions: ['.jpg', '.jpeg'],
+        }
+      );
+      reportExportResult('JPG', result);
+    } catch {
+      showNotice('Falha ao gerar ou salvar arquivo JPG.', 'error');
+    }
+  };
+
+  const handleExportGif = async () => {
+    const canvas = mainCanvasRef.current;
+    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+    if (!canvas || !ctx) return;
+    const fileName = normalizePaintFileName(projectMeta.title, 'gif');
+    try {
+      const result = await exportBlobWithSaveDialog(
+        () => {
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          return encodeImageDataToGifBlob(imageData);
+        },
+        fileName,
+        {
+          mimeType: 'image/gif',
+          description: 'Imagem GIF (.gif)',
+          extensions: ['.gif'],
+        }
+      );
+      reportExportResult('GIF', result);
+    } catch {
+      showNotice('Erro ao codificar ou salvar imagem GIF.', 'error');
+    }
+  };
+
+  const handleExportJsonModel = async () => {
+    try {
+      const project = buildCurrentPaintProject(true);
+      const jsonStr = JSON.stringify(project, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+      const fileName = normalizePaintFileName(project.title, 'json');
+      const result = await exportBlobWithSaveDialog(blob, fileName, {
+        mimeType: 'application/json',
+        description: 'Modelo Paint JSON (.json)',
+        extensions: ['.json'],
+      });
+      reportExportResult('JSON (Modelo)', result);
+    } catch {
+      showNotice('Falha ao exportar modelo JSON.', 'error');
+    }
   };
 
   // --- Import JSON Model or Raster Image ---
@@ -1357,8 +1393,8 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
 
           <button
             type="button"
-            onClick={handleExportPng}
-            title="Exportar imagem em formato PNG"
+            onClick={() => void handleExportPng()}
+            title="Abrir caixa de diálogo para salvar ou baixar em PNG"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -1367,8 +1403,8 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
 
           <button
             type="button"
-            onClick={handleExportJpg}
-            title="Exportar imagem em formato JPG"
+            onClick={() => void handleExportJpg()}
+            title="Abrir caixa de diálogo para salvar ou baixar em JPG"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -1377,8 +1413,8 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
 
           <button
             type="button"
-            onClick={handleExportGif}
-            title="Exportar imagem em formato GIF (GIF89a)"
+            onClick={() => void handleExportGif()}
+            title="Abrir caixa de diálogo para salvar ou baixar em GIF (GIF89a)"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -1387,8 +1423,8 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
 
           <button
             type="button"
-            onClick={handleExportJsonModel}
-            title="Exportar modelo editável em JSON para o computador"
+            onClick={() => void handleExportJsonModel()}
+            title="Abrir caixa de diálogo para salvar ou baixar o modelo editável em JSON"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Braces className="w-3.5 h-3.5" />

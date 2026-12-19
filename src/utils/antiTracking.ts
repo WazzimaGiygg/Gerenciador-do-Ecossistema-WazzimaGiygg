@@ -34,6 +34,7 @@ import {
   WIKIMEDIA_DOMAIN_REGEX,
   WIKIMEDIA_UA_REGEX,
 } from '../lib/trackingNetworkRules';
+import { isSameOriginBlobDownloadAnchor } from './fileDownload';
 
 // Full ~70 tracking query parameters adapted from WikiMinimo + standard ad-tech params
 export const TRACKING_QUERY_PARAMS = [
@@ -1082,6 +1083,9 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
 }
 
 function hardenAnchorElement(anchor: HTMLAnchorElement): void {
+  if (isSameOriginBlobDownloadAnchor(anchor)) {
+    return;
+  }
   if (anchor.hasAttribute('ping')) {
     anchor.removeAttribute('ping');
     state.nodesScrubbed += 1;

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignJustify,
   AlignLeft,
@@ -34,6 +35,7 @@ import {
 } from 'lucide-react';
 import { BLUEPRINT_LIMITS, JsonFileRecord } from '../types';
 import { computeJsonBytes, formatBytes } from '../utils/firebaseTelemetry';
+import { exportBlobWithSaveDialog } from '../utils/fileDownload';
 import {
   computeWordStats,
   createEmptyWordDocument,
@@ -380,20 +382,35 @@ export const WordEditorWindowContent: React.FC<WordEditorWindowContentProps> = (
     loadDocumentIntoEditor(tpl, 'Modelo institucional WazzimaGiygg inserido.');
   };
 
-  const handleDownloadJsonToComputer = () => {
-    const currentDoc = rebuildSnapshotFromDom();
-    const fileName = normalizeWordJsonFileName(currentDoc.title);
-    const jsonString = JSON.stringify(currentDoc, null, 2);
-    const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showNotice(`Arquivo "${fileName}" baixado em JSON para o computador.`, 'ok');
+  const handleDownloadJsonToComputer = async () => {
+    try {
+      const currentDoc = rebuildSnapshotFromDom();
+      const fileName = normalizeWordJsonFileName(currentDoc.title);
+      const jsonString = JSON.stringify(currentDoc, null, 2);
+      const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+      const result = await exportBlobWithSaveDialog(blob, fileName, {
+        mimeType: 'application/json',
+        description: 'Documento Word JSON (.json)',
+        extensions: ['.json'],
+      });
+      if (result.status === 'cancelled') {
+        showNotice('Salvamento cancelado pelo usuário.', 'info');
+        return;
+      }
+      if (result.status === 'saved') {
+        showNotice(
+          `Arquivo "${result.fileName}" salvo no local escolhido (${formatBytes(result.sizeBytes)}).`,
+          'ok'
+        );
+        return;
+      }
+      showNotice(
+        `Download de "${result.fileName}" iniciado (${formatBytes(result.sizeBytes)}).`,
+        'ok'
+      );
+    } catch {
+      showNotice('Não foi possível baixar ou salvar o arquivo JSON.', 'error');
+    }
   };
 
   const importJsonFileObject = async (file: File) => {
@@ -564,7 +581,8 @@ export const WordEditorWindowContent: React.FC<WordEditorWindowContentProps> = (
 
           <button
             type="button"
-            onClick={handleDownloadJsonToComputer}
+            onClick={() => void handleDownloadJsonToComputer()}
+            title="Abrir caixa de diálogo para salvar ou baixar o documento em JSON"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-emerald-500 hover:bg-emerald-600 text-white rounded whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -1040,7 +1058,11 @@ export const WordEditorWindowContent: React.FC<WordEditorWindowContentProps> = (
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
-            <Check className="w-3.5 h-3.5 shrink-0" />
+            {statusNotice.tone === 'error' ? (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            )}
             <span>{statusNotice.text}</span>
           </span>
           <button
