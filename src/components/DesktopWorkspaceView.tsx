@@ -62,6 +62,7 @@ import {
   ALL_DESKTOP_CATALOG_LINKS,
   DESKTOP_START_LINKS,
   DESKTOP_TOOLS_LINKS,
+  DESKTOP_WALLPAPER_CATEGORIES,
   DESKTOP_WALLPAPERS,
   DESKTOP_WIKI_LINKS,
   DesktopMenuLink,
@@ -73,11 +74,13 @@ import {
   BLUEPRINT_LIMITS,
   DesktopShortcutItem,
   DesktopThemePreference,
+  DesktopWallpaperCategory,
   DesktopWallpaperId,
   ProjectRecord,
   SiteThemeId,
   UpdateRecord,
 } from '../types';
+import { DesktopWallpaperSurface } from './DesktopWallpaperSurface';
 import { sanitizeTextForDisplay } from '../utils/securityHardening';
 import { PrivacyModalTab } from './PrivacyShieldModal';
 import { getAntiTrackingSnapshot } from '../utils/antiTracking';
@@ -563,9 +566,18 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
   const [catalogModalOpen, setCatalogModalOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [themesModalOpen, setThemesModalOpen] = useState(false);
+  const [themesModalTab, setThemesModalTab] = useState<'themes' | 'wallpapers'>('themes');
+  const [wallpaperCategoryFilter, setWallpaperCategoryFilter] = useState<
+    'all' | DesktopWallpaperCategory
+  >('all');
   const [shortcutPropertiesTarget, setShortcutPropertiesTarget] =
     useState<DesktopShortcutItem | null>(null);
   const [copiedShortcutUrl, setCopiedShortcutUrl] = useState(false);
+
+  const openPersonalizationModal = useCallback((tab: 'themes' | 'wallpapers' = 'themes') => {
+    setThemesModalTab(tab);
+    setThemesModalOpen(true);
+  }, []);
 
   // Dragging floating windows
   const dragSessionRef = useRef<{
@@ -788,6 +800,12 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     [activeThemeId]
   );
   const isRetroTheme = activeTheme.id !== 'default';
+  const useCustomWallpaper = !isRetroTheme || wallpaperId !== 'default';
+  const filteredWallpapers = useMemo(() => {
+    if (wallpaperCategoryFilter === 'all') return DESKTOP_WALLPAPERS;
+    return DESKTOP_WALLPAPERS.filter((wp) => wp.category === wallpaperCategoryFilter);
+  }, [wallpaperCategoryFilter]);
+  const wallpaperQuickPicks = useMemo(() => DESKTOP_WALLPAPERS.slice(0, 6), []);
   const isBevelRetro =
     activeTheme.id === 'win1' ||
     activeTheme.id === 'win31' ||
@@ -1421,11 +1439,18 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           setOpenMenu(null);
           setContextMenu(null);
         }}
-        style={isRetroTheme ? { background: activeTheme.desktopBackgroundCss } : undefined}
+        style={useCustomWallpaper ? undefined : { background: activeTheme.desktopBackgroundCss }}
         className={`relative w-full flex-1 overflow-hidden select-none flex flex-col ${
-          isRetroTheme ? '' : currentWallpaper.surfaceClass
+          useCustomWallpaper ? currentWallpaper.surfaceClass : ''
         }`}
       >
+        {useCustomWallpaper && (
+          <DesktopWallpaperSurface
+            wallpaper={currentWallpaper}
+            variant="desktop"
+            className="absolute inset-0 z-0"
+          />
+        )}
         {/* Chromium Compatibility Mode Notice */}
         {browserCompatibilityNotice && (
           <div
@@ -1473,7 +1498,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         <div
           ref={desktopAreaRef}
           onContextMenu={(e) => handleDesktopContextMenu(e, null, null)}
-          className="relative flex-1 overflow-hidden"
+          className="relative z-10 flex-1 overflow-hidden"
         >
           {/* Desktop Grid (16x16 on md+, responsive auto-fill grid on mobile) */}
           <div className="hidden md:grid grid-cols-[repeat(16,minmax(0,1fr))] grid-rows-[repeat(16,minmax(0,1fr))] w-full h-full p-2.5 gap-0.5">
@@ -2344,7 +2369,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   type="button"
                   onClick={() => {
                     setContextMenu(null);
-                    setThemesModalOpen(true);
+                    openPersonalizationModal('themes');
                   }}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
                     isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
@@ -2352,6 +2377,19 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 >
                   <Palette className="w-3.5 h-3.5 shrink-0" />
                   <span>Temas do Desktop ({activeTheme.name})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    openPersonalizationModal('wallpapers');
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-left cursor-pointer ${
+                    isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Papéis de Parede ({currentWallpaper.label})</span>
                 </button>
                 <div
                   className={`my-1 border-t ${
@@ -3020,33 +3058,66 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               </div>
             </div>
 
-            {activeTheme.id === 'default' && (
-              <div className="space-y-1.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <p
-                  className={`text-[11px] ${
-                    isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+                  className={`text-[11px] font-semibold ${
+                    isLightRetroMenu ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Papel de parede (Modo Moderno)
+                  Papel de parede
                 </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {DESKTOP_WALLPAPERS.map((wp) => (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    openPersonalizationModal('wallpapers');
+                  }}
+                  className={`text-[11px] underline cursor-pointer whitespace-nowrap shrink-0 ${
+                    isLightRetroMenu ? 'text-blue-800' : 'text-sky-400'
+                  }`}
+                >
+                  Ver todos ({DESKTOP_WALLPAPERS.length})
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {wallpaperQuickPicks.map((wp) => {
+                  const isCurrentWp = wallpaperId === wp.id && useCustomWallpaper;
+                  return (
                     <button
                       key={wp.id}
                       type="button"
-                      onClick={() => onChangeDesktopState(shortcuts, wp.id)}
-                      className={`px-2 py-1.5 rounded text-[11px] text-left border transition-colors cursor-pointer ${
-                        wallpaperId === wp.id
-                          ? 'bg-sky-600 text-white border-sky-400'
-                          : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                      title={wp.label}
+                      onClick={() => {
+                        onChangeDesktopState(shortcuts, wp.id);
+                        showToast(`Papel de parede: ${wp.label}.`);
+                      }}
+                      className={`group relative aspect-video rounded overflow-hidden border transition-all cursor-pointer ${
+                        isCurrentWp
+                          ? 'border-sky-400 ring-2 ring-sky-400/50'
+                          : isLightRetroMenu
+                          ? 'border-slate-300 hover:border-slate-500'
+                          : 'border-white/15 hover:border-white/40'
                       }`}
                     >
-                      {wp.label}
+                      <DesktopWallpaperSurface
+                        wallpaper={wp}
+                        variant="thumbnail"
+                        className="absolute inset-0"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-1 py-0.5 text-[9px] font-medium text-white truncate text-left">
+                        {wp.label}
+                      </span>
+                      {isCurrentWp && (
+                        <span className="absolute top-1 right-1 bg-sky-600 text-white rounded-full p-0.5 shadow">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
 
             <div
               className={`pt-1 border-t space-y-1 ${
@@ -3639,175 +3710,320 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Temas do Desktop WazzimaGiygg"
+          aria-label="Personalização do Desktop WazzimaGiygg"
           className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[1px] flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-3xl w-full max-h-[88dvh] flex flex-col overflow-hidden text-slate-900">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-4xl w-full max-h-[88dvh] flex flex-col overflow-hidden text-slate-900">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <Palette className="w-5 h-5 text-sky-700 shrink-0" />
+                {themesModalTab === 'wallpapers' ? (
+                  <ImageIcon className="w-5 h-5 text-sky-700 shrink-0" />
+                ) : (
+                  <Palette className="w-5 h-5 text-sky-700 shrink-0" />
+                )}
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-slate-900 truncate">
-                    Temas do Desktop · Windows &amp; Mundos Temáticos
+                    Personalização do Desktop · Temas &amp; Papéis de Parede
                   </h3>
                   <p className="text-xs text-slate-500 truncate">
-                    Escolha qualquer era do Windows (1.0 até 11) ou temas de jogos e paródia.
+                    Alterne entre eras do Windows ou escolha entre {DESKTOP_WALLPAPERS.length} papéis de parede em alta resolução, gradientes e padrões geométricos.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setThemesModalOpen(false)}
-                aria-label="Fechar janela de temas"
+                aria-label="Fechar janela de personalização"
                 className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-slate-600">
-                Tema ativo:{' '}
-                <strong className="text-slate-900">{activeTheme.name}</strong>
-                {desktopThemePref === 'auto' && ' (Seguindo padrão global do portal)'}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {onReplayThemeIntro && (
-                  <button
-                    type="button"
-                    onClick={() => onReplayThemeIntro(activeTheme.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Ver introdução</span>
-                  </button>
-                )}
+            {/* Section Tabs */}
+            <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-200/75 rounded-lg">
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectDesktopTheme('auto');
-                    const globalDef = getSiteThemeDefinition(globalAdminThemeId);
-                    showToast(`Seguindo tema padrão do portal (${globalDef.name}).`);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    desktopThemePref === 'auto'
-                      ? 'bg-emerald-700 text-white border-emerald-700'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  onClick={() => setThemesModalTab('themes')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    themesModalTab === 'themes'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Usar padrão do portal ({getSiteThemeDefinition(globalAdminThemeId).name})
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Temas ({SITE_THEME_CATALOG.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setThemesModalTab('wallpapers')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    themesModalTab === 'wallpapers'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Papéis de Parede ({DESKTOP_WALLPAPERS.length})</span>
                 </button>
               </div>
-            </div>
 
-            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {SITE_THEME_CATALOG.map((theme) => {
-                const isSelected = activeTheme.id === theme.id;
-                return (
+              {themesModalTab === 'themes' ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-slate-600">
+                    Tema ativo:{' '}
+                    <strong className="text-slate-900">{activeTheme.name}</strong>
+                    {desktopThemePref === 'auto' && ' (Padrão global)'}
+                  </span>
+                  {onReplayThemeIntro && (
+                    <button
+                      type="button"
+                      onClick={() => onReplayThemeIntro(activeTheme.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Ver introdução</span>
+                    </button>
+                  )}
                   <button
-                    key={`desk-theme-${theme.id}`}
                     type="button"
                     onClick={() => {
-                      onSelectDesktopTheme(theme.id);
-                      showToast(`Tema "${theme.name}" aplicado ao Desktop.`);
+                      onSelectDesktopTheme('auto');
+                      const globalDef = getSiteThemeDefinition(globalAdminThemeId);
+                      showToast(`Seguindo tema padrão do portal (${globalDef.name}).`);
                     }}
-                    className={`text-left border rounded-xl p-3 transition-all cursor-pointer space-y-2.5 ${
-                      isSelected
-                        ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                      desktopThemePref === 'auto'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    {/* Authentic Mini Desktop & Window Preview */}
-                    <div
-                      className="h-24 border border-slate-400 overflow-hidden flex flex-col justify-between relative"
-                      style={{
-                        background: theme.desktopBackgroundCss,
-                        borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
+                    Usar padrão ({getSiteThemeDefinition(globalAdminThemeId).name})
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/75 rounded-lg">
+                    {DESKTOP_WALLPAPER_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setWallpaperCategoryFilter(cat.id)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          wallpaperCategoryFilter === cat.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                  {isRetroTheme && wallpaperId !== 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeDesktopState(shortcuts, 'default');
+                        showToast(`Fundo original do tema ${activeTheme.name} restaurado.`);
                       }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
                     >
-                      <div className="p-2 flex-1 flex items-center justify-center">
-                        <div
-                          className="w-4/5 h-14 overflow-hidden flex flex-col shadow-sm"
-                          style={{
-                            backgroundColor: theme.windowFrameBg,
-                            border: theme.windowBorderCss,
-                            borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
-                          }}
-                        >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Fundo do tema</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {themesModalTab === 'themes' ? (
+              <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {SITE_THEME_CATALOG.map((theme) => {
+                  const isSelected = activeTheme.id === theme.id;
+                  return (
+                    <button
+                      key={`desk-theme-${theme.id}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectDesktopTheme(theme.id);
+                        showToast(`Tema "${theme.name}" aplicado ao Desktop.`);
+                      }}
+                      className={`text-left border rounded-xl p-3 transition-all cursor-pointer space-y-2.5 ${
+                        isSelected
+                          ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/40'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      {/* Authentic Mini Desktop & Window Preview */}
+                      <div
+                        className="h-24 border border-slate-400 overflow-hidden flex flex-col justify-between relative"
+                        style={{
+                          background: theme.desktopBackgroundCss,
+                          borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
+                        }}
+                      >
+                        <div className="p-2 flex-1 flex items-center justify-center">
                           <div
-                            className="h-4 px-1.5 flex items-center justify-between text-[9px] font-bold"
+                            className="w-4/5 h-14 overflow-hidden flex flex-col shadow-sm"
                             style={{
-                              background: theme.titlebarCss,
-                              color: theme.titleTextColor,
+                              backgroundColor: theme.windowFrameBg,
+                              border: theme.windowBorderCss,
+                              borderRadius: `${Math.min(6, theme.windowRadiusPx)}px`,
                             }}
                           >
-                            <span className="truncate">{theme.name}</span>
-                            <span
-                              className="px-1 leading-tight"
+                            <div
+                              className="h-4 px-1.5 flex items-center justify-between text-[9px] font-bold"
                               style={{
-                                background: theme.closeBtnBgCss,
-                                color: theme.closeBtnTextColor,
+                                background: theme.titlebarCss,
+                                color: theme.titleTextColor,
                               }}
-                              aria-hidden="true"
                             >
-                              ×
-                            </span>
+                              <span className="truncate">{theme.name}</span>
+                              <span
+                                className="px-1 leading-tight"
+                                style={{
+                                  background: theme.closeBtnBgCss,
+                                  color: theme.closeBtnTextColor,
+                                }}
+                                aria-hidden="true"
+                              >
+                                ×
+                              </span>
+                            </div>
+                            <div
+                              className="flex-1 m-[2px]"
+                              style={{ backgroundColor: theme.windowBg }}
+                            />
                           </div>
-                          <div
-                            className="flex-1 m-[2px]"
-                            style={{ backgroundColor: theme.windowBg }}
-                          />
+                        </div>
+
+                        {/* Mini Taskbar Preview */}
+                        <div
+                          className="h-4 px-1.5 flex items-center justify-between"
+                          style={{
+                            background: theme.taskbarBgCss,
+                            borderTop: theme.taskbarBorderTopCss,
+                            color: theme.taskbarTextColor,
+                          }}
+                        >
+                          <span
+                            className="px-1.5 text-[8px] font-bold leading-tight"
+                            style={{
+                              background: theme.startBtnBgCss,
+                              color: theme.startBtnTextColor,
+                              borderRadius: `${Math.min(6, theme.startBtnRadiusPx)}px`,
+                            }}
+                          >
+                            Iniciar
+                          </span>
+                          <span className="text-[8px] font-mono opacity-80">12:00</span>
                         </div>
                       </div>
 
-                      {/* Mini Taskbar Preview */}
-                      <div
-                        className="h-4 px-1.5 flex items-center justify-between"
-                        style={{
-                          background: theme.taskbarBgCss,
-                          borderTop: theme.taskbarBorderTopCss,
-                          color: theme.taskbarTextColor,
-                        }}
-                      >
-                        <span
-                          className="px-1.5 text-[8px] font-bold leading-tight"
-                          style={{
-                            background: theme.startBtnBgCss,
-                            color: theme.startBtnTextColor,
-                            borderRadius: `${Math.min(6, theme.startBtnRadiusPx)}px`,
-                          }}
-                        >
-                          Iniciar
-                        </span>
-                        <span className="text-[8px] font-mono opacity-80">12:00</span>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900">{theme.name}</span>
+                          {isSelected && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-800">
+                              <Check className="w-3 h-3" />
+                              Ativo
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-slate-500">{theme.era}</p>
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          {theme.description}
+                        </p>
                       </div>
-                    </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>
+                    Papel de parede atual:{' '}
+                    <strong className="text-slate-900">
+                      {useCustomWallpaper
+                        ? currentWallpaper.label
+                        : `Fundo original (${activeTheme.name})`}
+                    </strong>
+                  </span>
+                  <span className="tabular-nums">
+                    {filteredWallpapers.length} de {DESKTOP_WALLPAPERS.length} opções
+                  </span>
+                </div>
 
-                    <div className="space-y-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900">{theme.name}</span>
-                        {isSelected && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-800">
-                            <Check className="w-3 h-3" />
-                            Ativo
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] font-mono text-slate-500">{theme.era}</p>
-                      <p className="text-[11px] text-slate-600 leading-snug">
-                        {theme.description}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredWallpapers.map((wp) => {
+                    const isSelected = wallpaperId === wp.id && useCustomWallpaper;
+                    const categoryLabel =
+                      wp.category === 'photo'
+                        ? 'Paisagem & Arte'
+                        : wp.category === 'pattern'
+                        ? 'Geométrico'
+                        : 'Gradiente';
+                    return (
+                      <button
+                        key={`wp-gallery-${wp.id}`}
+                        type="button"
+                        onClick={() => {
+                          onChangeDesktopState(shortcuts, wp.id);
+                          showToast(`Papel de parede "${wp.label}" aplicado.`);
+                        }}
+                        className={`group text-left border rounded-xl overflow-hidden transition-all cursor-pointer flex flex-col ${
+                          isSelected
+                            ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/40'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+                          <DesktopWallpaperSurface
+                            wallpaper={wp}
+                            variant="thumbnail"
+                            className="w-full h-full transition-transform duration-200 group-hover:scale-[1.03]"
+                          />
+                          {isSelected && (
+                            <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600 text-white text-[10px] font-semibold shadow-sm">
+                              <Check className="w-3 h-3" />
+                              Ativo
+                            </span>
+                          )}
+                          {/* Subtle simulated taskbar to preview desktop composition */}
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-x-0 bottom-0 h-3 bg-slate-950/65 backdrop-blur-[1px] flex items-center justify-between px-1.5"
+                          >
+                            <span className="w-3 h-1.5 rounded-[1px] bg-white/60" />
+                            <span className="w-5 h-1 rounded-[1px] bg-white/40" />
+                          </div>
+                        </div>
+
+                        <div className="p-3 space-y-1 flex-1 flex flex-col">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {wp.label}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">{categoryLabel}</p>
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            {wp.description}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-slate-500">
                 {isAuthenticated
                   ? 'Sincronizado na sua conta e no navegador.'
-                  : 'Salvo automaticamente neste navegador.'}
+                  : 'Entre com sua conta Google para salvar alterações na nuvem.'}
               </span>
               <button
                 type="button"

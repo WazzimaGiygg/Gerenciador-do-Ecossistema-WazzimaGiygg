@@ -975,7 +975,7 @@
         "wallpaperId": {
           "type": "string",
           "description": "Selected desktop wallpaper theme.",
-          "enum": ["default", "midnight", "slate", "emerald"]
+          "enum": ["default", "midnight", "slate", "emerald", "sunset", "ocean", "alpine-twilight", "coastal-mist", "pine-canopy", "desert-dunes", "crystal-bloom", "aurora-ridge", "blueprint", "topo", "obsidian-dot", "graphite-wave"]
         },
         "themeId": {
           "type": "string",

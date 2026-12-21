@@ -294,7 +294,25 @@ export interface EcosystemPageRecord {
   updatedAt: Timestamp | null;
 }
 
-export type DesktopWallpaperId = 'default' | 'midnight' | 'slate' | 'emerald';
+export type DesktopWallpaperCategory = 'photo' | 'gradient' | 'pattern';
+
+export type DesktopWallpaperId =
+  | 'default'
+  | 'midnight'
+  | 'slate'
+  | 'emerald'
+  | 'sunset'
+  | 'ocean'
+  | 'alpine-twilight'
+  | 'coastal-mist'
+  | 'pine-canopy'
+  | 'desert-dunes'
+  | 'crystal-bloom'
+  | 'aurora-ridge'
+  | 'blueprint'
+  | 'topo'
+  | 'obsidian-dot'
+  | 'graphite-wave';
 
 export type DesktopShortcutSource = 'default' | 'custom' | 'dynamic' | 'internal';
 

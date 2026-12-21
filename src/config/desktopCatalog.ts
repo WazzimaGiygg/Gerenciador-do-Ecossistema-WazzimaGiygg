@@ -2,8 +2,15 @@ import {
   ActiveWorkspaceTab,
   BLUEPRINT_LIMITS,
   DesktopShortcutItem,
+  DesktopWallpaperCategory,
   DesktopWallpaperId,
 } from '../types';
+import wpAlpineTwilight from '../assets/images/wp_alpine_twilight_1797881289327.jpg';
+import wpAuroraRidge from '../assets/images/wp_aurora_ridge_1797881291045.jpg';
+import wpCoastalMist from '../assets/images/wp_coastal_mist_1797881288996.jpg';
+import wpCrystalBloom from '../assets/images/wp_crystal_bloom_1797881289602.jpg';
+import wpDesertDunes from '../assets/images/wp_desert_dunes_1797881289260.jpg';
+import wpPineCanopy from '../assets/images/wp_pine_canopy_1797881289675.jpg';
 
 export type DesktopMenuTarget = 'menu_iniciar' | 'wiki_pedia' | 'ferramentas';
 
@@ -16,35 +23,212 @@ export interface DesktopMenuLink {
   description: string;
 }
 
-export const DESKTOP_WALLPAPERS: Array<{
+export interface DesktopWallpaperOption {
   id: DesktopWallpaperId;
   label: string;
+  description: string;
+  category: DesktopWallpaperCategory;
   surfaceClass: string;
   gridLineClass: string;
+  backgroundCss: string;
+  backgroundSize?: string;
+  imageSrc?: string;
+  scrimCss?: string;
+  patternVariant?: 'topo' | 'graphite-wave';
+}
+
+export const DESKTOP_WALLPAPER_CATEGORIES: Array<{
+  id: 'all' | DesktopWallpaperCategory;
+  label: string;
 }> = [
+  { id: 'all', label: 'Todos' },
+  { id: 'photo', label: 'Paisagens & Arte' },
+  { id: 'gradient', label: 'Gradientes' },
+  { id: 'pattern', label: 'Geométricos' },
+];
+
+export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
   {
     id: 'default',
     label: 'WazzimaGiygg Slate',
+    description: 'Gradiente clássico em ardósia escura e toque esmeralda.',
+    category: 'gradient',
     surfaceClass: 'bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950',
     gridLineClass: 'hover:bg-white/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(135deg, #0f172a 0%, #1e293b 52%, #022c22 100%)',
+  },
+  {
+    id: 'crystal-bloom',
+    label: 'Flor de Vidro',
+    description: 'Fitas translúcidas de safira sobre azul meia-noite.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-sky-300/15 border-white/5',
+    backgroundCss:
+      'radial-gradient(circle at 20% 25%, #1d4ed8 0%, #0f172a 55%, #020617 100%)',
+    imageSrc: wpCrystalBloom,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.28) 0%, rgba(2,6,23,0.14) 52%, rgba(2,6,23,0.40) 100%)',
+  },
+  {
+    id: 'alpine-twilight',
+    label: 'Crepúsculo Alpino',
+    description: 'Picos nevados sob hora azul e horizonte âmbar suave.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-white/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #172554 0%, #334155 58%, #0f172a 100%)',
+    imageSrc: wpAlpineTwilight,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.32) 0%, rgba(2,6,23,0.18) 50%, rgba(2,6,23,0.42) 100%)',
+  },
+  {
+    id: 'aurora-ridge',
+    label: 'Aurora Boreal',
+    description: 'Luzes serenas em verde-sálvia sobre montanhas noturnas.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-emerald-300/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(160deg, #042f2e 0%, #0f172a 55%, #020617 100%)',
+    imageSrc: wpAuroraRidge,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.24) 0%, rgba(2,6,23,0.14) 55%, rgba(2,6,23,0.38) 100%)',
+  },
+  {
+    id: 'desert-dunes',
+    label: 'Dunas do Entardecer',
+    description: 'Curvas esculpidas pelo vento em bronze e grafite.',
+    category: 'photo',
+    surfaceClass: 'bg-stone-950',
+    gridLineClass: 'hover:bg-amber-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(145deg, #292524 0%, #44403c 45%, #0c0a09 100%)',
+    imageSrc: wpDesertDunes,
+    scrimCss:
+      'linear-gradient(180deg, rgba(12,10,9,0.26) 0%, rgba(12,10,9,0.16) 52%, rgba(12,10,9,0.42) 100%)',
+  },
+  {
+    id: 'pine-canopy',
+    label: 'Floresta de Neblina',
+    description: 'Vale de pinheiros envolto em névoa matinal.',
+    category: 'photo',
+    surfaceClass: 'bg-emerald-950',
+    gridLineClass: 'hover:bg-emerald-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #1f2937 0%, #064e3b 60%, #022c22 100%)',
+    imageSrc: wpPineCanopy,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.38) 0%, rgba(2,6,23,0.22) 48%, rgba(2,6,23,0.44) 100%)',
+  },
+  {
+    id: 'coastal-mist',
+    label: 'Horizonte Atlântico',
+    description: 'Mar calmo em tons de ardósia azulada sob crepúsculo.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-900',
+    gridLineClass: 'hover:bg-white/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #334155 0%, #1e293b 52%, #0f172a 100%)',
+    imageSrc: wpCoastalMist,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.32) 0%, rgba(15,23,42,0.20) 50%, rgba(15,23,42,0.40) 100%)',
   },
   {
     id: 'midnight',
     label: 'Azul Noturno Core',
+    description: 'Profundidade azulada estável para longas sessões.',
+    category: 'gradient',
     surfaceClass: 'bg-gradient-to-br from-[#0b1528] via-[#102646] to-[#0a1930]',
     gridLineClass: 'hover:bg-sky-400/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(135deg, #0b1528 0%, #102646 50%, #0a1930 100%)',
   },
   {
     id: 'emerald',
     label: 'Esmeralda Institucional',
+    description: 'Paleta verde-profundo sóbria e equilibrada.',
+    category: 'gradient',
     surfaceClass: 'bg-gradient-to-br from-emerald-950 via-teal-900 to-slate-950',
     gridLineClass: 'hover:bg-emerald-400/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(135deg, #022c22 0%, #134e4a 48%, #020617 100%)',
   },
   {
     id: 'slate',
     label: 'Papel Grafite',
+    description: 'Neutros quentes em carvão e zinco fosco.',
+    category: 'gradient',
     surfaceClass: 'bg-gradient-to-br from-neutral-900 via-zinc-800 to-stone-900',
     gridLineClass: 'hover:bg-white/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(135deg, #171717 0%, #27272a 52%, #1c1917 100%)',
+  },
+  {
+    id: 'sunset',
+    label: 'Horizonte Âmbar',
+    description: 'Atmosfera de fim de tarde em ameixa, ardósia e cobre.',
+    category: 'gradient',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-amber-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 80% 60% at 82% 18%, rgba(217, 119, 6, 0.34), transparent 60%), radial-gradient(ellipse 70% 55% at 15% 85%, rgba(88, 28, 135, 0.30), transparent 65%), linear-gradient(145deg, #0f172a 0%, #1e1b2e 52%, #291d1a 100%)',
+  },
+  {
+    id: 'ocean',
+    label: 'Oceano Profundo',
+    description: 'Camadas oceânicas em ciano petróleo e azul abissal.',
+    category: 'gradient',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-cyan-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 75% 60% at 22% 16%, rgba(14, 165, 233, 0.24), transparent 60%), radial-gradient(ellipse 70% 55% at 80% 82%, rgba(20, 184, 166, 0.22), transparent 60%), linear-gradient(150deg, #041c2c 0%, #0b2e42 50%, #062129 100%)',
+  },
+  {
+    id: 'blueprint',
+    label: 'Malha Técnica',
+    description: 'Grade arquitetônica fina sobre azul de projeto.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0a1f3d]',
+    gridLineClass: 'hover:bg-sky-300/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(rgba(148, 197, 255, 0.11) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 197, 255, 0.11) 1px, transparent 1px), linear-gradient(rgba(148, 197, 255, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 197, 255, 0.05) 1px, transparent 1px), linear-gradient(135deg, #081a33 0%, #0c274d 55%, #07162b 100%)',
+    backgroundSize: '120px 120px, 120px 120px, 24px 24px, 24px 24px, 100% 100%',
+  },
+  {
+    id: 'obsidian-dot',
+    label: 'Obsidiana Pontilhada',
+    description: 'Matriz minimalista de pontos sobre carvão mate.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0e1116]',
+    gridLineClass: 'hover:bg-white/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(rgba(226, 232, 240, 0.18) 1px, transparent 1px), radial-gradient(ellipse 70% 55% at 50% 0%, rgba(51, 65, 85, 0.35), transparent 70%), linear-gradient(180deg, #11161e 0%, #0b0e14 100%)',
+    backgroundSize: '26px 26px, 100% 100%, 100% 100%',
+  },
+  {
+    id: 'topo',
+    label: 'Curvas de Nível',
+    description: 'Linhas topográficas discretas sobre ardósia escura.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0f1722]',
+    gridLineClass: 'hover:bg-emerald-300/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(145deg, #0c1620 0%, #13212c 52%, #0a141d 100%)',
+    patternVariant: 'topo',
+  },
+  {
+    id: 'graphite-wave',
+    label: 'Ondas de Grafite',
+    description: 'Camadas geométricas suaves em tons monocromáticos.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#121316]',
+    gridLineClass: 'hover:bg-white/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(155deg, #1c1e24 0%, #111317 58%, #0a0b0e 100%)',
+    patternVariant: 'graphite-wave',
   },
 ];
 
