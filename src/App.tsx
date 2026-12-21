@@ -2919,13 +2919,30 @@ export default function App() {
     published: boolean;
   }) => {
     if (!user || !isAdmin) return;
+    const stripUndefinedDeep = (value: unknown): unknown => {
+      if (value === undefined) return undefined;
+      if (value === null || typeof value !== 'object') return value;
+      if (Array.isArray(value)) {
+        return value.map((item) => (item === undefined ? null : stripUndefinedDeep(item)));
+      }
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v !== undefined) {
+          out[k] = stripUndefinedDeep(v);
+        }
+      }
+      return out;
+    };
+
+    const sanitizedPayload = stripUndefinedDeep(data.payload) as Record<string, unknown>;
+    const sanitizedSizeBytes = computeJsonBytes(sanitizedPayload);
     const docId = `${makeSafeDocId(data.fileName)}-${Date.now().toString(36)}`;
     const record = {
       fileName: data.fileName,
       folder: data.folder,
       description: data.description,
-      payload: data.payload,
-      sizeBytes: data.sizeBytes,
+      payload: sanitizedPayload,
+      sizeBytes: sanitizedSizeBytes,
       published: data.published,
       uploadedBy: user.uid,
       createdAt: serverTimestamp(),
@@ -2933,7 +2950,7 @@ export default function App() {
     };
     try {
       await setDoc(doc(db, 'json_files', docId), record);
-      bumpTelemetry({ writes: 1, bytesWritten: data.sizeBytes });
+      bumpTelemetry({ writes: 1, bytesWritten: sanitizedSizeBytes });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `json_files/${docId}`);
     }

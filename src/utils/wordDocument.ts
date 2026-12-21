@@ -593,10 +593,11 @@ export function extractDocumentFromEditorElement(
         collectInlineRunsFromNode(liNode, {}, rawRuns);
         items.push(coalesceRuns(rawRuns));
       }
+      const indentLevel = readIndentLevel(el);
       blocks.push({
         id: makeBlockId(),
         type: tag === 'ul' ? 'bullet-list' : 'numbered-list',
-        indentLevel: readIndentLevel(el),
+        ...(indentLevel !== undefined ? { indentLevel } : {}),
         items: items.length > 0 ? items : [[{ text: '' }]],
       });
       continue;
@@ -611,12 +612,13 @@ export function extractDocumentFromEditorElement(
     const rawRuns: WordTextRun[] = [];
     collectInlineRunsFromNode(el, {}, rawRuns);
     const cleanedRuns = coalesceRuns(rawRuns);
+    const indentLevel = readIndentLevel(el);
 
     blocks.push({
       id: makeBlockId(),
       type,
       align: readBlockAlign(el),
-      indentLevel: readIndentLevel(el),
+      ...(indentLevel !== undefined ? { indentLevel } : {}),
       runs: cleanedRuns,
     });
   }
@@ -684,7 +686,7 @@ function sanitizeParsedWordV1(rec: Record<string, unknown>): WazzimaWordDocument
       blocks.push({
         id: typeof b.id === 'string' && b.id ? b.id.slice(0, 64) : makeBlockId(),
         type: validType,
-        indentLevel,
+        ...(indentLevel !== undefined ? { indentLevel } : {}),
         items: items.length > 0 ? items : [[{ text: '' }]],
       });
       continue;
@@ -694,7 +696,7 @@ function sanitizeParsedWordV1(rec: Record<string, unknown>): WazzimaWordDocument
       id: typeof b.id === 'string' && b.id ? b.id.slice(0, 64) : makeBlockId(),
       type: validType,
       align: sanitizeWordAlign(b.align),
-      indentLevel,
+      ...(indentLevel !== undefined ? { indentLevel } : {}),
       runs: sanitizeRunsArray(b.runs),
     });
   }

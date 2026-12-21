@@ -171,6 +171,77 @@ export const WordEditorWindowContent: React.FC<WordEditorWindowContentProps> = (
     };
   }, []);
 
+  const cleanupWordPrintPortal = useCallback(() => {
+    document.body.removeAttribute('data-printing-word');
+    const existing = document.getElementById('wzm-print-portal');
+    if (existing) {
+      existing.remove();
+    }
+  }, []);
+
+  const mountWordPrintPortal = useCallback(() => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+
+    cleanupWordPrintPortal();
+
+    const portal = document.createElement('div');
+    portal.id = 'wzm-print-portal';
+
+    const sheet = document.createElement('div');
+    sheet.className = 'wzm-print-sheet';
+    const meta = docMetaRef.current;
+    sheet.setAttribute(
+      'data-orientation',
+      meta.pageOrientation === 'landscape' ? 'landscape' : 'portrait'
+    );
+    sheet.style.fontFamily = getWordFontCssStack(meta.fontFamily);
+    sheet.style.fontSize = `${meta.fontSizePt}pt`;
+
+    const clonedContent = editorEl.cloneNode(true) as HTMLElement;
+    clonedContent.removeAttribute('contenteditable');
+    clonedContent.removeAttribute('role');
+    clonedContent.removeAttribute('aria-multiline');
+    clonedContent.removeAttribute('aria-label');
+    clonedContent.className = 'leading-relaxed break-words';
+    clonedContent.style.minHeight = '0';
+
+    sheet.appendChild(clonedContent);
+    portal.appendChild(sheet);
+    document.body.appendChild(portal);
+    document.body.setAttribute('data-printing-word', 'true');
+  }, [cleanupWordPrintPortal]);
+
+  useEffect(() => {
+    const onBeforePrint = () => {
+      mountWordPrintPortal();
+    };
+    const onAfterPrint = () => {
+      cleanupWordPrintPortal();
+    };
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+      cleanupWordPrintPortal();
+    };
+  }, [cleanupWordPrintPortal, mountWordPrintPortal]);
+
+  const handlePrintDocument = useCallback(() => {
+    mountWordPrintPortal();
+    const prevTitle = document.title;
+    const cleanTitle = docMetaRef.current.title.trim();
+    if (cleanTitle) {
+      document.title = cleanTitle;
+    }
+    try {
+      window.print();
+    } finally {
+      document.title = prevTitle;
+    }
+  }, [mountWordPrintPortal]);
+
   const rebuildSnapshotFromDom = useCallback(() => {
     const el = editorRef.current;
     if (!el) return initialDoc;
@@ -611,8 +682,8 @@ export const WordEditorWindowContent: React.FC<WordEditorWindowContentProps> = (
 
           <button
             type="button"
-            onClick={() => window.print()}
-            title="Imprimir / Salvar PDF"
+            onClick={handlePrintDocument}
+            title="Imprimir / Salvar PDF apenas da folha do documento"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium bg-white/10 hover:bg-white/20 rounded border border-white/20 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />

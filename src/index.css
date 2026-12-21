@@ -688,4 +688,86 @@
   }
 }
 
+/* =========================================================================
+   Isolated Print Area (Show ONLY the printed document sheet)
+   ========================================================================= */
 
+#wzm-print-portal {
+  display: none;
+}
+
+@page wzm-word-portrait {
+  size: A4 portrait;
+  margin: 14mm;
+}
+
+@page wzm-word-landscape {
+  size: A4 landscape;
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-printing-word="true"] > #root {
+    display: none !important;
+  }
+
+  body[data-printing-word="true"] > #wzm-print-portal {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #wzm-print-portal .wzm-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    line-height: 1.625 !important;
+    overflow: visible !important;
+    word-break: break-word !important;
+  }
+
+  #wzm-print-portal .wzm-print-sheet[data-orientation="portrait"] {
+    page: wzm-word-portrait;
+  }
+
+  #wzm-print-portal .wzm-print-sheet[data-orientation="landscape"] {
+    page: wzm-word-landscape;
+  }
+
+  #wzm-print-portal .wzm-print-sheet h1,
+  #wzm-print-portal .wzm-print-sheet h2,
+  #wzm-print-portal .wzm-print-sheet h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  #wzm-print-portal .wzm-print-sheet blockquote,
+  #wzm-print-portal .wzm-print-sheet li,
+  #wzm-print-portal .wzm-print-sheet hr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
