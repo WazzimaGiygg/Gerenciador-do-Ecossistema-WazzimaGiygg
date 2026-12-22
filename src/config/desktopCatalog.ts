@@ -23,6 +23,12 @@ import wpBambooMist from '../assets/images/wp_bamboo_mist_1797947925737.jpg';
 import wpMoonlitLake from '../assets/images/wp_moonlit_lake_1797947925889.jpg';
 import wpAutumnRidge from '../assets/images/wp_autumn_ridge_1797947927927.jpg';
 import wpObsidianGlass from '../assets/images/wp_obsidian_glass_1797947926174.jpg';
+import wpMistyLighthouse from '../assets/images/wp_misty_lighthouse_1797948046710.jpg';
+import wpLavenderDusk from '../assets/images/wp_lavender_dusk_1797948046453.jpg';
+import wpSnowyCabin from '../assets/images/wp_snowy_cabin_1797948046341.jpg';
+import wpEmeraldWaterfall from '../assets/images/wp_emerald_waterfall_1797948048639.jpg';
+import wpSolarEclipse from '../assets/images/wp_solar_eclipse_1797948047484.jpg';
+import wpSatinSilk from '../assets/images/wp_satin_silk_1797948047685.jpg';
 
 export type DesktopMenuTarget = 'menu_iniciar' | 'wiki_pedia' | 'ferramentas';
 
@@ -53,7 +59,10 @@ export interface DesktopWallpaperOption {
     | 'isometric-grid'
     | 'diagonal-grid'
     | 'radial-sonar'
-    | 'micro-plus';
+    | 'micro-plus'
+    | 'chevron-weave'
+    | 'tri-mesh'
+    | 'circuit-trace';
 }
 
 export const DESKTOP_WALLPAPER_CATEGORIES: Array<{
@@ -312,6 +321,84 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
       'linear-gradient(180deg, rgba(7,9,11,0.18) 0%, rgba(7,9,11,0.08) 55%, rgba(7,9,11,0.30) 100%)',
   },
   {
+    id: 'misty-lighthouse',
+    label: 'Farol na Neblina',
+    description: 'Silhueta solitária de farol em falésia escura sobre mar sereno.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-900',
+    gridLineClass: 'hover:bg-sky-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #334155 0%, #1e293b 58%, #0f172a 100%)',
+    imageSrc: wpMistyLighthouse,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.28) 0%, rgba(15,23,42,0.16) 55%, rgba(15,23,42,0.40) 100%)',
+  },
+  {
+    id: 'lavender-dusk',
+    label: 'Colinas de Lavanda',
+    description: 'Ondulações suaves em violeta crepuscular sob céu índigo.',
+    category: 'photo',
+    surfaceClass: 'bg-[#171728]',
+    gridLineClass: 'hover:bg-purple-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #1e293b 0%, #312e4b 58%, #1a1626 100%)',
+    imageSrc: wpLavenderDusk,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.24) 0%, rgba(15,23,42,0.12) 55%, rgba(15,12,24,0.36) 100%)',
+  },
+  {
+    id: 'snowy-cabin',
+    label: 'Cabana na Neve',
+    description: 'Refúgio iluminado em pinheiral nevado sob hora azul nórdica.',
+    category: 'photo',
+    surfaceClass: 'bg-[#091224]',
+    gridLineClass: 'hover:bg-sky-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #0b1930 0%, #1e293b 58%, #0f172a 100%)',
+    imageSrc: wpSnowyCabin,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.24) 0%, rgba(2,6,23,0.12) 55%, rgba(2,6,23,0.36) 100%)',
+  },
+  {
+    id: 'emerald-waterfall',
+    label: 'Cascata Esmeralda',
+    description: 'Queda d’água em longa exposição entre musgo escuro e neblina.',
+    category: 'photo',
+    surfaceClass: 'bg-[#091813]',
+    gridLineClass: 'hover:bg-emerald-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #132922 0%, #0a1f18 58%, #05110d 100%)',
+    imageSrc: wpEmeraldWaterfall,
+    scrimCss:
+      'linear-gradient(180deg, rgba(4,16,12,0.26) 0%, rgba(4,16,12,0.14) 55%, rgba(4,16,12,0.38) 100%)',
+  },
+  {
+    id: 'solar-eclipse',
+    label: 'Eclipse Solar',
+    description: 'Coroa estelar prateada sutil em espaço profundo minimalista.',
+    category: 'photo',
+    surfaceClass: 'bg-[#06080c]',
+    gridLineClass: 'hover:bg-slate-200/15 border-white/5',
+    backgroundCss:
+      'radial-gradient(circle at 70% 38%, #1e293b 0%, #07090e 42%, #030406 100%)',
+    imageSrc: wpSolarEclipse,
+    scrimCss:
+      'linear-gradient(180deg, rgba(3,4,6,0.16) 0%, rgba(3,4,6,0.08) 55%, rgba(3,4,6,0.28) 100%)',
+  },
+  {
+    id: 'satin-silk',
+    label: 'Seda Meia-Noite',
+    description: 'Dobras foscas em azul-noite e ameixa com luz suave lateral.',
+    category: 'photo',
+    surfaceClass: 'bg-[#12151f]',
+    gridLineClass: 'hover:bg-indigo-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(140deg, #141926 0%, #241e2e 55%, #0d0f16 100%)',
+    imageSrc: wpSatinSilk,
+    scrimCss:
+      'linear-gradient(180deg, rgba(13,15,22,0.16) 0%, rgba(13,15,22,0.08) 55%, rgba(13,15,22,0.28) 100%)',
+  },
+  {
     id: 'midnight',
     label: 'Azul Noturno Core',
     description: 'Profundidade azulada estável para longas sessões.',
@@ -422,6 +509,36 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
       'radial-gradient(ellipse 76% 56% at 78% 18%, rgba(234, 88, 12, 0.22), transparent 62%), radial-gradient(ellipse 70% 56% at 22% 84%, rgba(159, 18, 57, 0.24), transparent 64%), linear-gradient(145deg, #130c0c 0%, #261614 52%, #0f0a0b 100%)',
   },
   {
+    id: 'teal-aurora',
+    label: 'Aurora Turquesa',
+    description: 'Ciano marinho, turquesa profundo e ardósia noturna.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#07191f]',
+    gridLineClass: 'hover:bg-teal-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 78% 58% at 20% 24%, rgba(45, 212, 191, 0.24), transparent 62%), radial-gradient(ellipse 72% 56% at 82% 78%, rgba(14, 116, 144, 0.30), transparent 65%), linear-gradient(145deg, #04151c 0%, #0b2a33 52%, #06131a 100%)',
+  },
+  {
+    id: 'rose-dusk',
+    label: 'Crepúsculo Rosé',
+    description: 'Rosa queimado, ameixa acetinada e azul meia-noite.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#1a111f]',
+    gridLineClass: 'hover:bg-pink-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 76% 56% at 78% 22%, rgba(244, 114, 182, 0.20), transparent 62%), radial-gradient(ellipse 70% 58% at 20% 80%, rgba(55, 48, 163, 0.28), transparent 65%), linear-gradient(150deg, #0f1021 0%, #28172b 54%, #120d1a 100%)',
+  },
+  {
+    id: 'charcoal-gold',
+    label: 'Carvão & Ouro',
+    description: 'Grafite fosco com brilho discreto de ocre dourado e âmbar.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#141310]',
+    gridLineClass: 'hover:bg-yellow-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 70% 52% at 74% 18%, rgba(202, 138, 4, 0.20), transparent 62%), radial-gradient(ellipse 68% 58% at 22% 84%, rgba(63, 63, 70, 0.34), transparent 66%), linear-gradient(145deg, #111110 0%, #1f1d18 54%, #0b0b0a 100%)',
+  },
+  {
     id: 'blueprint',
     label: 'Malha Técnica',
     description: 'Grade arquitetônica fina sobre azul de projeto.',
@@ -530,6 +647,39 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
     backgroundCss:
       'radial-gradient(ellipse 70% 56% at 50% 0%, rgba(52, 211, 153, 0.11), transparent 70%), linear-gradient(180deg, #13161b 0%, #0b0d11 100%)',
     patternVariant: 'micro-plus',
+  },
+  {
+    id: 'chevron-weave',
+    label: 'Ondas Chevron',
+    description: 'Linhas em zigue-zague sutis inspiradas em arquitetura moderna.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0f131b]',
+    gridLineClass: 'hover:bg-slate-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 76% 56% at 25% 18%, rgba(148, 163, 184, 0.14), transparent 68%), linear-gradient(145deg, #0d121a 0%, #17202e 54%, #090d14 100%)',
+    patternVariant: 'chevron-weave',
+  },
+  {
+    id: 'tri-mesh',
+    label: 'Triangulação Suave',
+    description: 'Malha geométrica triangular discreta sobre azul profundo.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0b1320]',
+    gridLineClass: 'hover:bg-sky-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 75% 58% at 78% 20%, rgba(59, 130, 246, 0.15), transparent 68%), linear-gradient(150deg, #09111f 0%, #122038 55%, #070d17 100%)',
+    patternVariant: 'tri-mesh',
+  },
+  {
+    id: 'circuit-trace',
+    label: 'Trilhas de Circuito',
+    description: 'Geometria sutil de placa lógica em verde-esmeralda escuro.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#081513]',
+    gridLineClass: 'hover:bg-emerald-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 74% 56% at 50% 15%, rgba(16, 185, 129, 0.13), transparent 70%), linear-gradient(155deg, #061311 0%, #0d221d 55%, #050d0b 100%)',
+    patternVariant: 'circuit-trace',
   },
 ];
 

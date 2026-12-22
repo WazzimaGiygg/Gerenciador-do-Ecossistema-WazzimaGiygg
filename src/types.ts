@@ -309,6 +309,9 @@ export type DesktopWallpaperId =
   | 'amber-eclipse'
   | 'arctic-violet'
   | 'deep-copper'
+  | 'teal-aurora'
+  | 'rose-dusk'
+  | 'charcoal-gold'
   | 'alpine-twilight'
   | 'coastal-mist'
   | 'pine-canopy'
@@ -327,6 +330,12 @@ export type DesktopWallpaperId =
   | 'moonlit-lake'
   | 'autumn-ridge'
   | 'obsidian-glass'
+  | 'misty-lighthouse'
+  | 'lavender-dusk'
+  | 'snowy-cabin'
+  | 'emerald-waterfall'
+  | 'solar-eclipse'
+  | 'satin-silk'
   | 'blueprint'
   | 'topo'
   | 'obsidian-dot'
@@ -336,7 +345,10 @@ export type DesktopWallpaperId =
   | 'carbon-weave'
   | 'diagonal-grid'
   | 'radial-sonar'
-  | 'micro-plus';
+  | 'micro-plus'
+  | 'chevron-weave'
+  | 'tri-mesh'
+  | 'circuit-trace';
 
 export type DesktopShortcutSource = 'default' | 'custom' | 'dynamic' | 'internal';
 

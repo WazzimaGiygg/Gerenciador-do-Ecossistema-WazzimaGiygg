@@ -223,6 +223,83 @@ export const DesktopWallpaperSurface: React.FC<DesktopWallpaperSurfaceProps> = (
         </svg>
       )}
 
+      {wallpaper.patternVariant === 'chevron-weave' && (
+        <svg className="w-full h-full" aria-hidden="true">
+          <defs>
+            <pattern
+              id={`wp-chev-${patternUid}`}
+              width={isThumbnail ? 28 : 56}
+              height={isThumbnail ? 16 : 32}
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d={
+                  isThumbnail
+                    ? 'M0 12 L14 4 L28 12'
+                    : 'M0 24 L28 8 L56 24'
+                }
+                fill="none"
+                stroke="rgba(203, 213, 225, 0.11)"
+                strokeWidth="1.1"
+              />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#wp-chev-${patternUid})`} />
+        </svg>
+      )}
+
+      {wallpaper.patternVariant === 'tri-mesh' && (
+        <svg className="w-full h-full" aria-hidden="true">
+          <defs>
+            <pattern
+              id={`wp-tri-${patternUid}`}
+              width={isThumbnail ? 28 : 56}
+              height={isThumbnail ? 24 : 48}
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d={
+                  isThumbnail
+                    ? 'M0 24 L14 0 L28 24 Z M0 0 L28 0 M0 24 L28 24'
+                    : 'M0 48 L28 0 L56 48 Z M0 0 L56 0 M0 48 L56 48'
+                }
+                fill="none"
+                stroke="rgba(147, 197, 253, 0.11)"
+                strokeWidth="0.9"
+              />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#wp-tri-${patternUid})`} />
+        </svg>
+      )}
+
+      {wallpaper.patternVariant === 'circuit-trace' && (
+        <svg className="w-full h-full" aria-hidden="true">
+          <defs>
+            <pattern
+              id={`wp-pcb-${patternUid}`}
+              width={isThumbnail ? 48 : 96}
+              height={isThumbnail ? 48 : 96}
+              patternUnits="userSpaceOnUse"
+            >
+              <g
+                fill="none"
+                stroke="rgba(52, 211, 153, 0.14)"
+                strokeWidth={isThumbnail ? '0.9' : '1.2'}
+              >
+                <path d={isThumbnail ? 'M0 12 H16 L24 20 H48' : 'M0 24 H32 L48 40 H96'} />
+                <path d={isThumbnail ? 'M12 0 V8 L20 16 V32 L28 40 V48' : 'M24 0 V16 L40 32 V64 L56 80 V96'} />
+                <path d={isThumbnail ? 'M36 0 V12 L30 18 H24' : 'M72 0 V24 L60 36 H48'} />
+                <circle cx={isThumbnail ? 16 : 32} cy={isThumbnail ? 12 : 24} r={isThumbnail ? 1.6 : 2.5} fill="rgba(52, 211, 153, 0.22)" />
+                <circle cx={isThumbnail ? 20 : 40} cy={isThumbnail ? 32 : 64} r={isThumbnail ? 1.6 : 2.5} fill="rgba(52, 211, 153, 0.22)" />
+                <circle cx={isThumbnail ? 30 : 60} cy={isThumbnail ? 18 : 36} r={isThumbnail ? 1.6 : 2.5} fill="rgba(52, 211, 153, 0.22)" />
+              </g>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#wp-pcb-${patternUid})`} />
+        </svg>
+      )}
+
       {showImage && wallpaper.scrimCss && (
         <div
           className="absolute inset-0"
