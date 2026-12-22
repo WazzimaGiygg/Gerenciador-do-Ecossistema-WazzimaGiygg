@@ -975,7 +975,7 @@
         "wallpaperId": {
           "type": "string",
           "description": "Selected desktop wallpaper theme.",
-          "enum": ["default", "midnight", "slate", "emerald", "sunset", "ocean", "alpine-twilight", "coastal-mist", "pine-canopy", "desert-dunes", "crystal-bloom", "aurora-ridge", "blueprint", "topo", "obsidian-dot", "graphite-wave"]
+          "enum": ["default", "midnight", "slate", "emerald", "sunset", "ocean", "crimson-velvet", "indigo-horizon", "forest-moss", "amber-eclipse", "arctic-violet", "deep-copper", "alpine-twilight", "coastal-mist", "pine-canopy", "desert-dunes", "crystal-bloom", "aurora-ridge", "sakura-dusk", "volcanic-ember", "nordic-fjord", "cyber-nebula", "golden-savanna", "ice-glacier", "canyon-stars", "rainy-tokyo", "bamboo-mist", "moonlit-lake", "autumn-ridge", "obsidian-glass", "blueprint", "topo", "obsidian-dot", "graphite-wave", "hex-mesh", "isometric-grid", "carbon-weave", "diagonal-grid", "radial-sonar", "micro-plus"]
         },
         "themeId": {
           "type": "string",

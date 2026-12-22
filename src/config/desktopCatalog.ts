@@ -11,6 +11,18 @@ import wpCoastalMist from '../assets/images/wp_coastal_mist_1797881288996.jpg';
 import wpCrystalBloom from '../assets/images/wp_crystal_bloom_1797881289602.jpg';
 import wpDesertDunes from '../assets/images/wp_desert_dunes_1797881289260.jpg';
 import wpPineCanopy from '../assets/images/wp_pine_canopy_1797881289675.jpg';
+import wpSakuraDusk from '../assets/images/wp_sakura_dusk_1797947790912.jpg';
+import wpVolcanicEmber from '../assets/images/wp_volcanic_ember_1797947793040.jpg';
+import wpNordicFjord from '../assets/images/wp_nordic_fjord_1797947793338.jpg';
+import wpCyberNebula from '../assets/images/wp_cyber_nebula_1797947792447.jpg';
+import wpGoldenSavanna from '../assets/images/wp_golden_savanna_1797947792817.jpg';
+import wpIceGlacier from '../assets/images/wp_ice_glacier_1797947793153.jpg';
+import wpCanyonStars from '../assets/images/wp_canyon_stars_1797947924457.jpg';
+import wpRainyTokyo from '../assets/images/wp_rainy_tokyo_1797947927189.jpg';
+import wpBambooMist from '../assets/images/wp_bamboo_mist_1797947925737.jpg';
+import wpMoonlitLake from '../assets/images/wp_moonlit_lake_1797947925889.jpg';
+import wpAutumnRidge from '../assets/images/wp_autumn_ridge_1797947927927.jpg';
+import wpObsidianGlass from '../assets/images/wp_obsidian_glass_1797947926174.jpg';
 
 export type DesktopMenuTarget = 'menu_iniciar' | 'wiki_pedia' | 'ferramentas';
 
@@ -34,7 +46,14 @@ export interface DesktopWallpaperOption {
   backgroundSize?: string;
   imageSrc?: string;
   scrimCss?: string;
-  patternVariant?: 'topo' | 'graphite-wave';
+  patternVariant?:
+    | 'topo'
+    | 'graphite-wave'
+    | 'hex-mesh'
+    | 'isometric-grid'
+    | 'diagonal-grid'
+    | 'radial-sonar'
+    | 'micro-plus';
 }
 
 export const DESKTOP_WALLPAPER_CATEGORIES: Array<{
@@ -137,6 +156,162 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
       'linear-gradient(180deg, rgba(15,23,42,0.32) 0%, rgba(15,23,42,0.20) 50%, rgba(15,23,42,0.40) 100%)',
   },
   {
+    id: 'sakura-dusk',
+    label: 'Crepúsculo Sakura',
+    description: 'Monte Fuji refletido no lago índigo sob céu rosado e cerejeira.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-rose-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #0f172a 0%, #312e4b 55%, #1e1b2e 100%)',
+    imageSrc: wpSakuraDusk,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.28) 0%, rgba(15,23,42,0.14) 55%, rgba(15,23,42,0.36) 100%)',
+  },
+  {
+    id: 'volcanic-ember',
+    label: 'Brasa Vulcânica',
+    description: 'Falésias de basalto escuro com brilho suave de cobre no horizonte.',
+    category: 'photo',
+    surfaceClass: 'bg-stone-950',
+    gridLineClass: 'hover:bg-orange-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #18181b 0%, #27272a 58%, #0c0a09 100%)',
+    imageSrc: wpVolcanicEmber,
+    scrimCss:
+      'linear-gradient(180deg, rgba(9,9,11,0.30) 0%, rgba(9,9,11,0.16) 52%, rgba(9,9,11,0.42) 100%)',
+  },
+  {
+    id: 'nordic-fjord',
+    label: 'Fiorde Nórdico',
+    description: 'Águas glaciais em petróleo profundo entre picos enevoados.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-cyan-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #334155 0%, #164e63 58%, #0f172a 100%)',
+    imageSrc: wpNordicFjord,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.30) 0%, rgba(15,23,42,0.18) 52%, rgba(15,23,42,0.40) 100%)',
+  },
+  {
+    id: 'cyber-nebula',
+    label: 'Nebulosa Cósmica',
+    description: 'Poeira estelar discreta em índigo profundo e violeta ardósia.',
+    category: 'photo',
+    surfaceClass: 'bg-[#05070e]',
+    gridLineClass: 'hover:bg-indigo-300/15 border-white/5',
+    backgroundCss:
+      'radial-gradient(circle at 75% 70%, #1e1b4b 0%, #090d1a 55%, #020308 100%)',
+    imageSrc: wpCyberNebula,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.18) 0%, rgba(2,6,23,0.08) 55%, rgba(2,6,23,0.30) 100%)',
+  },
+  {
+    id: 'golden-savanna',
+    label: 'Savana ao Anoitecer',
+    description: 'Silhueta de acácia sob céu noturno com transição âmbar suave.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-amber-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #0f172a 0%, #334155 58%, #451a03 100%)',
+    imageSrc: wpGoldenSavanna,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.24) 0%, rgba(2,6,23,0.14) 55%, rgba(12,10,9,0.38) 100%)',
+  },
+  {
+    id: 'ice-glacier',
+    label: 'Geleira Ártica',
+    description: 'Cristas de gelo translúcido em safira sob crepúsculo polar.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-sky-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #1e3a5f 0%, #1e293b 55%, #020617 100%)',
+    imageSrc: wpIceGlacier,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.28) 0%, rgba(2,6,23,0.16) 52%, rgba(2,6,23,0.40) 100%)',
+  },
+  {
+    id: 'canyon-stars',
+    label: 'Cânion Estelar',
+    description: 'Silhueta de cânion desértico sob céu noturno e Via Láctea sutil.',
+    category: 'photo',
+    surfaceClass: 'bg-[#090d1a]',
+    gridLineClass: 'hover:bg-indigo-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #0b1124 0%, #1f1b2e 58%, #1c1311 100%)',
+    imageSrc: wpCanyonStars,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.22) 0%, rgba(2,6,23,0.10) 55%, rgba(12,10,9,0.34) 100%)',
+  },
+  {
+    id: 'rainy-tokyo',
+    label: 'Chuva na Metrópole',
+    description: 'Janela chuvosa com luzes urbanas desfocadas em ardósia e âmbar.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-cyan-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #1e293b 0%, #0f172a 60%, #020617 100%)',
+    imageSrc: wpRainyTokyo,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.28) 0%, rgba(2,6,23,0.16) 55%, rgba(2,6,23,0.40) 100%)',
+  },
+  {
+    id: 'bamboo-mist',
+    label: 'Bosque de Bambu',
+    description: 'Bambuzal esmeralda imerso em neblina calma de amanhecer.',
+    category: 'photo',
+    surfaceClass: 'bg-[#0b1f1a]',
+    gridLineClass: 'hover:bg-emerald-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #1f332c 0%, #0d261e 60%, #051410 100%)',
+    imageSrc: wpBambooMist,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,18,14,0.32) 0%, rgba(2,18,14,0.18) 55%, rgba(2,18,14,0.38) 100%)',
+  },
+  {
+    id: 'moonlit-lake',
+    label: 'Lago ao Luar',
+    description: 'Lago alpino espelhado refletindo lua crescente e pinheiros noturnos.',
+    category: 'photo',
+    surfaceClass: 'bg-[#080f1e]',
+    gridLineClass: 'hover:bg-slate-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #0b1528 0%, #1e293b 58%, #020617 100%)',
+    imageSrc: wpMoonlitLake,
+    scrimCss:
+      'linear-gradient(180deg, rgba(2,6,23,0.24) 0%, rgba(2,6,23,0.12) 55%, rgba(2,6,23,0.36) 100%)',
+  },
+  {
+    id: 'autumn-ridge',
+    label: 'Serra de Outono',
+    description: 'Cordilheiras em névoa com folhagem borgonha e cobre suave.',
+    category: 'photo',
+    surfaceClass: 'bg-slate-950',
+    gridLineClass: 'hover:bg-amber-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(180deg, #273449 0%, #3b2626 60%, #141115 100%)',
+    imageSrc: wpAutumnRidge,
+    scrimCss:
+      'linear-gradient(180deg, rgba(15,23,42,0.24) 0%, rgba(15,23,42,0.14) 55%, rgba(12,10,9,0.38) 100%)',
+  },
+  {
+    id: 'obsidian-glass',
+    label: 'Vidro Obsidiana',
+    description: 'Ondas translúcidas 3D escuras com reflexo sutil em esmeralda e prata.',
+    category: 'photo',
+    surfaceClass: 'bg-[#0b0e11]',
+    gridLineClass: 'hover:bg-teal-200/15 border-white/5',
+    backgroundCss:
+      'linear-gradient(145deg, #111618 0%, #0b1414 55%, #07090b 100%)',
+    imageSrc: wpObsidianGlass,
+    scrimCss:
+      'linear-gradient(180deg, rgba(7,9,11,0.18) 0%, rgba(7,9,11,0.08) 55%, rgba(7,9,11,0.30) 100%)',
+  },
+  {
     id: 'midnight',
     label: 'Azul Noturno Core',
     description: 'Profundidade azulada estável para longas sessões.',
@@ -187,6 +362,66 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
       'radial-gradient(ellipse 75% 60% at 22% 16%, rgba(14, 165, 233, 0.24), transparent 60%), radial-gradient(ellipse 70% 55% at 80% 82%, rgba(20, 184, 166, 0.22), transparent 60%), linear-gradient(150deg, #041c2c 0%, #0b2e42 50%, #062129 100%)',
   },
   {
+    id: 'crimson-velvet',
+    label: 'Veludo Carmim',
+    description: 'Borgonha profundo, ameixa escura e luz quente sutil.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#1a0a12]',
+    gridLineClass: 'hover:bg-rose-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 75% 58% at 20% 22%, rgba(190, 24, 93, 0.26), transparent 62%), radial-gradient(ellipse 68% 55% at 82% 84%, rgba(127, 29, 29, 0.34), transparent 64%), linear-gradient(140deg, #160912 0%, #27101b 52%, #11090f 100%)',
+  },
+  {
+    id: 'indigo-horizon',
+    label: 'Horizonte Índigo',
+    description: 'Degradê atmosférico em índigo real, violeta e prata fria.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#0e1026]',
+    gridLineClass: 'hover:bg-indigo-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 80% 56% at 78% 20%, rgba(99, 102, 241, 0.28), transparent 62%), radial-gradient(ellipse 70% 55% at 18% 82%, rgba(56, 189, 248, 0.16), transparent 65%), linear-gradient(145deg, #0b0e20 0%, #1a1b3d 52%, #0d1326 100%)',
+  },
+  {
+    id: 'forest-moss',
+    label: 'Musgo Boreal',
+    description: 'Verde-oliva profundo, pinho e sombra serena de floresta.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#0d1813]',
+    gridLineClass: 'hover:bg-lime-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 78% 58% at 28% 18%, rgba(101, 163, 13, 0.18), transparent 62%), radial-gradient(ellipse 70% 55% at 76% 80%, rgba(16, 185, 129, 0.16), transparent 64%), linear-gradient(150deg, #09140f 0%, #18291f 52%, #0a120d 100%)',
+  },
+  {
+    id: 'amber-eclipse',
+    label: 'Eclipse Âmbar',
+    description: 'Bronze quente e café escuro fundidos em obsidiana fosca.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#17110d]',
+    gridLineClass: 'hover:bg-amber-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 72% 54% at 72% 24%, rgba(245, 158, 11, 0.24), transparent 62%), radial-gradient(ellipse 68% 58% at 18% 82%, rgba(120, 53, 15, 0.34), transparent 66%), linear-gradient(145deg, #0e0c0b 0%, #231812 52%, #110d0b 100%)',
+  },
+  {
+    id: 'arctic-violet',
+    label: 'Violeta Ártico',
+    description: 'Lavanda fria, ardósia azulada e ameixa suave para foco calmo.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#121020]',
+    gridLineClass: 'hover:bg-purple-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 76% 56% at 24% 20%, rgba(167, 139, 250, 0.22), transparent 64%), radial-gradient(ellipse 70% 54% at 80% 78%, rgba(56, 189, 248, 0.14), transparent 64%), linear-gradient(150deg, #0e0f1f 0%, #1d1936 52%, #0c1020 100%)',
+  },
+  {
+    id: 'deep-copper',
+    label: 'Cobre Profundo',
+    description: 'Terracota escura, carvão defumado e reflexo cobre-rosado.',
+    category: 'gradient',
+    surfaceClass: 'bg-[#191112]',
+    gridLineClass: 'hover:bg-orange-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 76% 56% at 78% 18%, rgba(234, 88, 12, 0.22), transparent 62%), radial-gradient(ellipse 70% 56% at 22% 84%, rgba(159, 18, 57, 0.24), transparent 64%), linear-gradient(145deg, #130c0c 0%, #261614 52%, #0f0a0b 100%)',
+  },
+  {
     id: 'blueprint',
     label: 'Malha Técnica',
     description: 'Grade arquitetônica fina sobre azul de projeto.',
@@ -229,6 +464,72 @@ export const DESKTOP_WALLPAPERS: DesktopWallpaperOption[] = [
     backgroundCss:
       'linear-gradient(155deg, #1c1e24 0%, #111317 58%, #0a0b0e 100%)',
     patternVariant: 'graphite-wave',
+  },
+  {
+    id: 'hex-mesh',
+    label: 'Malha Hexagonal',
+    description: 'Colmeia vetorial sutil em petróleo escuro e aço escovado.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0b161b]',
+    gridLineClass: 'hover:bg-teal-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 75% 58% at 50% 15%, rgba(20, 184, 166, 0.14), transparent 70%), linear-gradient(150deg, #0a171c 0%, #0f2027 55%, #070f13 100%)',
+    patternVariant: 'hex-mesh',
+  },
+  {
+    id: 'isometric-grid',
+    label: 'Grade Isométrica',
+    description: 'Malha tridimensional de losangos em azul-índigo discreto.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0c1120]',
+    gridLineClass: 'hover:bg-indigo-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 78% 60% at 75% 18%, rgba(99, 102, 241, 0.16), transparent 68%), linear-gradient(145deg, #0b1020 0%, #141c33 55%, #080c17 100%)',
+    patternVariant: 'isometric-grid',
+  },
+  {
+    id: 'carbon-weave',
+    label: 'Trama de Carbono',
+    description: 'Textura diagonal fosca inspirada em fibra de carbono.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#111317]',
+    gridLineClass: 'hover:bg-white/10 border-white/5',
+    backgroundCss:
+      'linear-gradient(27deg, rgba(255,255,255,0.03) 5px, transparent 5px) 0 5px, linear-gradient(207deg, rgba(255,255,255,0.03) 5px, transparent 5px) 10px 0, linear-gradient(27deg, rgba(0,0,0,0.28) 5px, transparent 5px) 0 10px, linear-gradient(207deg, rgba(0,0,0,0.28) 5px, transparent 5px) 10px 5px, linear-gradient(135deg, #1b1e24 0%, #111318 58%, #0a0c10 100%)',
+    backgroundSize: '20px 20px, 20px 20px, 20px 20px, 20px 20px, 100% 100%',
+  },
+  {
+    id: 'diagonal-grid',
+    label: 'Malha Diagonal',
+    description: 'Trama geométrica cruzada em 45° sobre grafite azulado.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#0c121b]',
+    gridLineClass: 'hover:bg-sky-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 72% 54% at 25% 20%, rgba(56, 189, 248, 0.14), transparent 68%), linear-gradient(145deg, #0b121c 0%, #141e2e 55%, #090e17 100%)',
+    patternVariant: 'diagonal-grid',
+  },
+  {
+    id: 'radial-sonar',
+    label: 'Anéis de Radar',
+    description: 'Arcos concêntricos minimalistas em ciano escuro e ardósia.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#07131a]',
+    gridLineClass: 'hover:bg-cyan-300/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(circle at 82% 18%, rgba(34, 211, 238, 0.14), transparent 58%), linear-gradient(155deg, #06131a 0%, #0d212b 58%, #050d12 100%)',
+    patternVariant: 'radial-sonar',
+  },
+  {
+    id: 'micro-plus',
+    label: 'Matriz em Cruz',
+    description: 'Grade técnica de pequenos sinais de precisão sobre carvão.',
+    category: 'pattern',
+    surfaceClass: 'bg-[#101216]',
+    gridLineClass: 'hover:bg-emerald-200/10 border-white/5',
+    backgroundCss:
+      'radial-gradient(ellipse 70% 56% at 50% 0%, rgba(52, 211, 153, 0.11), transparent 70%), linear-gradient(180deg, #13161b 0%, #0b0d11 100%)',
+    patternVariant: 'micro-plus',
   },
 ];
 

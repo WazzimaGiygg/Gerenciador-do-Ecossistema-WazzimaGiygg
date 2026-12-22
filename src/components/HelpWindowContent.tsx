@@ -68,7 +68,7 @@ Plataforma unificada de acompanhamento operacional, governança administrativa e
 - Planilha em Tempo Real & Relatório Diário com exportação PDF
 - Editor de Texto (Word) com impressão isolada (#wzm-print-portal) e salvamento em json_files/documentos-word
 - Editor de Imagens (MS Paint) com exportação JSON, PNG, JPG e GIF e salvamento em json_files/modelos-paint
-- 14 Temas visuais com animação de boot & 16 Papéis de Parede (6 cenários, 6 gradientes e 4 padrões geométricos)
+- 14 Temas visuais com animação de boot & 40 Papéis de Parede (18 cenários, 12 gradientes e 10 padrões geométricos)
 - Ecossistema WazzimaGiygg compartilhável por UID (?eco=<uid>)
 - Monitor de Commits GitHub & Gestão das 3 Wikis
 - Explorador de Arquivos Unificado:

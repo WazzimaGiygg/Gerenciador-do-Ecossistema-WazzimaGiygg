@@ -10,7 +10,7 @@ A **Central de Updates · WazzimaGiygg** combina um painel de atualizações em 
 
 - **Isolamento por Login Obrigatório**: Nenhum dado operacional é carregado ou exibido sem sessão autenticada com e-mail verificado.
 - **Administração com Menor Privilégio & 2FA (TOTP)**: Administradores convidados passam por verificação em duas etapas (RFC 6238 TOTP com comparação em tempo constante). O **1º Administrador** detém exclusividade sobre convites/remoção de admins, listagem da equipe, redefinição de 2FA, criação/alteração de categorias padrão, gerenciamento de extensões/projetos, exclusão de logs de uso e reset administrativo.
-- **Ambiente Desktop Multijanelas**: Janelas flutuantes arrastáveis, redimensionáveis, minimizáveis e maximizáveis com transições suaves, grade 16×16 personalizável, **14 temas visuais** com animações de introdução e **16 papéis de parede** configuráveis.
+- **Ambiente Desktop Multijanelas**: Janelas flutuantes arrastáveis, redimensionáveis, minimizáveis e maximizáveis com transições suaves, grade 16×16 personalizável, **14 temas visuais** com animações de introdução e **40 papéis de parede** configuráveis.
 
 ---
 
@@ -53,10 +53,10 @@ O tema global (definido pelo administrador principal na extensão `site-themes`)
 
 Cada tema reproduz uma animação de introdução dedicada ao abrir o portal ou ao clicar em **Reproduzir introdução**.
 
-O seletor de **Papel de Parede** (`DesktopWallpaperSurface.tsx`, acessível pela galeria de personalização ou pelo botão direito na Área de Trabalho) disponibiliza **16 opções** filtráveis por categoria e compatíveis com todos os temas:
-- **6 cenários/artes em alta resolução** (JPG)
-- **6 gradientes modernos**
-- **4 padrões geométricos**
+O seletor de **Papel de Parede** (`DesktopWallpaperSurface.tsx`, acessível pela galeria de personalização ou pelo botão direito na Área de Trabalho) disponibiliza **40 opções** filtráveis por categoria e compatíveis com todos os temas:
+- **18 cenários/artes em alta resolução** (JPG)
+- **12 gradientes modernos**
+- **10 padrões geométricos**
 
 ---
 

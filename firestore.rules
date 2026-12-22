@@ -468,7 +468,7 @@ service cloud.firestore {
           isValidDesktopShortcut(data.shortcuts[0]) &&
           isValidDesktopShortcut(data.shortcuts[data.shortcuts.size() - 1])
         )) &&
-        data.wallpaperId in ['default', 'midnight', 'slate', 'emerald', 'sunset', 'ocean', 'alpine-twilight', 'coastal-mist', 'pine-canopy', 'desert-dunes', 'crystal-bloom', 'aurora-ridge', 'blueprint', 'topo', 'obsidian-dot', 'graphite-wave'] &&
+        data.wallpaperId in ['default', 'midnight', 'slate', 'emerald', 'sunset', 'ocean', 'crimson-velvet', 'indigo-horizon', 'forest-moss', 'amber-eclipse', 'arctic-violet', 'deep-copper', 'alpine-twilight', 'coastal-mist', 'pine-canopy', 'desert-dunes', 'crystal-bloom', 'aurora-ridge', 'sakura-dusk', 'volcanic-ember', 'nordic-fjord', 'cyber-nebula', 'golden-savanna', 'ice-glacier', 'canyon-stars', 'rainy-tokyo', 'bamboo-mist', 'moonlit-lake', 'autumn-ridge', 'obsidian-glass', 'blueprint', 'topo', 'obsidian-dot', 'graphite-wave', 'hex-mesh', 'isometric-grid', 'carbon-weave', 'diagonal-grid', 'radial-sonar', 'micro-plus'] &&
         (!('themeId' in data) || data.themeId in ['auto', 'default', 'win1', 'win31', 'win95', 'win98', 'winme', 'winxp', 'win7', 'win10', 'win11', 'wikidiota', 'stardew', 'tf2', 'genshin']) &&
         data.updatedAt is timestamp;
     }
