@@ -8,6 +8,7 @@ import {
   BookOpen,
   Braces,
   Check,
+  ClipboardPaste,
   Copy,
   Cpu,
   Database,
@@ -35,9 +36,12 @@ import {
   MessageSquare,
   Minimize2,
   Minus,
+  Move,
   Network,
   Newspaper,
   Palette,
+  PanelLeft,
+  PanelRight,
   Play,
   Plus,
   Printer,
@@ -295,16 +299,37 @@ interface FloatingWindowItem {
   minimized: boolean;
   maximized: boolean;
   zIndex: number;
+  reloadNonce?: number;
+  openedAt?: number;
 }
 
 type OpenMenuType = 'start' | 'wiki' | 'tools' | 'notifications' | 'user' | null;
 
+interface MenuItemContextPayload {
+  id: string;
+  label: string;
+  iconKey: string;
+  url?: string;
+  description?: string;
+  source?: DesktopShortcutItem['source'];
+  onOpen: () => void;
+  extraAction?: {
+    label: string;
+    onClick: () => void;
+  };
+}
+
 interface ContextMenuState {
   x: number;
   y: number;
-  scope: 'desktop' | 'taskbar';
+  scope: 'desktop' | 'taskbar' | 'window-header' | 'window-body' | 'menu-item';
   targetCell: { x: number; y: number } | null;
   targetShortcut: DesktopShortcutItem | null;
+  targetWindowId: string | null;
+  targetMenuItem?: MenuItemContextPayload | null;
+  selectedText?: string;
+  isEditableTarget?: boolean;
+  editableEl?: HTMLInputElement | HTMLTextAreaElement | HTMLElement | null;
 }
 
 function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactNode {
@@ -929,6 +954,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           minimized: false,
           maximized: Boolean(forceMaximized || isNarrowViewport),
           zIndex: nextZ,
+          openedAt: Date.now(),
         };
 
         return [...prev, nextWin];
@@ -981,6 +1007,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         minimized: false,
         maximized: isNarrowViewport,
         zIndex: nextZ,
+        openedAt: Date.now(),
       };
 
       return [...prev, nextWin];
@@ -1057,6 +1084,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         minimized: false,
         maximized: isNarrowViewport,
         zIndex: zCounterRef.current,
+        openedAt: Date.now(),
       };
 
       scheduleEnterAnimation(winId);
@@ -1219,6 +1247,119 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
     setActiveWindowId(windowId);
   };
 
+  const handleRestoreWindowBounds = (windowId: string) => {
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    scheduleBoundsTransition(windowId);
+    setWindows((prev) =>
+      prev.map((w) =>
+        w.id === windowId
+          ? { ...w, maximized: false, minimized: false, zIndex: nextZ }
+          : w
+      )
+    );
+    setActiveWindowId(windowId);
+  };
+
+  const handleCenterWindow = (windowId: string) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const areaW = rect ? rect.width : 1024;
+    const areaH = rect ? Math.max(300, rect.height - 48) : 640;
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    scheduleBoundsTransition(windowId);
+    setWindows((prev) =>
+      prev.map((w) => {
+        if (w.id !== windowId) return w;
+        const safeW = Math.min(Math.max(320, w.width), Math.max(320, areaW - 32));
+        const safeH = Math.min(Math.max(260, w.height), Math.max(260, areaH - 32));
+        return {
+          ...w,
+          width: Math.round(safeW),
+          height: Math.round(safeH),
+          x: Math.max(8, Math.round((areaW - safeW) / 2)),
+          y: Math.max(8, Math.round((areaH - safeH) / 2)),
+          maximized: false,
+          minimized: false,
+          zIndex: nextZ,
+        };
+      })
+    );
+    setActiveWindowId(windowId);
+  };
+
+  const handleDefaultSizeWindow = (windowId: string) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const areaW = rect ? rect.width : 1024;
+    const areaH = rect ? Math.max(300, rect.height - 48) : 640;
+    const targetW = Math.round(Math.min(860, Math.max(340, areaW - 64)));
+    const targetH = Math.round(Math.min(580, Math.max(280, areaH - 64)));
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    scheduleBoundsTransition(windowId);
+    setWindows((prev) =>
+      prev.map((w) =>
+        w.id === windowId
+          ? {
+              ...w,
+              width: targetW,
+              height: targetH,
+              x: Math.max(8, Math.round((areaW - targetW) / 2)),
+              y: Math.max(8, Math.round((areaH - targetH) / 2)),
+              maximized: false,
+              minimized: false,
+              zIndex: nextZ,
+            }
+          : w
+      )
+    );
+    setActiveWindowId(windowId);
+  };
+
+  const handleSnapWindow = (windowId: string, side: 'left' | 'right') => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const areaW = rect ? rect.width : 1024;
+    const areaH = rect ? Math.max(300, rect.height - 48) : 640;
+    const halfW = Math.max(300, Math.floor(areaW / 2));
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    scheduleBoundsTransition(windowId);
+    setWindows((prev) =>
+      prev.map((w) =>
+        w.id === windowId
+          ? {
+              ...w,
+              x: side === 'left' ? 0 : Math.max(0, areaW - halfW),
+              y: 0,
+              width: halfW,
+              height: areaH,
+              maximized: false,
+              minimized: false,
+              zIndex: nextZ,
+            }
+          : w
+      )
+    );
+    setActiveWindowId(windowId);
+  };
+
+  const handleReloadWindow = (windowId: string) => {
+    const target = windowsRef.current.find((w) => w.id === windowId);
+    if (!target) return;
+    if (target.mode === 'iframe') {
+      setWindows((prev) =>
+        prev.map((w) =>
+          w.id === windowId ? { ...w, reloadNonce: (w.reloadNonce || 0) + 1 } : w
+        )
+      );
+      showToast(`Janela "${target.title}" recarregada.`);
+      return;
+    }
+    void onForceSave()
+      .then(() => showToast(`Janela "${target.title}" sincronizada.`))
+      .catch(() => showToast(`Janela "${target.title}" atualizada localmente.`));
+  };
+
   const handleTaskbarWindowClick = (win: FloatingWindowItem) => {
     if (win.minimized || minimizingWindowIds[win.id]) {
       bringWindowToFront(win.id);
@@ -1368,6 +1509,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       scope: 'desktop',
       targetCell: cellCoords,
       targetShortcut: shortcut,
+      targetWindowId: null,
     });
   };
 
@@ -1386,7 +1528,179 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
       scope: 'taskbar',
       targetCell: null,
       targetShortcut: null,
+      targetWindowId: null,
     });
+  };
+
+  const handleWindowHeaderContextMenu = (
+    e: React.MouseEvent,
+    win: FloatingWindowItem,
+    fromIconButton = false,
+    fromTaskbarButton = false
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOpenMenu(null);
+    if (!fromTaskbarButton) {
+      bringWindowToFront(win.id);
+    }
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const menuW = 256;
+    const menuH = win.mode === 'iframe' ? 375 : 340;
+    const anchorX = fromIconButton
+      ? e.currentTarget.getBoundingClientRect().left
+      : e.clientX;
+    const anchorY = fromIconButton
+      ? e.currentTarget.getBoundingClientRect().bottom + 2
+      : fromTaskbarButton
+      ? e.currentTarget.getBoundingClientRect().top - menuH - 6
+      : e.clientY;
+    const relX = rect
+      ? Math.min(anchorX - rect.left, rect.width - menuW - 8)
+      : anchorX;
+    const relY = rect
+      ? Math.min(anchorY - rect.top, rect.height - 48 - menuH - 8)
+      : anchorY;
+
+    setContextMenu({
+      x: Math.max(8, relX),
+      y: Math.max(8, relY),
+      scope: 'window-header',
+      targetCell: null,
+      targetShortcut: null,
+      targetWindowId: win.id,
+      targetMenuItem: null,
+    });
+  };
+
+  const handleMenuItemContextMenu = (
+    e: React.MouseEvent,
+    payload: MenuItemContextPayload
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const menuW = 256;
+    const menuH = payload.url ? (payload.url.startsWith('internal://') ? 225 : 265) : 130;
+    const relX = rect
+      ? Math.min(e.clientX - rect.left, rect.width - menuW - 8)
+      : e.clientX;
+    const relY = rect
+      ? Math.min(e.clientY - rect.top, rect.height - 48 - menuH - 8)
+      : e.clientY;
+
+    setContextMenu({
+      x: Math.max(8, relX),
+      y: Math.max(8, relY),
+      scope: 'menu-item',
+      targetCell: null,
+      targetShortcut: null,
+      targetWindowId: null,
+      targetMenuItem: payload,
+    });
+  };
+
+  const handleWindowBodyContextMenu = (
+    e: React.MouseEvent,
+    win: FloatingWindowItem
+  ) => {
+    // Preserve custom context menus handled by embedded OS apps (e.g., Campo Minado, Explorador, Paint)
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpenMenu(null);
+    bringWindowToFront(win.id);
+
+    const rawTarget = e.target as HTMLElement | null;
+    const inputTarget = rawTarget?.closest('input, textarea') as
+      | HTMLInputElement
+      | HTMLTextAreaElement
+      | null;
+    const contentEditableTarget = rawTarget?.closest(
+      '[contenteditable="true"], [contenteditable=""]'
+    ) as HTMLElement | null;
+    const isEditableTarget = Boolean(
+      (inputTarget && !inputTarget.readOnly && !inputTarget.disabled) ||
+        contentEditableTarget
+    );
+
+    let selectedText = '';
+    if (
+      inputTarget &&
+      typeof inputTarget.selectionStart === 'number' &&
+      typeof inputTarget.selectionEnd === 'number' &&
+      inputTarget.selectionEnd > inputTarget.selectionStart
+    ) {
+      selectedText = inputTarget.value.slice(
+        inputTarget.selectionStart,
+        inputTarget.selectionEnd
+      );
+    } else if (typeof window !== 'undefined') {
+      selectedText = window.getSelection()?.toString() || '';
+    }
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const menuW = 264;
+    const menuH = 330;
+    const relX = rect
+      ? Math.min(e.clientX - rect.left, rect.width - menuW - 8)
+      : e.clientX;
+    const relY = rect
+      ? Math.min(e.clientY - rect.top, rect.height - 48 - menuH - 8)
+      : e.clientY;
+
+    setContextMenu({
+      x: Math.max(8, relX),
+      y: Math.max(8, relY),
+      scope: 'window-body',
+      targetCell: null,
+      targetShortcut: null,
+      targetWindowId: win.id,
+      selectedText,
+      isEditableTarget,
+      editableEl: inputTarget || contentEditableTarget || null,
+    });
+  };
+
+  const handlePasteIntoElement = async (
+    targetEl: HTMLInputElement | HTMLTextAreaElement | HTMLElement | null | undefined
+  ) => {
+    if (!targetEl) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return;
+      targetEl.focus();
+      if (
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLTextAreaElement
+      ) {
+        const start = targetEl.selectionStart ?? targetEl.value.length;
+        const end = targetEl.selectionEnd ?? targetEl.value.length;
+        const nextVal =
+          targetEl.value.slice(0, start) + text + targetEl.value.slice(end);
+        const nativeSetter = Object.getOwnPropertyDescriptor(
+          targetEl instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype,
+          'value'
+        )?.set;
+        if (nativeSetter) {
+          nativeSetter.call(targetEl, nextVal);
+          targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          targetEl.setRangeText(text, start, end, 'end');
+        }
+        const nextPos = start + text.length;
+        targetEl.setSelectionRange(nextPos, nextPos);
+      } else {
+        document.execCommand('insertText', false, text);
+      }
+      showToast('Texto colado.');
+    } catch {
+      showToast('Use Ctrl+V para colar neste navegador.', true);
+    }
   };
 
   const shieldSnapshot = useMemo(() => getAntiTrackingSnapshot(), []);
@@ -1689,11 +2003,12 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             return (
               <div
                 key={win.id}
+                data-window-id={win.id}
                 onClick={(e) => {
                   e.stopPropagation();
                   bringWindowToFront(win.id);
                 }}
-                onContextMenu={(e) => e.stopPropagation()}
+                onContextMenu={(e) => handleWindowBodyContextMenu(e, win)}
                 style={
                   win.maximized
                     ? {
@@ -1750,6 +2065,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     };
                   }}
                   onDoubleClick={() => handleToggleMaximizeWindow(win.id)}
+                  onContextMenu={(e) => handleWindowHeaderContextMenu(e, win)}
                   style={{
                     background: isActive
                       ? activeTheme.titlebarCss
@@ -1769,9 +2085,20 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleWindowHeaderContextMenu(e, win, true);
+                      }}
+                      title="Menu da janela"
+                      aria-label="Abrir menu da janela"
+                      className={`shrink-0 p-0.5 rounded cursor-pointer transition-colors ${
+                        hasLightTitlebar ? 'hover:bg-black/10' : 'hover:bg-white/20'
+                      }`}
+                    >
                       {renderDesktopIcon(win.iconKey, 'w-4 h-4')}
-                    </span>
+                    </button>
                     <span className="text-xs font-semibold truncate">{win.title}</span>
                   </div>
 
@@ -1908,6 +2235,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       onFocusWindow={bringWindowToFront}
                       onMinimizeWindow={handleMinimizeWindow}
                       onToggleMaximizeWindow={handleToggleMaximizeWindow}
+                      onReloadWindow={handleReloadWindow}
                       onCloseWindow={handleCloseWindow}
                       onMinimizeAll={() => {
                         minimizeWindowsByIds(windows.filter((w) => !w.minimized).map((w) => w.id));
@@ -2020,6 +2348,7 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       </div>
                     ) : (
                       <iframe
+                        key={`${win.id}:${win.reloadNonce || 0}`}
                         src={win.url}
                         title={win.title}
                         referrerPolicy="no-referrer"
@@ -2158,26 +2487,532 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
           )}
         </div>
 
-        {/* Scoped Desktop Context Menu */}
+        {/* Scoped Desktop, Taskbar & Window Context Menu */}
         {contextMenu && (
           <div
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             style={{
               left: `${contextMenu.x}px`,
               ...(contextMenu.scope === 'taskbar'
                 ? { bottom: '52px' }
                 : { top: `${contextMenu.y}px` }),
+              zIndex: Math.max(9999, zCounterRef.current + 100),
               backgroundColor: activeTheme.menuBg,
               color: activeTheme.menuText,
               border: activeTheme.menuBorderCss,
             }}
-            className={`desktop-popup absolute z-50 w-64 shadow-2xl p-1.5 text-xs ${
+            className={`desktop-popup absolute w-64 shadow-2xl p-1.5 text-xs ${
               isBevelRetro || activeTheme.id === 'win10'
                 ? ''
                 : 'rounded-lg backdrop-blur-md'
             }`}
           >
-            {contextMenu.scope === 'taskbar' ? (
+            {contextMenu.scope === 'menu-item' && contextMenu.targetMenuItem ? (
+              (() => {
+                const item = contextMenu.targetMenuItem;
+                const itemHover = isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10';
+                const dividerCls = `my-1 border-t ${isLightRetroMenu ? 'border-slate-400' : 'border-white/10'}`;
+                const isExternal = Boolean(item.url && /^https?:\/\//i.test(item.url));
+                const existingShortcut = item.url
+                  ? shortcuts.find((s) => s.url === item.url) || null
+                  : null;
+                return (
+                  <>
+                    <div
+                      className={`px-2.5 py-1.5 mb-1 flex items-center gap-2 border-b ${
+                        isLightRetroMenu ? 'border-slate-400/70' : 'border-white/10'
+                      }`}
+                    >
+                      <span className="shrink-0 opacity-85">
+                        {renderDesktopIcon(item.iconKey, 'w-3.5 h-3.5')}
+                      </span>
+                      <span className="text-[11px] font-semibold truncate">{item.label}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        setOpenMenu(null);
+                        item.onOpen();
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left font-medium cursor-pointer ${itemHover}`}
+                    >
+                      <AppWindow className="w-3.5 h-3.5 shrink-0" />
+                      <span>Abrir</span>
+                    </button>
+                    {isExternal && item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        onClick={() => {
+                          setContextMenu(null);
+                          setOpenMenu(null);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded no-underline ${itemHover}`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>Abrir em nova guia</span>
+                      </a>
+                    )}
+                    {item.extraAction && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const action = item.extraAction!;
+                          setContextMenu(null);
+                          setOpenMenu(null);
+                          action.onClick();
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{item.extraAction.label}</span>
+                      </button>
+                    )}
+                    {item.url && (
+                      <>
+                        <div className={dividerCls} />
+                        {existingShortcut ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleRemoveShortcut(existingShortcut.id);
+                              setContextMenu(null);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${
+                              isLightRetroMenu
+                                ? 'text-rose-700 hover:bg-rose-700 hover:text-white'
+                                : 'text-rose-300 hover:bg-rose-500/20'
+                            }`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Remover da Área de Trabalho</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleAddShortcut(
+                                item.label,
+                                item.url!,
+                                item.iconKey,
+                                item.source || (item.url!.startsWith('internal://') ? 'internal' : 'dynamic')
+                              );
+                              setContextMenu(null);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                          >
+                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <span>Enviar para Área de Trabalho</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const urlToCopy = item.url!;
+                            setContextMenu(null);
+                            if (navigator.clipboard?.writeText) {
+                              void navigator.clipboard
+                                .writeText(urlToCopy)
+                                .then(() => showToast('Endereço copiado para a área de transferência.'))
+                                .catch(() => showToast('Não foi possível copiar o endereço.', true));
+                            }
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                        >
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                          <span>Copiar endereço</span>
+                        </button>
+                        <div className={dividerCls} />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCopiedShortcutUrl(false);
+                            setShortcutPropertiesTarget(
+                              existingShortcut || {
+                                id: item.id,
+                                title: item.label,
+                                url: item.url!,
+                                iconKey: item.iconKey,
+                                x: 0,
+                                y: 0,
+                                source:
+                                  item.source ||
+                                  (item.url!.startsWith('internal://') ? 'internal' : 'dynamic'),
+                              }
+                            );
+                            setContextMenu(null);
+                            setOpenMenu(null);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                        >
+                          <Info className="w-3.5 h-3.5 shrink-0" />
+                          <span>Propriedades</span>
+                        </button>
+                      </>
+                    )}
+                    {!item.url && item.description && (
+                      <>
+                        <div className={dividerCls} />
+                        <p
+                          className={`px-2.5 py-1 text-[11px] leading-snug ${
+                            isLightRetroMenu ? 'text-slate-600' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.description}
+                        </p>
+                      </>
+                    )}
+                  </>
+                );
+              })()
+            ) : contextMenu.scope === 'window-header' ? (
+              (() => {
+                const win = windows.find((w) => w.id === contextMenu.targetWindowId);
+                if (!win) return null;
+                const itemHover = isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10';
+                const dividerCls = `my-1 border-t ${isLightRetroMenu ? 'border-slate-400' : 'border-white/10'}`;
+                const hintCls = `ml-auto text-[10px] font-mono ${isLightRetroMenu ? 'opacity-60' : 'text-slate-400'}`;
+                return (
+                  <>
+                    <div
+                      className={`px-2.5 py-1.5 mb-1 flex items-center gap-2 border-b ${
+                        isLightRetroMenu ? 'border-slate-400/70' : 'border-white/10'
+                      }`}
+                    >
+                      <span className="shrink-0 opacity-85">
+                        {renderDesktopIcon(win.iconKey, 'w-3.5 h-3.5')}
+                      </span>
+                      <span className="text-[11px] font-semibold truncate">{win.title}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!win.maximized && !win.minimized}
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleRestoreWindowBounds(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left disabled:opacity-40 cursor-pointer disabled:cursor-default ${itemHover}`}
+                    >
+                      <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Restaurar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleCenterWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <Move className="w-3.5 h-3.5 shrink-0" />
+                      <span>Mover para o centro</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleDefaultSizeWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <LayoutTemplate className="w-3.5 h-3.5 shrink-0" />
+                      <span>Tamanho padrão</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleSnapWindow(win.id, 'left');
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <PanelLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Encaixar à esquerda</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleSnapWindow(win.id, 'right');
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <PanelRight className="w-3.5 h-3.5 shrink-0" />
+                      <span>Encaixar à direita</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleMinimizeWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <Minus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Minimizar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={win.maximized}
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleToggleMaximizeWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left disabled:opacity-40 cursor-pointer disabled:cursor-default ${itemHover}`}
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Maximizar</span>
+                    </button>
+                    <div className={dividerCls} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleReloadWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Atualizar janela</span>
+                    </button>
+                    {win.mode === 'iframe' && (
+                      <a
+                        href={win.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        referrerPolicy="no-referrer"
+                        onClick={() => setContextMenu(null)}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded no-underline ${itemHover}`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>Abrir em nova guia</span>
+                      </a>
+                    )}
+                    {windows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          closeWindowsByIds(
+                            windows.filter((w) => w.id !== win.id).map((w) => w.id)
+                          );
+                          setActiveWindowId(win.id);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span>Fechar outras janelas</span>
+                      </button>
+                    )}
+                    <div className={dividerCls} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleCloseWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left font-medium cursor-pointer ${
+                        isLightRetroMenu
+                          ? 'text-rose-700 hover:bg-rose-700 hover:text-white'
+                          : 'text-rose-300 hover:bg-rose-500/25'
+                      }`}
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>Fechar</span>
+                      <span className={hintCls}>Alt+F4</span>
+                    </button>
+                  </>
+                );
+              })()
+            ) : contextMenu.scope === 'window-body' ? (
+              (() => {
+                const win = windows.find((w) => w.id === contextMenu.targetWindowId);
+                if (!win) return null;
+                const itemHover = isLightRetroMenu ? lightMenuHoverClass : 'hover:bg-white/10';
+                const dividerCls = `my-1 border-t ${isLightRetroMenu ? 'border-slate-400' : 'border-white/10'}`;
+                const hintCls = `ml-auto text-[10px] font-mono ${isLightRetroMenu ? 'opacity-60' : 'text-slate-400'}`;
+                const hasSelection = Boolean(contextMenu.selectedText);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!hasSelection}
+                      onClick={() => {
+                        const text = contextMenu.selectedText || '';
+                        setContextMenu(null);
+                        if (text && navigator.clipboard?.writeText) {
+                          void navigator.clipboard
+                            .writeText(text)
+                            .then(() => showToast('Texto copiado para a área de transferência.'))
+                            .catch(() => showToast('Não foi possível copiar o texto.', true));
+                        }
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left disabled:opacity-40 cursor-pointer disabled:cursor-default ${itemHover}`}
+                    >
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>Copiar</span>
+                      <span className={hintCls}>Ctrl+C</span>
+                    </button>
+                    {contextMenu.isEditableTarget && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const el = contextMenu.editableEl;
+                          setContextMenu(null);
+                          void handlePasteIntoElement(el);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                        <span>Colar</span>
+                        <span className={hintCls}>Ctrl+V</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = contextMenu.editableEl;
+                        setContextMenu(null);
+                        if (
+                          el instanceof HTMLInputElement ||
+                          el instanceof HTMLTextAreaElement
+                        ) {
+                          el.focus();
+                          el.select();
+                        } else {
+                          try {
+                            document.execCommand('selectAll');
+                          } catch {
+                            // Ignore if browser forbids selectAll
+                          }
+                        }
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>Selecionar tudo</span>
+                      <span className={hintCls}>Ctrl+A</span>
+                    </button>
+                    <div className={dividerCls} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleReloadWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Atualizar</span>
+                    </button>
+                    {win.mode === 'iframe' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContextMenu(null);
+                            if (navigator.clipboard?.writeText) {
+                              void navigator.clipboard
+                                .writeText(win.url)
+                                .then(() => showToast('Endereço da página copiado.'))
+                                .catch(() => showToast('Não foi possível copiar o endereço.', true));
+                            }
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                        >
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                          <span>Copiar endereço</span>
+                        </button>
+                        <a
+                          href={win.url}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          referrerPolicy="no-referrer"
+                          onClick={() => setContextMenu(null)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded no-underline ${itemHover}`}
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          <span>Abrir em nova guia</span>
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleCenterWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <Move className="w-3.5 h-3.5 shrink-0" />
+                      <span>Centralizar janela</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleToggleMaximizeWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      {win.maximized ? (
+                        <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{win.maximized ? 'Restaurar tamanho' : 'Maximizar janela'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleMinimizeWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <Minus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Minimizar janela</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        openTaskManagerWindow();
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left cursor-pointer ${itemHover}`}
+                    >
+                      <Activity className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                      <span>Gerenciador de Tarefas</span>
+                      <span className={hintCls}>Ctrl+Shift+Esc</span>
+                    </button>
+                    <div className={dividerCls} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleCloseWindow(win.id);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded text-left font-medium cursor-pointer ${
+                        isLightRetroMenu
+                          ? 'text-rose-700 hover:bg-rose-700 hover:text-white'
+                          : 'text-rose-300 hover:bg-rose-500/25'
+                      }`}
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>Fechar janela</span>
+                      <span className={hintCls}>Alt+F4</span>
+                    </button>
+                  </>
+                );
+              })()
+            ) : contextMenu.scope === 'taskbar' ? (
               <>
                 <button
                   type="button"
@@ -2457,6 +3292,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'start' && (
           <div
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             style={{
               backgroundColor: activeTheme.menuBg,
               color: activeTheme.menuText,
@@ -2531,6 +3370,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   key={`start-app-${appId}`}
                   type="button"
                   onClick={() => openInternalAppWindow(appId)}
+                  onContextMenu={(e) =>
+                    handleMenuItemContextMenu(e, {
+                      id: `start-app-${appId}`,
+                      label: meta.title,
+                      iconKey: meta.iconKey,
+                      url: `internal://tab/${appId}`,
+                      source: 'internal',
+                      onOpen: () => openInternalAppWindow(appId),
+                    })
+                  }
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                     isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                   }`}
@@ -2555,6 +3404,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setOpenMenu(null);
                 onOpenPdfModal();
               }}
+              onContextMenu={(e) =>
+                handleMenuItemContextMenu(e, {
+                  id: 'start-action-pdf',
+                  label: 'Exportar Relatório PDF',
+                  iconKey: 'printer',
+                  url: 'internal://action/pdf',
+                  source: 'internal',
+                  onOpen: () => onOpenPdfModal(),
+                })
+              }
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                 isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
               }`}
@@ -2574,6 +3433,16 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setOpenMenu(null);
                 onOpenPrivacyModal('anti-tracking');
               }}
+              onContextMenu={(e) =>
+                handleMenuItemContextMenu(e, {
+                  id: 'start-action-privacy',
+                  label: 'Portal LGPD & Anti-Rastreio',
+                  iconKey: 'shield',
+                  url: 'internal://action/privacy',
+                  source: 'internal',
+                  onOpen: () => onOpenPrivacyModal('anti-tracking'),
+                })
+              }
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                 isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
               }`}
@@ -2594,6 +3463,19 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 setOpenMenu(null);
                 setThemesModalOpen(true);
               }}
+              onContextMenu={(e) =>
+                handleMenuItemContextMenu(e, {
+                  id: 'start-action-themes',
+                  label: `Temas do Desktop (${activeTheme.name})`,
+                  iconKey: 'paint-palette',
+                  description: 'Alterne entre os 14 temas visuais e 52 papéis de parede do Desktop.',
+                  onOpen: () => openPersonalizationModal('themes'),
+                  extraAction: {
+                    label: `Abrir Papéis de Parede (${DESKTOP_WALLPAPERS.length})`,
+                    onClick: () => openPersonalizationModal('wallpapers'),
+                  },
+                })
+              }
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                 isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
               }`}
@@ -2630,6 +3512,18 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       openInternalAppWindow('sheet');
                       onOpenQuickInsert();
                     }}
+                    onContextMenu={(e) =>
+                      handleMenuItemContextMenu(e, {
+                        id: 'start-admin-insert',
+                        label: 'Inserir Novo Update',
+                        iconKey: 'activity',
+                        description: 'Abre a Planilha já com o formulário de novo registro.',
+                        onOpen: () => {
+                          openInternalAppWindow('sheet');
+                          onOpenQuickInsert();
+                        },
+                      })
+                    }
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                       isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                     }`}
@@ -2651,6 +3545,15 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenCategoryModal();
                     }}
+                    onContextMenu={(e) =>
+                      handleMenuItemContextMenu(e, {
+                        id: 'start-admin-categories',
+                        label: 'Gerenciar Categorias',
+                        iconKey: 'settings',
+                        description: 'Abre o gerenciador de categorias dos updates.',
+                        onOpen: () => onOpenCategoryModal(),
+                      })
+                    }
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                       isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                     }`}
@@ -2672,6 +3575,15 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenAdminModal();
                     }}
+                    onContextMenu={(e) =>
+                      handleMenuItemContextMenu(e, {
+                        id: 'start-admin-totp',
+                        label: 'Admins & TOTP',
+                        iconKey: 'shield',
+                        description: 'Gerencia administradores convidados e verificação em duas etapas.',
+                        onOpen: () => onOpenAdminModal(),
+                      })
+                    }
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                       isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                     }`}
@@ -2693,6 +3605,15 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       setOpenMenu(null);
                       onOpenSettingsModal();
                     }}
+                    onContextMenu={(e) =>
+                      handleMenuItemContextMenu(e, {
+                        id: 'start-admin-settings',
+                        label: 'Extensões & Config Global',
+                        iconKey: 'settings',
+                        description: 'Ajusta extensões globais, tema padrão e limites do portal.',
+                        onOpen: () => onOpenSettingsModal(),
+                      })
+                    }
                     className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                       isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                     }`}
@@ -2721,6 +3642,17 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                onContextMenu={(e) =>
+                  handleMenuItemContextMenu(e, {
+                    id: item.id,
+                    label: item.name,
+                    iconKey: item.iconKey,
+                    url: item.url,
+                    description: item.description,
+                    source: item.url.startsWith('internal://') ? 'internal' : 'dynamic',
+                    onOpen: () => openWindowUrl(item.name, item.url, item.iconKey),
+                  })
+                }
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                   isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                 }`}
@@ -2782,6 +3714,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'wiki' && (
           <div
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             style={{
               backgroundColor: activeTheme.menuBg,
               color: activeTheme.menuText,
@@ -2803,6 +3739,17 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                onContextMenu={(e) =>
+                  handleMenuItemContextMenu(e, {
+                    id: item.id,
+                    label: item.name,
+                    iconKey: item.iconKey,
+                    url: item.url,
+                    description: item.description,
+                    source: item.url.startsWith('internal://') ? 'internal' : 'dynamic',
+                    onOpen: () => openWindowUrl(item.name, item.url, item.iconKey),
+                  })
+                }
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                   isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                 }`}
@@ -2825,6 +3772,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         {openMenu === 'tools' && (
           <div
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             style={{
               backgroundColor: activeTheme.menuBg,
               color: activeTheme.menuText,
@@ -2851,6 +3802,22 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                   'live-updates'
                 )
               }
+              onContextMenu={(e) =>
+                handleMenuItemContextMenu(e, {
+                  id: 'tools-live-updates',
+                  label: 'Monitor de Updates Ao Vivo',
+                  iconKey: 'activity',
+                  url: 'internal://live-updates',
+                  source: 'internal',
+                  onOpen: () =>
+                    openWindowUrl(
+                      'Monitor de Updates Ao Vivo',
+                      'internal://live-updates',
+                      'activity',
+                      'live-updates'
+                    ),
+                })
+              }
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                 isLightRetroMenu
                   ? 'rounded bg-emerald-100 text-emerald-900 border border-emerald-300 hover:bg-emerald-700 hover:text-white font-medium'
@@ -2863,6 +3830,15 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={() => openTaskManagerWindow()}
+              onContextMenu={(e) =>
+                handleMenuItemContextMenu(e, {
+                  id: 'tools-task-manager',
+                  label: 'Gerenciador de Tarefas',
+                  iconKey: 'activity',
+                  description: 'Exibe janelas abertas, uso de memória e alertas de pilha (Ctrl+Shift+Esc).',
+                  onOpen: () => openTaskManagerWindow(),
+                })
+              }
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left cursor-pointer ${
                 isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
               }`}
@@ -2875,6 +3851,17 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openWindowUrl(item.name, item.url, item.iconKey)}
+                onContextMenu={(e) =>
+                  handleMenuItemContextMenu(e, {
+                    id: item.id,
+                    label: item.name,
+                    iconKey: item.iconKey,
+                    url: item.url,
+                    description: item.description,
+                    source: item.url.startsWith('internal://') ? 'internal' : 'dynamic',
+                    onOpen: () => openWindowUrl(item.name, item.url, item.iconKey),
+                  })
+                }
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
                   isLightRetroMenu ? lightMenuHoverClass : 'rounded-lg hover:bg-white/10'
                 }`}
@@ -3340,6 +4327,9 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                     key={`tb-${win.id}`}
                     type="button"
                     onClick={() => handleTaskbarWindowClick(win)}
+                    onContextMenu={(e) =>
+                      handleWindowHeaderContextMenu(e, win, false, true)
+                    }
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       handleTaskbarWindowClick(win);
