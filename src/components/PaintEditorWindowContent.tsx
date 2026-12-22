@@ -1286,9 +1286,10 @@ export const PaintEditorWindowContent: React.FC<PaintEditorWindowContentProps> =
       await onSaveJsonFile({
         fileName: safeFileName,
         folder: 'modelos-paint',
-        description:
+        description: (
           saveDescriptionInput.trim() ||
-          `Modelo Paint (${structuredModel.width}×${structuredModel.height}, ${structuredModel.operations.length} ops)`,
+          `Modelo Paint (${structuredModel.width}×${structuredModel.height}, ${structuredModel.operations.length} ops)`
+        ).slice(0, BLUEPRINT_LIMITS.JSON_DESC_MAX),
         payload,
         sizeBytes,
         published: savePublishPublic,

@@ -67,6 +67,7 @@ import {
   DESKTOP_WIKI_LINKS,
   DesktopMenuLink,
   findEmptyGridPosition,
+  isSameOriginDesktopUrl,
   parseInternalAction,
   sanitizeDesktopUrl,
 } from '../config/desktopCatalog';
@@ -1997,13 +1998,35 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         Abrir externamente
                       </a>
                     </div>
-                    <iframe
-                      src={win.url}
-                      title={win.title}
-                      referrerPolicy="no-referrer"
-                      sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
-                      className="w-full flex-1 border-0 bg-white"
-                    />
+                    {isSameOriginDesktopUrl(win.url) ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3 bg-slate-50 text-slate-700">
+                        <ShieldAlert className="w-8 h-8 text-amber-600" />
+                        <p className="text-sm font-semibold text-slate-900">
+                          Visualização embutida bloqueada por segurança
+                        </p>
+                        <p className="text-xs max-w-md text-slate-600">
+                          Por proteção contra escape de isolamento, endereços do próprio portal não são carregados dentro de janelas incorporadas.
+                        </p>
+                        <a
+                          href={win.url}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          referrerPolicy="no-referrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Abrir em nova aba
+                        </a>
+                      </div>
+                    ) : (
+                      <iframe
+                        src={win.url}
+                        title={win.title}
+                        referrerPolicy="no-referrer"
+                        sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+                        className="w-full flex-1 border-0 bg-white"
+                      />
+                    )}
                   </div>
                 )}
               </div>

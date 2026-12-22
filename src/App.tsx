@@ -198,10 +198,11 @@ function sanitizeDesktopShortcutList(rawList: unknown): DesktopShortcutItem[] {
       BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_TITLE_MAX
     );
     if (!title) continue;
-    const iconKey = String(obj.iconKey || 'globe')
-      .trim()
-      .replace(/[^a-zA-Z0-9_-]/g, '')
-      .slice(0, 40) || 'globe';
+    const rawIconKey = String(obj.iconKey || 'globe').trim();
+    const iconKey =
+      rawIconKey.length <= 300 && /^https?:\/\/[^\s<>"]+$/i.test(rawIconKey)
+        ? rawIconKey
+        : rawIconKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'globe';
     const xRaw = typeof obj.x === 'number' && Number.isFinite(obj.x) ? Math.floor(obj.x) : 0;
     const yRaw = typeof obj.y === 'number' && Number.isFinite(obj.y) ? Math.floor(obj.y) : 0;
     const x = Math.max(0, Math.min(BLUEPRINT_LIMITS.DESKTOP_GRID_SIZE - 1, xRaw));
@@ -1263,12 +1264,11 @@ export default function App() {
     return unsubscribe;
   }, [canAccessPortal, isAdmin, captureFirestoreError, bumpTelemetry]);
 
-  // 5. Real-time Admin Invites, TOTP Status & Usage Logs listeners (Admin only)
+  // 5a. Real-time Admin Invites & TOTP Status listeners (1st Administrator only)
   useEffect(() => {
-    if (!canAccessPortal || !isAdmin) {
+    if (!canAccessPortal || !isPrimaryAdmin) {
       setAdminInvites([]);
       setTotpStatuses([]);
-      setUsageLogs([]);
       return;
     }
 
@@ -1315,6 +1315,19 @@ export default function App() {
       }
     );
 
+    return () => {
+      unsubInvites();
+      unsubTotpStatus();
+    };
+  }, [canAccessPortal, isPrimaryAdmin, captureFirestoreError]);
+
+  // 5b. Real-time Usage Logs listener (Admin only)
+  useEffect(() => {
+    if (!canAccessPortal || !isAdmin) {
+      setUsageLogs([]);
+      return;
+    }
+
     const usageQuery = query(collection(db, 'usage_logs'), limit(30));
     const unsubUsage = onSnapshot(
       usageQuery,
@@ -1342,8 +1355,6 @@ export default function App() {
     );
 
     return () => {
-      unsubInvites();
-      unsubTotpStatus();
       unsubUsage();
     };
   }, [canAccessPortal, isAdmin, captureFirestoreError]);
@@ -2063,7 +2074,6 @@ export default function App() {
   const handleImportCsvRows = async (rows: ParsedCsvRow[]) => {
     if (!user || !isAdmin || rows.length === 0) return;
 
-    const batch = writeBatch(db);
     const projectLookup = new Map<string, ProjectRecord>();
     const usedPrefixes = new Set<string>();
     for (const p of projects) {
@@ -2076,27 +2086,45 @@ export default function App() {
     let totalWrittenBytes = 0;
     const authorName = getAuthorDisplayName();
 
+    let batch = writeBatch(db);
+    let batchOps = 0;
+    const pendingBatches: Array<ReturnType<typeof writeBatch>> = [];
+
+    const flushBatchIfNeeded = (neededOps: number) => {
+      if (batchOps > 0 && batchOps + neededOps > 450) {
+        pendingBatches.push(batch);
+        batch = writeBatch(db);
+        batchOps = 0;
+      }
+    };
+
     for (const row of rows) {
       const key = row.projectName.toLowerCase();
       let targetProject = projectLookup.get(key);
+      const safeRowName =
+        row.projectName.trim().slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX) || 'Projeto CSV';
+      const neededOps = targetProject ? 1 : 3;
+      flushBatchIfNeeded(neededOps);
 
       if (!targetProject) {
-        const candidatePrefix = row.projectPrefix
+        const sanitizedPrefix = row.projectPrefix
           .trim()
           .toUpperCase()
+          .replace(/[^A-Z0-9._-]/g, '')
           .slice(0, BLUEPRINT_LIMITS.PROJECT_PREFIX_MAX);
+        const candidatePrefix = sanitizedPrefix || 'CSV';
         if (usedPrefixes.has(candidatePrefix)) {
           throw new Error(
-            `O prefixo "${candidatePrefix}" (para "${row.projectName}") já pertence a outro projeto cadastrado. Use um prefixo exclusivo no CSV.`
+            `O prefixo "${candidatePrefix}" (para "${safeRowName}") já pertence a outro projeto cadastrado. Use um prefixo exclusivo no CSV.`
           );
         }
         usedPrefixes.add(candidatePrefix);
 
-        const newProjId = makeSafeDocId(row.projectName);
+        const newProjId = makeSafeDocId(safeRowName);
         const projRef = doc(db, 'projects', newProjId);
         const createdProj: ProjectRecord = {
           id: newProjId,
-          name: row.projectName.slice(0, BLUEPRINT_LIMITS.PROJECT_NAME_MAX),
+          name: safeRowName,
           prefix: candidatePrefix,
           description: '',
           published: true,
@@ -2127,17 +2155,27 @@ export default function App() {
         };
         batch.set(projRef, projWrite);
         batch.set(doc(db, 'project_prefixes', createdProj.prefix), prefixWrite);
+        batchOps += 2;
         writeCount += 2;
         totalWrittenBytes += computeJsonBytes(projWrite) + computeJsonBytes(prefixWrite);
       }
 
+      const safeDesc = row.description.trim().slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX) || '—';
+      const safeCode =
+        row.updateCode
+          .trim()
+          .replace(/[^A-Za-z0-9._-]/g, '')
+          .slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX) || `${targetProject.prefix}.CSV`;
+      const safeCategory =
+        (row.category || 'Sistema').trim().slice(0, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX) || 'Sistema';
+
       const updateRef = doc(collection(db, 'updates'));
       const updateWrite = {
-        updateCode: row.updateCode.slice(0, BLUEPRINT_LIMITS.UPDATE_CODE_MAX),
+        updateCode: safeCode.length >= 2 ? safeCode : `${safeCode}0`,
         projectId: targetProject.id,
         projectName: targetProject.name,
-        description: row.description.slice(0, BLUEPRINT_LIMITS.UPDATE_DESC_MAX),
-        category: row.category,
+        description: safeDesc,
+        category: safeCategory,
         published: true,
         authorId: user.uid,
         authorName,
@@ -2145,12 +2183,19 @@ export default function App() {
         updatedAt: serverTimestamp(),
       };
       batch.set(updateRef, updateWrite);
+      batchOps += 1;
       writeCount += 1;
       totalWrittenBytes += computeJsonBytes(updateWrite);
     }
 
+    if (batchOps > 0) {
+      pendingBatches.push(batch);
+    }
+
     try {
-      await batch.commit();
+      for (const b of pendingBatches) {
+        await b.commit();
+      }
       bumpTelemetry({ writes: writeCount, bytesWritten: totalWrittenBytes });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'updates/batch');
@@ -2170,44 +2215,53 @@ export default function App() {
   };
 
   const handleAddAdmin = async (email: string, label: string) => {
-    if (!user || !isAdmin) return;
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode autorizar novos administradores.');
+    }
+    const normalizedEmail = email.trim().toLowerCase();
     const payload = {
-      email,
+      email: normalizedEmail,
       label,
       addedBy: user.uid,
       createdAt: serverTimestamp(),
     };
     try {
-      await setDoc(doc(db, 'admin_invites', email), payload);
+      await setDoc(doc(db, 'admin_invites', normalizedEmail), payload);
       bumpTelemetry({ writes: 1, bytesWritten: computeJsonBytes(payload) });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `admin_invites/${email}`);
+      handleFirestoreError(err, OperationType.CREATE, `admin_invites/${normalizedEmail}`);
     }
   };
 
   const handleRemoveAdmin = async (email: string) => {
-    if (!user || !isAdmin) return;
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode revogar administradores.');
+    }
+    const normalizedEmail = email.trim().toLowerCase();
     try {
-      await deleteDoc(doc(db, 'admin_invites', email));
+      await deleteDoc(doc(db, 'admin_invites', normalizedEmail));
       bumpTelemetry({ deletes: 1 });
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `admin_invites/${email}`);
+      handleFirestoreError(err, OperationType.DELETE, `admin_invites/${normalizedEmail}`);
     }
   };
 
   const handleResetAdminTotp = async (email: string, uid: string) => {
-    if (!user || !isAdmin) return;
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode resetar o 2FA de administradores.');
+    }
+    const normalizedEmail = email.trim().toLowerCase();
     const batch = writeBatch(db);
     if (uid) {
       batch.delete(doc(db, 'user_totp', uid));
       batch.delete(doc(db, 'admin_totp', uid));
     }
-    batch.delete(doc(db, 'admin_totp_status', email));
+    batch.delete(doc(db, 'admin_totp_status', normalizedEmail));
     try {
       await batch.commit();
       bumpTelemetry({ deletes: uid ? 3 : 1 });
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `admin_totp_status/${email}`);
+      handleFirestoreError(err, OperationType.DELETE, `admin_totp_status/${normalizedEmail}`);
     }
   };
 
@@ -2373,7 +2427,10 @@ export default function App() {
       ),
       readOnlyNoticeMode: nextSettings.readOnlyNoticeMode,
       defaultProjectScope: nextSettings.defaultProjectScope,
-      updatesQueryLimit: nextSettings.updatesQueryLimit,
+      updatesQueryLimit: Math.min(
+        500,
+        Math.max(50, Math.round(Number(nextSettings.updatesQueryLimit) || 200))
+      ),
       strictSecurityMode: isPrimaryAdmin
         ? nextSettings.strictSecurityMode
         : siteSettings?.strictSecurityMode ?? true,
@@ -2460,7 +2517,7 @@ export default function App() {
           color: payload.color,
           sortOrder: payload.sortOrder,
           published: payload.published,
-          isSystemDefault: payload.isSystemDefault,
+          isSystemDefault: isPrimaryAdmin ? payload.isSystemDefault : false,
           createdBy: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -2487,7 +2544,9 @@ export default function App() {
   };
 
   const handleSeedDefaultCategories = async () => {
-    if (!user || !isAdmin) return;
+    if (!user || !isPrimaryAdmin) {
+      throw new Error('Somente o primeiro administrador pode sincronizar as categorias padrão do sistema.');
+    }
     const batch = writeBatch(db);
     let count = 0;
     for (const seed of DEFAULT_CATEGORY_SEEDS) {
@@ -2863,9 +2922,23 @@ export default function App() {
     let writeCount = 1;
 
     if (totpGate.isInvitedAdmin) {
-      batch.update(doc(db, 'admin_totp', user.uid), {
-        lastVerifiedAt: serverTimestamp(),
-      });
+      const adminTotpRef = doc(db, 'admin_totp', user.uid);
+      const adminTotpSnap = await getDoc(adminTotpRef);
+      readCount += 1;
+      if (adminTotpSnap.exists()) {
+        batch.update(adminTotpRef, {
+          lastVerifiedAt: serverTimestamp(),
+        });
+      } else if (totpGate.secret) {
+        batch.set(adminTotpRef, {
+          uid: user.uid,
+          email: emailLower,
+          secret: totpGate.secret,
+          enabled: true,
+          enrolledAt: serverTimestamp(),
+          lastVerifiedAt: serverTimestamp(),
+        });
+      }
       const statusRef = doc(db, 'admin_totp_status', emailLower);
       const statusSnap = await getDoc(statusRef);
       readCount += 1;
@@ -2935,12 +3008,33 @@ export default function App() {
     };
 
     const sanitizedPayload = stripUndefinedDeep(data.payload) as Record<string, unknown>;
-    const sanitizedSizeBytes = computeJsonBytes(sanitizedPayload);
-    const docId = `${makeSafeDocId(data.fileName)}-${Date.now().toString(36)}`;
+    if (Object.keys(sanitizedPayload).length > 100) {
+      throw new Error(
+        'O objeto JSON possui mais de 100 chaves no nível principal. Agrupe os dados antes de gravar.'
+      );
+    }
+    const sanitizedSizeBytes = Math.round(computeJsonBytes(sanitizedPayload));
+    if (sanitizedSizeBytes > BLUEPRINT_LIMITS.JSON_MAX_BYTES) {
+      throw new Error('O arquivo JSON excede o limite de 900 KB por documento no Firestore.');
+    }
+    const safeFileName =
+      data.fileName
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .replace(/\.{2,}/g, '.')
+        .slice(0, BLUEPRINT_LIMITS.JSON_FILE_NAME_MAX) || 'arquivo.json';
+    const safeFolder =
+      data.folder
+        .trim()
+        .replace(/\.{2,}/g, '.')
+        .replace(/[<>:"|?*\\]/g, '')
+        .slice(0, BLUEPRINT_LIMITS.JSON_FOLDER_MAX) || 'geral';
+    const safeDescription = data.description.trim().slice(0, BLUEPRINT_LIMITS.JSON_DESC_MAX);
+    const docId = `${makeSafeDocId(safeFileName)}-${Date.now().toString(36)}`;
     const record = {
-      fileName: data.fileName,
-      folder: data.folder,
-      description: data.description,
+      fileName: safeFileName,
+      folder: safeFolder,
+      description: safeDescription,
       payload: sanitizedPayload,
       sizeBytes: sanitizedSizeBytes,
       published: data.published,
@@ -2958,8 +3052,13 @@ export default function App() {
 
   const handleDeleteManagedDocument = async (collectionName: ManagedCollectionName, docId: string) => {
     if (!user || !isAdmin) return;
-    if (collectionName === 'projects' && !isPrimaryAdmin) {
-      throw new Error('Apenas o primeiro administrador pode alterar ou excluir projetos já adicionados.');
+    if (
+      (collectionName === 'projects' ||
+        collectionName === 'admin_invites' ||
+        collectionName === 'usage_logs') &&
+      !isPrimaryAdmin
+    ) {
+      throw new Error('Apenas o primeiro administrador pode excluir registros desta coleção.');
     }
     try {
       if (collectionName === 'projects') {
@@ -2985,27 +3084,38 @@ export default function App() {
     setSyncingUsage(true);
     const dateKey = telemetry.dateKey;
     const logRef = doc(db, 'usage_logs', dateKey);
+    const toSafeInt = (value: unknown): number =>
+      Math.max(0, Math.min(1_000_000_000, Math.round(Number(value) || 0)));
     try {
       const existingSnap = await getDoc(logRef);
       if (existingSnap.exists()) {
         const existingData = existingSnap.data();
         await updateDoc(logRef, {
-          reads: Math.max(Number(existingData.reads) || 0, telemetry.reads),
-          writes: Math.max(Number(existingData.writes) || 0, telemetry.writes) + 1,
-          deletes: Math.max(Number(existingData.deletes) || 0, telemetry.deletes),
-          realtimePushes: Math.max(Number(existingData.realtimePushes) || 0, telemetry.realtimePushes),
-          bytesWritten: Math.max(Number(existingData.bytesWritten) || 0, telemetry.bytesWritten),
+          reads: Math.max(toSafeInt(existingData.reads), toSafeInt(telemetry.reads)),
+          writes: Math.min(
+            1_000_000_000,
+            Math.max(toSafeInt(existingData.writes), toSafeInt(telemetry.writes)) + 1
+          ),
+          deletes: Math.max(toSafeInt(existingData.deletes), toSafeInt(telemetry.deletes)),
+          realtimePushes: Math.max(
+            toSafeInt(existingData.realtimePushes),
+            toSafeInt(telemetry.realtimePushes)
+          ),
+          bytesWritten: Math.max(
+            toSafeInt(existingData.bytesWritten),
+            toSafeInt(telemetry.bytesWritten)
+          ),
           updatedBy: user.uid,
           updatedAt: serverTimestamp(),
         });
       } else {
         await setDoc(logRef, {
           dateKey,
-          reads: telemetry.reads + 1,
-          writes: telemetry.writes + 1,
-          deletes: telemetry.deletes,
-          realtimePushes: telemetry.realtimePushes,
-          bytesWritten: telemetry.bytesWritten,
+          reads: Math.min(1_000_000_000, toSafeInt(telemetry.reads) + 1),
+          writes: Math.min(1_000_000_000, toSafeInt(telemetry.writes) + 1),
+          deletes: toSafeInt(telemetry.deletes),
+          realtimePushes: toSafeInt(telemetry.realtimePushes),
+          bytesWritten: toSafeInt(telemetry.bytesWritten),
           updatedBy: user.uid,
           updatedAt: serverTimestamp(),
         });
@@ -3926,6 +4036,7 @@ export default function App() {
 
         {isAdmin && adminModalOpen && (
           <AdminManagerModal
+            isPrimaryAdmin={isPrimaryAdmin}
             bootstrappedEmail={BOOTSTRAPPED_ADMIN_EMAIL}
             invites={adminInvites}
             totpStatuses={totpStatuses}
@@ -3958,6 +4069,7 @@ export default function App() {
 
         {isAdmin && categoryModalOpen && (
           <CategoryManagerModal
+            isPrimaryAdmin={isPrimaryAdmin}
             categories={resolvedCategories}
             updates={updates}
             onSaveCategory={handleSaveCategory}

@@ -817,17 +817,35 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutItem[] = [
   },
 ];
 
+const STRICT_INTERNAL_URL_REGEX = /^internal:\/\/[a-zA-Z0-9/_-]+$/;
+const STRICT_EXTERNAL_URL_UNSAFE_CHARS_REGEX = /[\s<>"]/;
+
 export function isValidDesktopUrl(raw: string): boolean {
   const trimmed = (raw || '').trim();
   if (!trimmed || trimmed.length > BLUEPRINT_LIMITS.DESKTOP_SHORTCUT_URL_MAX) {
     return false;
   }
   if (trimmed.startsWith('internal://')) {
-    return true;
+    return STRICT_INTERNAL_URL_REGEX.test(trimmed);
+  }
+  if (STRICT_EXTERNAL_URL_UNSAFE_CHARS_REGEX.test(trimmed)) {
+    return false;
   }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isSameOriginDesktopUrl(raw: string): boolean {
+  if (typeof window === 'undefined' || !raw || raw.startsWith('internal://')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.origin === window.location.origin;
   } catch {
     return false;
   }

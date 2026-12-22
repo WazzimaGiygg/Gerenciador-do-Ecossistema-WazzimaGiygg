@@ -43,6 +43,13 @@ service cloud.firestore {
         email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
     }
 
+    function isValidNonEmptyText(val, maxLen) {
+      return val is string &&
+        val.size() >= 1 &&
+        val.size() <= maxLen &&
+        val.trim().size() >= 1;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -56,7 +63,8 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/user_totp/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.enabled == true &&
         get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt is timestamp &&
-        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt > request.time - duration.value(12, 'h');
+        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt > request.time - duration.value(12, 'h') &&
+        get(/databases/$(database)/documents/user_totp/$(request.auth.uid)).data.lastVerifiedAt <= request.time;
     }
 
     function isPortalAuthenticated() {
@@ -95,7 +103,7 @@ service cloud.firestore {
           'name', 'prefix', 'description', 'published',
           'sortOrder', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidNonEmptyText(data.name, 100) &&
         isValidPrefixId(data.prefix) &&
         data.description is string && data.description.size() <= 300 &&
         data.published is bool &&
@@ -128,14 +136,14 @@ service cloud.firestore {
         data.updateCode is string && data.updateCode.size() >= 2 && data.updateCode.size() <= 64 &&
         data.updateCode.matches('^[A-Za-z0-9._-]+$') &&
         isValidId(data.projectId) &&
-        data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100 &&
-        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        isValidNonEmptyText(data.projectName, 100) &&
+        isValidNonEmptyText(data.description, 1000) &&
         (!('formattedDescription' in data) || (data.formattedDescription is string && data.formattedDescription.size() <= 4000)) &&
-        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        isValidNonEmptyText(data.category, 40) &&
         (!('preset' in data) || (data.preset is string && data.preset.size() <= 80)) &&
         data.published is bool &&
         isValidId(data.authorId) &&
-        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        isValidNonEmptyText(data.authorName, 80) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -144,7 +152,8 @@ service cloud.firestore {
       return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt']) &&
         data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt']) &&
         isValidEmailId(data.email) &&
-        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        data.email == data.email.lower() &&
+        isValidNonEmptyText(data.label, 80) &&
         isValidId(data.addedBy) &&
         data.createdAt is timestamp;
     }
@@ -206,11 +215,14 @@ service cloud.firestore {
         ]) &&
         data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
         data.fileName.matches('^[a-zA-Z0-9._-]+$') &&
-        data.folder is string && data.folder.size() >= 1 && data.folder.size() <= 64 &&
+        !data.fileName.matches('.*\\.\\..*') &&
+        isValidNonEmptyText(data.folder, 64) &&
+        !data.folder.matches('.*\\.\\..*') &&
+        !data.folder.matches('.*[<>:"|?*\\\\].*') &&
         data.description is string && data.description.size() <= 300 &&
         data.payload is map &&
         data.payload.keys().size() <= 100 &&
-        data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 900000 &&
+        data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 900000 &&
         data.published is bool &&
         isValidId(data.uploadedBy) &&
         data.createdAt is timestamp &&
@@ -227,11 +239,11 @@ service cloud.firestore {
           'realtimePushes', 'bytesWritten', 'updatedBy', 'updatedAt'
         ]) &&
         isValidDateKey(data.dateKey) &&
-        data.reads is number && data.reads >= 0 && data.reads <= 1000000000 &&
-        data.writes is number && data.writes >= 0 && data.writes <= 1000000000 &&
-        data.deletes is number && data.deletes >= 0 && data.deletes <= 1000000000 &&
-        data.realtimePushes is number && data.realtimePushes >= 0 && data.realtimePushes <= 1000000000 &&
-        data.bytesWritten is number && data.bytesWritten >= 0 && data.bytesWritten <= 1000000000 &&
+        data.reads is int && data.reads >= 0 && data.reads <= 1000000000 &&
+        data.writes is int && data.writes >= 0 && data.writes <= 1000000000 &&
+        data.deletes is int && data.deletes >= 0 && data.deletes <= 1000000000 &&
+        data.realtimePushes is int && data.realtimePushes >= 0 && data.realtimePushes <= 1000000000 &&
+        data.bytesWritten is int && data.bytesWritten >= 0 && data.bytesWritten <= 1000000000 &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -249,7 +261,7 @@ service cloud.firestore {
         ]) &&
         data.extensionId is string && data.extensionId.size() >= 1 && data.extensionId.size() <= 64 &&
         data.extensionId.matches('^[a-zA-Z0-9_-]+$') &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidNonEmptyText(data.name, 100) &&
         data.description is string && data.description.size() <= 300 &&
         data.category in ['themes', 'security', 'mobile', 'system'] &&
         data.enabled is bool &&
@@ -275,7 +287,7 @@ service cloud.firestore {
         data.announcementText is string && data.announcementText.size() <= 300 &&
         data.readOnlyNoticeMode is bool &&
         data.defaultProjectScope in ['today', 'month', 'year', 'all'] &&
-        data.updatesQueryLimit is number && data.updatesQueryLimit >= 50 && data.updatesQueryLimit <= 500 &&
+        data.updatesQueryLimit is int && data.updatesQueryLimit >= 50 && data.updatesQueryLimit <= 500 &&
         data.strictSecurityMode is bool &&
         data.publicConfig == true &&
         isValidId(data.updatedBy) &&
@@ -286,11 +298,11 @@ service cloud.firestore {
       return box is map &&
         box.keys().hasAll(['id', 'name', 'tone', 'title', 'body']) &&
         box.keys().hasOnly(['id', 'name', 'tone', 'title', 'body', 'metaLabel', 'placement']) &&
-        box.id is string && box.id.size() >= 1 && box.id.size() <= 64 &&
-        box.name is string && box.name.size() >= 1 && box.name.size() <= 80 &&
+        isValidId(box.id) && box.id.size() <= 64 &&
+        isValidNonEmptyText(box.name, 80) &&
         box.tone in ['info', 'warning', 'alert', 'success', 'note'] &&
-        box.title is string && box.title.size() >= 1 && box.title.size() <= 120 &&
-        box.body is string && box.body.size() >= 1 && box.body.size() <= 600 &&
+        isValidNonEmptyText(box.title, 120) &&
+        isValidNonEmptyText(box.body, 600) &&
         (!('metaLabel' in box) || (box.metaLabel is string && box.metaLabel.size() <= 160)) &&
         (!('placement' in box) || box.placement in ['top', 'bottom']);
     }
@@ -312,14 +324,14 @@ service cloud.firestore {
           'includeSummaryBanner', 'publicPreset', 'createdBy',
           'createdAt', 'updatedAt'
         ]) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isValidNonEmptyText(data.name, 80) &&
         data.description is string && data.description.size() <= 240 &&
-        data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 120 &&
+        isValidNonEmptyText(data.reportTitle, 120) &&
         data.periodMode in ['day', 'last7days', 'last30days', 'last90days', 'month', 'year', 'all'] &&
         data.selectedDay is string && data.selectedDay.size() <= 10 &&
         (data.selectedDay == '' || isValidDateKey(data.selectedDay)) &&
-        data.selectedMonth is number && data.selectedMonth >= 1 && data.selectedMonth <= 12 &&
-        data.selectedYear is number && data.selectedYear >= 2000 && data.selectedYear <= 2100 &&
+        data.selectedMonth is int && data.selectedMonth >= 1 && data.selectedMonth <= 12 &&
+        data.selectedYear is int && data.selectedYear >= 2000 && data.selectedYear <= 2100 &&
         isValidId(data.projectId) &&
         data.categories is list &&
         data.categories.size() <= 12 &&
@@ -366,7 +378,7 @@ service cloud.firestore {
           'sortOrder', 'published', 'isSystemDefault',
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        isValidNonEmptyText(data.name, 40) &&
         data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 40 &&
         data.slug.matches('^[a-z0-9_-]+$') &&
         data.description is string && data.description.size() <= 200 &&
@@ -389,9 +401,9 @@ service cloud.firestore {
           'boxTone', 'boxTitle',
           'published', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-        data.descriptionTemplate is string && data.descriptionTemplate.size() >= 1 && data.descriptionTemplate.size() <= 1000 &&
-        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        isValidNonEmptyText(data.name, 80) &&
+        isValidNonEmptyText(data.descriptionTemplate, 1000) &&
+        isValidNonEmptyText(data.category, 40) &&
         data.projectId is string && (data.projectId == '' || isValidId(data.projectId)) &&
         (!('boxTone' in data) || data.boxTone in ['info', 'warning', 'alert', 'success', 'note']) &&
         (!('boxTitle' in data) || (data.boxTitle is string && data.boxTitle.size() <= 120)) &&
@@ -413,10 +425,10 @@ service cloud.firestore {
           'authorId', 'authorName', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.shareUid) &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isValidNonEmptyText(data.title, 120) &&
         data.subtitle is string && data.subtitle.size() <= 240 &&
         data.motto is string && data.motto.size() <= 160 &&
-        data.bodyFormatted is string && data.bodyFormatted.size() >= 1 && data.bodyFormatted.size() <= 6000 &&
+        isValidNonEmptyText(data.bodyFormatted, 6000) &&
         data.featuredProjectIds is list &&
         data.featuredProjectIds.size() <= 8 &&
         (data.featuredProjectIds.size() == 0 || (
@@ -426,7 +438,7 @@ service cloud.firestore {
         data.includeLiveMetrics is bool &&
         data.published is bool &&
         isValidId(data.authorId) &&
-        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        isValidNonEmptyText(data.authorName, 80) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -436,10 +448,11 @@ service cloud.firestore {
         item.keys().hasAll(['id', 'title', 'url', 'iconKey', 'x', 'y', 'source']) &&
         item.keys().hasOnly(['id', 'title', 'url', 'iconKey', 'x', 'y', 'source']) &&
         isValidId(item.id) &&
-        item.title is string && item.title.size() >= 1 && item.title.size() <= 80 &&
+        isValidNonEmptyText(item.title, 80) &&
         item.url is string && item.url.size() >= 1 && item.url.size() <= 500 &&
-        item.url.matches('^(https?://|internal://).*$') &&
+        item.url.matches('^(https?://[^\\s<>"]+|internal://[a-zA-Z0-9/_-]+)$') &&
         item.iconKey is string && item.iconKey.size() <= 300 &&
+        (item.iconKey.matches('^[a-zA-Z0-9_-]*$') || item.iconKey.matches('^https?://[^\\s<>"]+$')) &&
         item.x is int && item.x >= 0 && item.x <= 15 &&
         item.y is int && item.y >= 0 && item.y <= 15 &&
         item.source in ['default', 'custom', 'dynamic', 'internal'];
@@ -493,7 +506,8 @@ service cloud.firestore {
           (
             !exists(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)) &&
             existsAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)) &&
-            getAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)).data.projectId == projectId
+            getAfter(/databases/$(database)/documents/project_prefixes/$(incoming().prefix)).data.projectId == projectId &&
+            !existsAfter(/databases/$(database)/documents/project_prefixes/$(existing().prefix))
           )
         );
 
@@ -564,8 +578,8 @@ service cloud.firestore {
       allow get: if isVerified() &&
         isValidEmailId(inviteEmail) &&
         request.auth.token.email is string &&
-        (request.auth.token.email.lower() == inviteEmail.lower() || isAdmin());
-      allow list: if isPortalAuthenticated() && isAdmin();
+        (request.auth.token.email.lower() == inviteEmail.lower() || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
 
       allow create: if isVerified() &&
         isValidEmailId(inviteEmail) &&
@@ -574,15 +588,14 @@ service cloud.firestore {
         incoming().email == inviteEmail &&
         incoming().addedBy == request.auth.uid &&
         incoming().createdAt == request.time &&
-        isPortalAuthenticated() &&
-        isAdmin();
+        isBootstrappedAdmin();
 
       allow update: if false;
 
       allow delete: if isValidEmailId(inviteEmail) &&
-        inviteEmail.lower() != 'pedrohenriquecardonaperes@gmail.com' &&
-        isPortalAuthenticated() &&
-        isAdmin();
+        inviteEmail == inviteEmail.lower() &&
+        inviteEmail != 'pedrohenriquecardonaperes@gmail.com' &&
+        isBootstrappedAdmin();
     }
 
     match /user_totp/{userId} {
@@ -613,11 +626,7 @@ service cloud.firestore {
         incoming().lastVerifiedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']);
 
-      allow delete: if isValidId(userId) &&
-        (
-          isBootstrappedAdmin() ||
-          (isPortalAuthenticated() && isAdmin() && existing().email.lower() != 'pedrohenriquecardonaperes@gmail.com')
-        );
+      allow delete: if isValidId(userId) && isBootstrappedAdmin();
     }
 
     match /admin_totp/{userId} {
@@ -651,19 +660,15 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']) &&
         isInvitedAdminEmail();
 
-      allow delete: if isValidId(userId) &&
-        (
-          isBootstrappedAdmin() ||
-          (isPortalAuthenticated() && isAdmin() && existing().email.lower() != 'pedrohenriquecardonaperes@gmail.com')
-        );
+      allow delete: if isValidId(userId) && isBootstrappedAdmin();
     }
 
     match /admin_totp_status/{inviteEmail} {
       allow get: if isVerified() &&
         isValidEmailId(inviteEmail) &&
         request.auth.token.email is string &&
-        (request.auth.token.email.lower() == inviteEmail.lower() || isAdmin());
-      allow list: if isPortalAuthenticated() && isAdmin();
+        (request.auth.token.email.lower() == inviteEmail.lower() || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
 
       allow create: if isVerified() &&
         isValidEmailId(inviteEmail) &&
@@ -678,12 +683,14 @@ service cloud.firestore {
         incoming().lastVerifiedAt == request.time &&
         isInvitedAdminEmail() &&
         existsAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)) &&
-        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true;
+        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true &&
+        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt == request.time;
 
       allow update: if isVerified() &&
         isValidEmailId(inviteEmail) &&
+        inviteEmail == inviteEmail.lower() &&
         request.auth.token.email is string &&
-        request.auth.token.email.lower() == inviteEmail.lower() &&
+        request.auth.token.email.lower() == inviteEmail &&
         isValidAdminTotpStatus(incoming()) &&
         incoming().email == existing().email &&
         incoming().uid == existing().uid &&
@@ -693,13 +700,10 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['lastVerifiedAt']) &&
         isInvitedAdminEmail() &&
         existsAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)) &&
-        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true;
+        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.enabled == true &&
+        getAfter(/databases/$(database)/documents/admin_totp/$(request.auth.uid)).data.lastVerifiedAt == request.time;
 
-      allow delete: if isValidEmailId(inviteEmail) &&
-        (
-          isBootstrappedAdmin() ||
-          (isPortalAuthenticated() && isAdmin() && inviteEmail.lower() != 'pedrohenriquecardonaperes@gmail.com')
-        );
+      allow delete: if isValidEmailId(inviteEmail) && isBootstrappedAdmin();
     }
 
     match /json_files/{fileId} {
@@ -753,10 +757,20 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'reads', 'writes', 'deletes', 'realtimePushes', 'bytesWritten', 'updatedBy', 'updatedAt'
         ]) &&
-        isPortalAuthenticated() &&
-        isAdmin();
+        (
+          isBootstrappedAdmin() ||
+          (
+            isPortalAuthenticated() &&
+            isAdmin() &&
+            incoming().reads >= existing().reads &&
+            incoming().writes >= existing().writes &&
+            incoming().deletes >= existing().deletes &&
+            incoming().realtimePushes >= existing().realtimePushes &&
+            incoming().bytesWritten >= existing().bytesWritten
+          )
+        );
 
-      allow delete: if isValidDateKey(dateKey) && isPortalAuthenticated() && isAdmin();
+      allow delete: if isValidDateKey(dateKey) && isBootstrappedAdmin();
     }
 
     // Real-time site extensions: loaded before opening portal; managed strictly by the first administrator
@@ -831,7 +845,8 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         isPortalAuthenticated() &&
-        isAdmin();
+        isAdmin() &&
+        (incoming().projectId == 'all' || existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId)));
 
       allow update: if isVerified() &&
         isValidId(presetId) &&
@@ -848,7 +863,12 @@ service cloud.firestore {
           'includeSummaryBanner', 'publicPreset', 'updatedAt'
         ]) &&
         isPortalAuthenticated() &&
-        isAdmin();
+        isAdmin() &&
+        (
+          incoming().projectId == existing().projectId ||
+          incoming().projectId == 'all' ||
+          existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId))
+        );
 
       allow delete: if isValidId(presetId) && isPortalAuthenticated() && isAdmin();
     }
@@ -864,8 +884,10 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isPortalAuthenticated() &&
-        isAdmin();
+        (
+          isBootstrappedAdmin() ||
+          (isPortalAuthenticated() && isAdmin() && incoming().isSystemDefault == false)
+        );
 
       allow update: if isVerified() &&
         isValidId(categoryId) &&
@@ -899,7 +921,8 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         isPortalAuthenticated() &&
-        isAdmin();
+        isAdmin() &&
+        (incoming().projectId == '' || existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId)));
 
       allow update: if isVerified() &&
         isValidId(presetId) &&
@@ -913,7 +936,12 @@ service cloud.firestore {
           'published', 'updatedAt'
         ]) &&
         isPortalAuthenticated() &&
-        isAdmin();
+        isAdmin() &&
+        (
+          incoming().projectId == existing().projectId ||
+          incoming().projectId == '' ||
+          existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId))
+        );
 
       allow delete: if isValidId(presetId) && isPortalAuthenticated() && isAdmin();
     }

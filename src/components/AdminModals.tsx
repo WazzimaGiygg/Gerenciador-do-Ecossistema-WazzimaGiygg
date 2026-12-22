@@ -473,6 +473,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({ onClose, onImpor
 };
 
 interface AdminManagerModalProps {
+  isPrimaryAdmin: boolean;
   bootstrappedEmail: string;
   invites: AdminInviteRecord[];
   totpStatuses: AdminTotpStatusRecord[];
@@ -483,6 +484,7 @@ interface AdminManagerModalProps {
 }
 
 export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
+  isPrimaryAdmin,
   bootstrappedEmail,
   invites,
   totpStatuses,
@@ -498,6 +500,7 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isPrimaryAdmin) return;
     setError(null);
     const normalized = email.trim().toLowerCase();
     const trimmedLabel = label.trim() || normalized.split('@')[0];
@@ -546,40 +549,46 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
-          <form onSubmit={handleAdd} className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
-            <p className="text-xs font-medium text-slate-700">
-              Autorizar novo administrador (deverá ativar o Google Autenticador no primeiro login)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="email@gmail.com"
-                required
-                className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-              <input
-                type="text"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="Nome / Cargo (opcional)"
-                maxLength={80}
-                className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
+          {isPrimaryAdmin ? (
+            <form onSubmit={handleAdd} className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+              <p className="text-xs font-medium text-slate-700">
+                Autorizar novo administrador (deverá ativar o Google Autenticador no primeiro login)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="email@gmail.com"
+                  required
+                  className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+                <input
+                  type="text"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="Nome / Cargo (opcional)"
+                  maxLength={80}
+                  className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                {error ? <span className="text-xs text-red-700">{error}</span> : <span />}
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {saving ? 'Adicionando...' : 'Autorizar Admin'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 text-xs text-amber-900">
+              Por segurança, somente o primeiro administrador pode visualizar a lista completa, autorizar ou revogar administradores e resetar o 2FA.
             </div>
-            <div className="flex items-center justify-between gap-2">
-              {error ? <span className="text-xs text-red-700">{error}</span> : <span />}
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                {saving ? 'Adicionando...' : 'Autorizar Admin'}
-              </button>
-            </div>
-          </form>
+          )}
 
           <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-60 overflow-y-auto">
             <div className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-emerald-50/40">
@@ -592,41 +601,42 @@ export const AdminManagerModal: React.FC<AdminManagerModalProps> = ({
               <span className="text-[11px] font-medium text-emerald-800 shrink-0">Principal</span>
             </div>
 
-            {invites.map((inv) => {
-              const totpStatus = totpStatuses.find((s) => s.email === inv.email);
-              return (
-                <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-slate-900 truncate">{inv.email}</p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {inv.label} ·{' '}
-                      <span className={totpStatus?.enabled ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
-                        {totpStatus?.enabled ? 'Google Autenticador ativo' : 'Aguardando ativação 2FA'}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {totpStatus?.enabled && (
+            {isPrimaryAdmin &&
+              invites.map((inv) => {
+                const totpStatus = totpStatuses.find((s) => s.email === inv.email);
+                return (
+                  <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-900 truncate">{inv.email}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {inv.label} ·{' '}
+                        <span className={totpStatus?.enabled ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                          {totpStatus?.enabled ? 'Google Autenticador ativo' : 'Aguardando ativação 2FA'}
+                        </span>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {totpStatus?.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => void onResetAdminTotp(inv.email, totpStatus.uid)}
+                          className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
+                        >
+                          Resetar 2FA
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void onResetAdminTotp(inv.email, totpStatus.uid)}
-                        className="px-2 py-1 text-[11px] font-medium text-slate-600 bg-slate-100 rounded hover:bg-slate-200 cursor-pointer"
+                        onClick={() => void onRemoveAdmin(inv.id)}
+                        title="Revogar acesso"
+                        className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                       >
-                        Resetar 2FA
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void onRemoveAdmin(inv.id)}
-                      title="Revogar acesso"
-                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </div>
       </div>

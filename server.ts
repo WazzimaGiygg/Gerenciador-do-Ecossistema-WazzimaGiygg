@@ -138,7 +138,7 @@ const BLOCKED_ARCHIVE_QUERY =
   /(?:^|[?&])(?:__wb_method|wb_replay|wb_playback|timemap|timegate)=|(?:^|[?&](?:url|uri|target|src|archive|wb|wb_url)=)[^&]*(?:web\.archive\.org|archive\.org\/web|archive-it\.org|archive\.today|archive\.is|archive\.ph|perma\.cc|ghostarchive\.org|mementoweb\.org)/i;
 
 const AI_STUDIO_FRAME_ANCESTORS_CSP =
-  "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com;";
+  "frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com; base-uri 'self'; object-src 'none';";
 
 const STRICT_X_ROBOTS_TAG_DIRECTIVES = [
   'noindex, nofollow, noarchive, nosnippet, nocache, noimageindex, noimageai, noai, max-snippet:0, max-image-preview:none, max-video-preview:0',

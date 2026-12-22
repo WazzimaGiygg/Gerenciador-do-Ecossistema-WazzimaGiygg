@@ -252,7 +252,7 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
           sizeBytes: computeFirestoreDocBytes('admin_invites', inv.id, raw),
           payloadBytes: computeJsonBytes(raw),
           updatedAtLabel: formatTs(inv.createdAt),
-          deletable: true,
+          deletable: isPrimaryAdmin,
           rawObject: raw,
         });
       }
@@ -278,14 +278,14 @@ export const DatabaseManagementPanel: React.FC<DatabaseManagementPanelProps> = (
           sizeBytes: computeFirestoreDocBytes('usage_logs', log.id, raw),
           payloadBytes: computeJsonBytes(raw),
           updatedAtLabel: formatTs(log.updatedAt),
-          deletable: true,
+          deletable: isPrimaryAdmin,
           rawObject: raw,
         });
       }
     }
 
     return docs;
-  }, [projects, updates, jsonFiles, adminInvites, usageLogs, isAdmin]);
+  }, [projects, updates, jsonFiles, adminInvites, usageLogs, isAdmin, isPrimaryAdmin]);
 
   const storageBreakdown = useMemo(() => {
     const collections: ManagedCollectionName[] = isAdmin

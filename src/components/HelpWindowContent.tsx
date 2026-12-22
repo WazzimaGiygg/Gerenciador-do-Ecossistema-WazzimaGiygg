@@ -51,18 +51,24 @@ const REPOSITORY_README_TEXT = `# Central de Updates · WazzimaGiygg Desktop
 Plataforma unificada de acompanhamento operacional, governança administrativa e ambiente de área de trabalho web (OS Workspace) para o ecossistema WazzimaGiygg.
 
 ## 1. Arquitetura & Stack
-- Frontend: React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons, jsPDF
-- Backend: Node.js + Express (server.ts) com proteção anti-Wayback e verificação de nós de saída Tor (/api/security/tor-check)
-- Persistência: Firebase Authentication (e-mail verificado + 2FA TOTP) e Cloud Firestore
+- Frontend: React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons, Motion, jsPDF, QRCode
+- Backend: Node.js + Express (server.ts) com CSP (base-uri 'self'; object-src 'none'), proteção anti-Wayback e verificação de nós de saída Tor (/api/security/tor-check)
+- Persistência: Firebase Authentication (e-mail verificado + 2FA TOTP com comparação em tempo constante) e Cloud Firestore (16 coleções com validação rígida em firestore.rules)
 
 ## 2. Segurança & Barreiras Ativas
 - Login obrigatório para leitura de qualquer dado operacional
-- Bloqueio Anti-Wayback Machine (headers HTTP, X-Robots-Tag noarchive, Clear-Site-Data, bloqueio de crawlers)
+- Menor privilégio: 1º Administrador exclusivo para convites/remoção de admins, equipe, reset de 2FA, categorias padrão, projetos, extensões e exclusão de usage_logs
+- Ocultação para motores de busca & Anti-Wayback Machine (X-Robots-Tag, robots.txt, 410 Gone para sitemaps/feeds, Cache-Control: no-store, Clear-Site-Data, meta tags limpas)
 - Barreiras contra Tor, Mullvad, Tails, I2P e detecção de ResistFingerprinting / Canvas / WebRTC
+- Aviso de compatibilidade Chrome & Chromium (ChromiumCompatibilityGate)
+- Bloqueio de iframe de mesma origem em atalhos do Desktop, proteção contra path traversal e sanitização de JSON/CSV em lotes
 - Portal LGPD com inspeção de armazenamento local e higienização de sessão
 
 ## 3. Aplicativos do Desktop OS
 - Planilha em Tempo Real & Relatório Diário com exportação PDF
+- Editor de Texto (Word) com impressão isolada (#wzm-print-portal) e salvamento em json_files/documentos-word
+- Editor de Imagens (MS Paint) com exportação JSON, PNG, JPG e GIF e salvamento em json_files/modelos-paint
+- 14 Temas visuais com animação de boot & 16 Papéis de Parede (6 cenários, 6 gradientes e 4 padrões geométricos)
 - Ecossistema WazzimaGiygg compartilhável por UID (?eco=<uid>)
 - Monitor de Commits GitHub & Gestão das 3 Wikis
 - Explorador de Arquivos Unificado:
@@ -73,11 +79,12 @@ Plataforma unificada de acompanhamento operacional, governança administrativa e
 - Campo Minado clássico & Central de Ajuda / README
 
 ## 4. Comandos do Repositório
-- npm install        Instala dependências
-- npm run dev        Inicia servidor Express + Vite na porta 3000
-- npm run build      Gera bundle de produção em dist/
-- npm run lint       Verifica tipos TypeScript (tsc --noEmit)
-- npm run start      Executa servidor em modo produção`;
+- npm install                Instala dependências
+- npm run dev                Inicia servidor Express + Vite na porta 3000
+- npm run build              Gera bundle de produção em dist/
+- npm run lint               Verifica tipos TypeScript (tsc --noEmit)
+- npm run start              Executa servidor em modo produção
+- npx eslint firestore.rules Valida regras de segurança do Firestore`;
 
 export const HelpWindowContent: React.FC<HelpWindowContentProps> = ({
   onOpenApp,

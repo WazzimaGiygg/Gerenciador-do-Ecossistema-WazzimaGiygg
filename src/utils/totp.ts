@@ -84,18 +84,33 @@ async function generateTotpForCounter(secret: string, counter: number): Promise<
   return String(otp).padStart(6, '0');
 }
 
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export async function verifyTotpCode(secret: string, rawCode: string, windowSteps = 1): Promise<boolean> {
+  const normalizedSecret = (secret || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  if (normalizedSecret.length < 16 || normalizedSecret.length > 64) {
+    return false;
+  }
+
   const normalized = rawCode.replace(/\s+/g, '');
   if (!/^\d{6}$/.test(normalized)) {
     return false;
   }
 
   const currentCounter = Math.floor(Date.now() / 1000 / 30);
+  let matched = false;
   for (let delta = -windowSteps; delta <= windowSteps; delta += 1) {
-    const candidate = await generateTotpForCounter(secret, currentCounter + delta);
-    if (candidate === normalized) {
-      return true;
+    const candidate = await generateTotpForCounter(normalizedSecret, currentCounter + delta);
+    if (constantTimeEquals(candidate, normalized)) {
+      matched = true;
     }
   }
-  return false;
+  return matched;
 }

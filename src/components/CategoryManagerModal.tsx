@@ -10,6 +10,7 @@ import {
 } from '../utils/siteCategories';
 
 interface CategoryManagerModalProps {
+  isPrimaryAdmin?: boolean;
   categories: ResolvedCategoryItem[];
   updates: UpdateRecord[];
   onSaveCategory: (payload: {
@@ -28,6 +29,7 @@ interface CategoryManagerModalProps {
 }
 
 export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
+  isPrimaryAdmin = true,
   categories,
   updates,
   onSaveCategory,
@@ -211,15 +213,21 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                 {unpersistedDefaultsCount} categoria(s) padrão ainda não estão gravadas na coleção{' '}
                 <span className="font-mono font-medium">categories</span> do Firebase.
               </span>
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={() => void handleSeedClick()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
-                {seeding ? 'Sincronizando...' : 'Sincronizar Padrões'}
-              </button>
+              {isPrimaryAdmin ? (
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => void handleSeedClick()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${seeding ? 'animate-spin' : ''}`} />
+                  {seeding ? 'Sincronizando...' : 'Sincronizar Padrões'}
+                </button>
+              ) : (
+                <span className="text-[11px] font-medium text-amber-800">
+                  Sincronização restrita ao 1º Administrador.
+                </span>
+              )}
             </div>
           )}
 

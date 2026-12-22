@@ -820,7 +820,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
           payloadBytes: computeJsonBytes(raw),
           updatedAtLabel: formatTs(inv.createdAt),
           updatedAtMs: inv.createdAt ? inv.createdAt.toMillis() : 0,
-          deletable: Boolean(onDeleteDocument),
+          deletable: isPrimaryAdmin && Boolean(onDeleteDocument),
           rawObject: raw,
         });
       }
@@ -851,7 +851,7 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
           payloadBytes: computeJsonBytes(raw),
           updatedAtLabel: formatTs(log.updatedAt),
           updatedAtMs: log.updatedAt ? log.updatedAt.toMillis() : 0,
-          deletable: Boolean(onDeleteDocument),
+          deletable: isPrimaryAdmin && Boolean(onDeleteDocument),
           rawObject: raw,
         });
       }

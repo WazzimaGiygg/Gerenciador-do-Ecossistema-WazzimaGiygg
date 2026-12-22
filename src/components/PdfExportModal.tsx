@@ -663,7 +663,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           ? sanitizeTextForDisplay(box.metaLabel, BLUEPRINT_LIMITS.INFOBOX_META_MAX)
           : '';
         return {
-          id: box.id.slice(0, 64),
+          id: BLUEPRINT_LIMITS.DOC_ID_PATTERN.test(box.id)
+            ? box.id.slice(0, 64)
+            : makeSafeDocId(box.id || 'infobox').slice(0, 64),
           name: sanitizeTextForDisplay(box.name, BLUEPRINT_LIMITS.PRESET_NAME_MAX) || 'Informação',
           tone: box.tone,
           title: sanitizeTextForDisplay(box.title, BLUEPRINT_LIMITS.INFOBOX_TITLE_MAX) || 'Informação',
@@ -679,8 +681,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       reportTitle: cleanTitle,
       periodMode,
       selectedDay: periodMode === 'day' ? selectedDay || todayIso : '',
-      selectedMonth: Math.min(12, Math.max(1, Number(selectedMonth) || 1)),
-      selectedYear: Math.min(2100, Math.max(2000, Number(selectedYear) || now.getFullYear())),
+      selectedMonth: Math.min(12, Math.max(1, Math.round(Number(selectedMonth) || 1))),
+      selectedYear: Math.min(2100, Math.max(2000, Math.round(Number(selectedYear) || now.getFullYear()))),
       projectId: safeProjectId,
       categories: categories.slice(0, 12),
       presets: selectedUpdatePresets.slice(0, 12),

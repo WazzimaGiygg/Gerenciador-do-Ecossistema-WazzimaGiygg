@@ -44,11 +44,18 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
         normalizedMap = { rootValue: parsed };
       }
       const sizeBytes = computeJsonBytes(normalizedMap);
+      const topLevelKeys = Object.keys(normalizedMap).length;
+      let validationError: string | null = null;
+      if (sizeBytes > BLUEPRINT_LIMITS.JSON_MAX_BYTES) {
+        validationError = 'Excede o limite de 900 KB por documento.';
+      } else if (topLevelKeys > 100) {
+        validationError = `O JSON tem ${topLevelKeys} chaves no nível principal (máximo permitido: 100).`;
+      }
       return {
         valid: true,
         payload: normalizedMap,
         sizeBytes,
-        error: sizeBytes > BLUEPRINT_LIMITS.JSON_MAX_BYTES ? 'Excede o limite de 900 KB por documento.' : null,
+        error: validationError,
       };
     } catch (err) {
       return {
@@ -85,9 +92,15 @@ export const JsonUploadModal: React.FC<JsonUploadModalProps> = ({ onClose, onSav
     if (
       !trimmedName ||
       trimmedName.length > BLUEPRINT_LIMITS.JSON_FILE_NAME_MAX ||
-      !BLUEPRINT_LIMITS.JSON_FILE_NAME_PATTERN.test(trimmedName)
+      !BLUEPRINT_LIMITS.JSON_FILE_NAME_PATTERN.test(trimmedName) ||
+      trimmedName.includes('..')
     ) {
-      setSubmitError('Nome do arquivo deve usar apenas letras, números, ".", "_" ou "-".');
+      setSubmitError('Nome do arquivo deve usar apenas letras, números, ".", "_" ou "-" (sem "..").');
+      return;
+    }
+
+    if (trimmedFolder.includes('..') || /[<>:"|?*\\]/.test(trimmedFolder)) {
+      setSubmitError('A pasta destino contém caracteres não permitidos (como ".." ou barras invertidas).');
       return;
     }
 

@@ -47,6 +47,6 @@
   Origin-Agent-Cluster: ?1
   X-DNS-Prefetch-Control: off
   Cross-Origin-Opener-Policy: unsafe-none
-  Content-Security-Policy: frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com;
+  Content-Security-Policy: frame-ancestors 'self' https://aistudio.google.com https://*.aistudio.google.com https://makersuite.google.com https://*.usercontent.goog https://*.googleusercontent.com; base-uri 'self'; object-src 'none';
   X-Privacy-Compliance: LGPD-13709-2018; MarcoCivil-12965-2014
 */
