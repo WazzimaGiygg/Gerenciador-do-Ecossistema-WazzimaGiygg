@@ -991,8 +991,8 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
         desktopAreaRef.current?.clientHeight ||
         (typeof window !== 'undefined' ? window.innerHeight - 48 : 680);
       const isNarrowViewport = areaWidth < 768;
-      const defaultW = Math.min(920, Math.max(320, areaWidth - 72));
-      const defaultH = Math.min(600, Math.max(280, areaHeight - 56));
+      const defaultW = Math.min(1040, Math.max(320, areaWidth - 56));
+      const defaultH = Math.min(660, Math.max(300, areaHeight - 48));
 
       const nextWin: FloatingWindowItem = {
         id: winId,
@@ -2229,6 +2229,25 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                       updatesCount={updates.length}
                       projectsCount={projects.length}
                       shortcutsCount={shortcuts.length}
+                      shortcuts={shortcuts.map((s) => ({
+                        id: s.id,
+                        title: s.title,
+                        url: s.url,
+                        iconKey: s.iconKey,
+                        source: s.source,
+                      }))}
+                      availableApps={(Object.entries(INTERNAL_APP_META) as Array<
+                        [DesktopInternalAppId, { title: string; iconKey: string; mode: DesktopWindowMode }]
+                      >).map(([id, meta]) => ({
+                        id,
+                        title: meta.title,
+                        iconKey: meta.iconKey,
+                      }))}
+                      activeThemeName={activeTheme.name}
+                      userDisplayName={userDisplayName}
+                      userEmail={userEmail}
+                      isAuthenticated={isAuthenticated}
+                      isAdmin={isAdmin}
                       stackErrorAlert={stackErrorAlert}
                       onDismissStackError={() => setStackErrorAlert(null)}
                       renderWindowIcon={renderDesktopIcon}
@@ -2246,6 +2265,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
                         );
                         setActiveWindowId(win.id);
                       }}
+                      onOpenInternalApp={(appId) =>
+                        openInternalAppWindow(appId as DesktopInternalAppId)
+                      }
+                      onOpenUrl={(title, url, iconKey) => openWindowUrl(title, url, iconKey)}
                     />
                   </div>
                 ) : win.mode === 'live-updates' ? (
