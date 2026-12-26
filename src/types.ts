@@ -384,6 +384,10 @@ export type ActiveWorkspaceTab =
   | 'sistema'
   | 'apps'
   | 'word'
+  | 'calc'
+  | 'impress'
+  | 'draw'
+  | 'math'
   | 'paint'
   | 'minesweeper'
   | 'help';

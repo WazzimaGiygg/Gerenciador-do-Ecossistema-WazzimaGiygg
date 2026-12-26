@@ -8,8 +8,11 @@ export type WordBlockType =
   | 'heading2'
   | 'heading3'
   | 'quote'
+  | 'code'
   | 'bullet-list'
   | 'numbered-list'
+  | 'table'
+  | 'page-break'
   | 'divider';
 
 export type WordTextAlign = 'left' | 'center' | 'right' | 'justify';
@@ -20,6 +23,9 @@ export interface WordTextRun {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  sup?: boolean;
+  sub?: boolean;
+  href?: string;
   color?: string;
   highlight?: string;
   fontFamily?: string;
@@ -33,6 +39,7 @@ export interface WordBlock {
   indentLevel?: number;
   runs?: WordTextRun[];
   items?: WordTextRun[][];
+  rows?: WordTextRun[][][];
 }
 
 export interface WazzimaWordDocumentV1 {
@@ -46,6 +53,17 @@ export interface WazzimaWordDocumentV1 {
   createdAtIso: string;
   updatedAtIso: string;
   blocks: WordBlock[];
+  // Optional LibreOffice Writer metadata & page properties (backward-compatible)
+  subject?: string;
+  keywords?: string;
+  comments?: string;
+  lineSpacing?: number;
+  pageMarginMm?: number;
+  showHeader?: boolean;
+  headerText?: string;
+  showFooter?: boolean;
+  footerText?: string;
+  showPageNumbers?: boolean;
 }
 
 export interface WordDocumentStats {
@@ -53,9 +71,28 @@ export interface WordDocumentStats {
   chars: number;
   charsNoSpaces: number;
   paragraphs: number;
+  sentences: number;
+  readingMinutes: number;
+  estimatedPages: number;
+  readabilityScore: number;
 }
 
 export const WORD_FONT_OPTIONS: Array<{ label: string; value: string; cssStack: string }> = [
+  {
+    label: 'Liberation Serif',
+    value: 'Liberation Serif',
+    cssStack: '"Liberation Serif", "Times New Roman", Georgia, serif',
+  },
+  {
+    label: 'Liberation Sans',
+    value: 'Liberation Sans',
+    cssStack: '"Liberation Sans", Arial, Helvetica, sans-serif',
+  },
+  {
+    label: 'Liberation Mono',
+    value: 'Liberation Mono',
+    cssStack: '"Liberation Mono", "Courier New", monospace',
+  },
   { label: 'Calibri', value: 'Calibri', cssStack: 'Calibri, "Segoe UI", Arial, sans-serif' },
   { label: 'Arial', value: 'Arial', cssStack: 'Arial, Helvetica, sans-serif' },
   { label: 'Georgia', value: 'Georgia', cssStack: 'Georgia, "Times New Roman", serif' },
@@ -71,6 +108,49 @@ export const WORD_FONT_OPTIONS: Array<{ label: string; value: string; cssStack: 
     cssStack: '"Courier New", Courier, monospace',
   },
 ];
+
+export const WRITER_LINE_SPACING_OPTIONS = [1.0, 1.15, 1.5, 2.0] as const;
+
+export const WRITER_SPECIAL_CHAR_GROUPS: Array<{ label: string; chars: string[] }> = [
+  {
+    label: 'Editorial & Pontuação',
+    chars: ['§', '¶', '†', '‡', '•', '…', '–', '—', '«', '»', '“', '”', '‘', '’', '¡', '¿', '°'],
+  },
+  {
+    label: 'Símbolos & Moedas',
+    chars: ['©', '®', '™', '€', '£', '¥', '¢', '¤', '‰', '№', '✓', '✕', '★', '☆'],
+  },
+  {
+    label: 'Matemática & Lógica',
+    chars: ['±', '×', '÷', '≠', '≈', '≡', '≤', '≥', '∞', '√', '∑', '∏', '∫', '∂', '∇', '∈', '∉', '∅'],
+  },
+  {
+    label: 'Grego',
+    chars: ['α', 'β', 'γ', 'δ', 'ε', 'θ', 'λ', 'μ', 'π', 'ρ', 'σ', 'τ', 'φ', 'ω', 'Δ', 'Θ', 'Σ', 'Ω'],
+  },
+  {
+    label: 'Setas',
+    chars: ['←', '↑', '→', '↓', '↔', '↕', '⇐', '⇑', '⇒', '⇓', '⇔', '↩', '↪'],
+  },
+];
+
+export function sanitizeSafeHref(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(trimmed)) {
+    return trimmed.slice(0, 500);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href.slice(0, 500);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 export const WORD_FONT_SIZE_PT_OPTIONS = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36] as const;
 
@@ -278,6 +358,9 @@ function coalesceRuns(runs: WordTextRun[]): WordTextRun[] {
       Boolean(prev.italic) === Boolean(run.italic) &&
       Boolean(prev.underline) === Boolean(run.underline) &&
       Boolean(prev.strike) === Boolean(run.strike) &&
+      Boolean(prev.sup) === Boolean(run.sup) &&
+      Boolean(prev.sub) === Boolean(run.sub) &&
+      (prev.href || '') === (run.href || '') &&
       (prev.color || '') === (run.color || '') &&
       (prev.highlight || '') === (run.highlight || '') &&
       (prev.fontFamily || '') === (run.fontFamily || '') &&
@@ -290,6 +373,9 @@ function coalesceRuns(runs: WordTextRun[]): WordTextRun[] {
       if (run.italic) clean.italic = true;
       if (run.underline) clean.underline = true;
       if (run.strike) clean.strike = true;
+      if (run.sup) clean.sup = true;
+      if (run.sub) clean.sub = true;
+      if (run.href) clean.href = run.href;
       if (run.color) clean.color = run.color;
       if (run.highlight) clean.highlight = run.highlight;
       if (run.fontFamily) clean.fontFamily = run.fontFamily;
@@ -316,6 +402,10 @@ function sanitizeRunsArray(rawRuns: unknown, maxRuns = 400): WordTextRun[] {
     if (rec.italic === true) run.italic = true;
     if (rec.underline === true) run.underline = true;
     if (rec.strike === true) run.strike = true;
+    if (rec.sup === true) run.sup = true;
+    if (rec.sub === true) run.sub = true;
+    const href = sanitizeSafeHref(rec.href);
+    if (href) run.href = href;
     const color = sanitizeWordColor(rec.color);
     if (color) run.color = color;
     const highlight = sanitizeWordColor(rec.highlight);
@@ -340,6 +430,9 @@ function createRunDomNode(run: WordTextRun): Node {
     Boolean(run.italic) ||
     Boolean(run.underline) ||
     Boolean(run.strike) ||
+    Boolean(run.sup) ||
+    Boolean(run.sub) ||
+    Boolean(run.href) ||
     Boolean(run.color) ||
     Boolean(run.highlight) ||
     Boolean(run.fontFamily) ||
@@ -349,23 +442,42 @@ function createRunDomNode(run: WordTextRun): Node {
     return document.createTextNode(run.text);
   }
 
-  const span = document.createElement('span');
-  if (run.bold) span.style.fontWeight = 'bold';
-  if (run.italic) span.style.fontStyle = 'italic';
-  if (run.underline && run.strike) {
-    span.style.textDecoration = 'underline line-through';
-  } else if (run.underline) {
-    span.style.textDecoration = 'underline';
-  } else if (run.strike) {
-    span.style.textDecoration = 'line-through';
-  }
-  if (run.color) span.style.color = run.color;
-  if (run.highlight) span.style.backgroundColor = run.highlight;
-  if (run.fontFamily) span.style.fontFamily = getWordFontCssStack(run.fontFamily);
-  if (run.fontSizePt) span.style.fontSize = `${run.fontSizePt}pt`;
+  let wrapperTag: 'span' | 'a' | 'sup' | 'sub' = 'span';
+  const safeHref = run.href ? sanitizeSafeHref(run.href) : undefined;
+  if (safeHref) wrapperTag = 'a';
+  else if (run.sup) wrapperTag = 'sup';
+  else if (run.sub) wrapperTag = 'sub';
 
-  span.appendChild(document.createTextNode(run.text));
-  return span;
+  const el = document.createElement(wrapperTag);
+  if (wrapperTag === 'a' && safeHref) {
+    (el as HTMLAnchorElement).href = safeHref;
+    (el as HTMLAnchorElement).target = '_blank';
+    (el as HTMLAnchorElement).rel = 'noopener noreferrer';
+    el.style.color = run.color || '#185abd';
+    el.style.textDecoration = 'underline';
+  }
+  if (run.bold) el.style.fontWeight = 'bold';
+  if (run.italic) el.style.fontStyle = 'italic';
+  if (run.underline && run.strike) {
+    el.style.textDecoration = 'underline line-through';
+  } else if (run.underline) {
+    el.style.textDecoration = 'underline';
+  } else if (run.strike) {
+    el.style.textDecoration = 'line-through';
+  }
+  if (run.color && wrapperTag !== 'a') el.style.color = run.color;
+  if (run.highlight) el.style.backgroundColor = run.highlight;
+  if (run.fontFamily) el.style.fontFamily = getWordFontCssStack(run.fontFamily);
+  if (run.fontSizePt) el.style.fontSize = `${run.fontSizePt}pt`;
+
+  if (wrapperTag === 'a' && (run.sup || run.sub)) {
+    const inner = document.createElement(run.sup ? 'sup' : 'sub');
+    inner.appendChild(document.createTextNode(run.text));
+    el.appendChild(inner);
+  } else {
+    el.appendChild(document.createTextNode(run.text));
+  }
+  return el;
 }
 
 function appendRunsToElement(parent: HTMLElement, runs: WordTextRun[]): void {
@@ -408,6 +520,44 @@ export function populateEditorElementSafely(
       continue;
     }
 
+    if (block.type === 'page-break') {
+      const pb = document.createElement('div');
+      pb.setAttribute('data-page-break', 'true');
+      pb.setAttribute('contenteditable', 'false');
+      pb.className =
+        'my-6 border-t border-dashed border-sky-500 text-center text-[10px] font-mono text-sky-700 select-none lo-page-break';
+      const label = document.createElement('span');
+      label.className = 'px-2 bg-white relative -top-2';
+      label.textContent = 'Quebra de página';
+      pb.appendChild(label);
+      container.appendChild(pb);
+      continue;
+    }
+
+    if (block.type === 'table') {
+      const table = document.createElement('table');
+      table.className = 'w-full border-collapse my-3 text-[0.95em] lo-writer-table';
+      const tbody = document.createElement('tbody');
+      const rows = block.rows && block.rows.length > 0 ? block.rows : [[[{ text: '' }]]];
+      rows.forEach((rowCells, rIdx) => {
+        const tr = document.createElement('tr');
+        const cells = rowCells.length > 0 ? rowCells : [[{ text: '' }]];
+        cells.forEach((cellRuns) => {
+          const cell = document.createElement(rIdx === 0 ? 'th' : 'td');
+          cell.className =
+            rIdx === 0
+              ? 'border border-slate-400 bg-slate-100 px-2.5 py-1.5 text-left font-semibold align-top'
+              : 'border border-slate-300 px-2.5 py-1.5 align-top';
+          appendRunsToElement(cell, cellRuns);
+          tr.appendChild(cell);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      container.appendChild(table);
+      continue;
+    }
+
     if (block.type === 'bullet-list' || block.type === 'numbered-list') {
       const listEl = document.createElement(block.type === 'bullet-list' ? 'ul' : 'ol');
       listEl.className =
@@ -427,7 +577,7 @@ export function populateEditorElementSafely(
       continue;
     }
 
-    let tag: 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' = 'p';
+    let tag: 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'pre' = 'p';
     let className = 'my-1.5 leading-relaxed min-h-[1.4em]';
     if (block.type === 'heading1') {
       tag = 'h1';
@@ -441,7 +591,11 @@ export function populateEditorElementSafely(
     } else if (block.type === 'quote') {
       tag = 'blockquote';
       className =
-        'my-2.5 pl-3.5 py-1 border-l-2 border-sky-700 text-slate-700 italic bg-slate-50/70';
+        'my-2.5 px-3.5 py-2 border border-slate-200 rounded bg-slate-50/90 text-slate-700 italic';
+    } else if (block.type === 'code') {
+      tag = 'pre';
+      className =
+        'my-2.5 px-3.5 py-2.5 border border-slate-300 rounded bg-slate-100 font-mono text-[0.9em] text-slate-800 whitespace-pre-wrap';
     }
 
     const el = document.createElement(tag);
@@ -487,6 +641,12 @@ function collectInlineRunsFromNode(
   if (tag === 'i' || tag === 'em') nextStyle.italic = true;
   if (tag === 'u') nextStyle.underline = true;
   if (tag === 's' || tag === 'strike' || tag === 'del') nextStyle.strike = true;
+  if (tag === 'sup') nextStyle.sup = true;
+  if (tag === 'sub') nextStyle.sub = true;
+  if (tag === 'a') {
+    const safeHref = sanitizeSafeHref(el.getAttribute('href'));
+    if (safeHref) nextStyle.href = safeHref;
+  }
 
   if (tag === 'font') {
     const face = el.getAttribute('face');
@@ -558,6 +718,16 @@ export function extractDocumentFromEditorElement(
     fontFamily: string;
     fontSizePt: number;
     createdAtIso: string;
+    subject?: string;
+    keywords?: string;
+    comments?: string;
+    lineSpacing?: number;
+    pageMarginMm?: number;
+    showHeader?: boolean;
+    headerText?: string;
+    showFooter?: boolean;
+    footerText?: string;
+    showPageNumbers?: boolean;
   }
 ): WazzimaWordDocumentV1 {
   const blocks: WordBlock[] = [];
@@ -580,8 +750,33 @@ export function extractDocumentFromEditorElement(
     const el = child as HTMLElement;
     const tag = el.tagName.toLowerCase();
 
+    if (el.getAttribute('data-page-break') === 'true') {
+      blocks.push({ id: makeBlockId(), type: 'page-break' });
+      continue;
+    }
+
     if (tag === 'hr') {
       blocks.push({ id: makeBlockId(), type: 'divider' });
+      continue;
+    }
+
+    if (tag === 'table') {
+      const rows: WordTextRun[][][] = [];
+      const trs = el.querySelectorAll('tr');
+      trs.forEach((tr) => {
+        const cells: WordTextRun[][] = [];
+        Array.from(tr.children).forEach((cell) => {
+          const ct = cell.tagName.toLowerCase();
+          if (ct !== 'td' && ct !== 'th') return;
+          const rawRuns: WordTextRun[] = [];
+          collectInlineRunsFromNode(cell, {}, rawRuns);
+          cells.push(coalesceRuns(rawRuns));
+        });
+        if (cells.length > 0) rows.push(cells);
+      });
+      if (rows.length > 0) {
+        blocks.push({ id: makeBlockId(), type: 'table', rows });
+      }
       continue;
     }
 
@@ -608,6 +803,7 @@ export function extractDocumentFromEditorElement(
     else if (tag === 'h2') type = 'heading2';
     else if (tag === 'h3') type = 'heading3';
     else if (tag === 'blockquote') type = 'quote';
+    else if (tag === 'pre') type = 'code';
 
     const rawRuns: WordTextRun[] = [];
     collectInlineRunsFromNode(el, {}, rawRuns);
@@ -624,7 +820,7 @@ export function extractDocumentFromEditorElement(
   }
 
   const nowIso = new Date().toISOString();
-  return {
+  const doc: WazzimaWordDocumentV1 = {
     schema: WAZZIMA_WORD_JSON_SCHEMA,
     id: meta.id || `word_${Date.now().toString(36)}`,
     title: (meta.title || 'Documento sem título').trim().slice(0, 120) || 'Documento sem título',
@@ -639,6 +835,17 @@ export function extractDocumentFromEditorElement(
         ? blocks
         : [{ id: makeBlockId(), type: 'paragraph', align: 'left', runs: [{ text: '' }] }],
   };
+  if (meta.subject) doc.subject = meta.subject.slice(0, 200);
+  if (meta.keywords) doc.keywords = meta.keywords.slice(0, 200);
+  if (meta.comments) doc.comments = meta.comments.slice(0, 600);
+  if (typeof meta.lineSpacing === 'number') doc.lineSpacing = meta.lineSpacing;
+  if (typeof meta.pageMarginMm === 'number') doc.pageMarginMm = meta.pageMarginMm;
+  if (meta.showHeader !== undefined) doc.showHeader = meta.showHeader;
+  if (meta.headerText !== undefined) doc.headerText = meta.headerText.slice(0, 200);
+  if (meta.showFooter !== undefined) doc.showFooter = meta.showFooter;
+  if (meta.footerText !== undefined) doc.footerText = meta.footerText.slice(0, 200);
+  if (meta.showPageNumbers !== undefined) doc.showPageNumbers = meta.showPageNumbers;
+  return doc;
 }
 
 export function isWazzimaWordPayload(obj: unknown): obj is WazzimaWordDocumentV1 {
@@ -661,17 +868,36 @@ function sanitizeParsedWordV1(rec: Record<string, unknown>): WazzimaWordDocument
       rawType === 'heading2' ||
       rawType === 'heading3' ||
       rawType === 'quote' ||
+      rawType === 'code' ||
       rawType === 'bullet-list' ||
       rawType === 'numbered-list' ||
+      rawType === 'table' ||
+      rawType === 'page-break' ||
       rawType === 'divider'
         ? rawType
         : 'paragraph';
 
-    if (validType === 'divider') {
+    if (validType === 'divider' || validType === 'page-break') {
       blocks.push({
         id: typeof b.id === 'string' && b.id ? b.id.slice(0, 64) : makeBlockId(),
-        type: 'divider',
+        type: validType,
       });
+      continue;
+    }
+
+    if (validType === 'table') {
+      const rawRows = Array.isArray(b.rows) ? b.rows : [];
+      const rows = rawRows.slice(0, 200).map((row) => {
+        if (!Array.isArray(row)) return [[{ text: '' }]];
+        return row.slice(0, 24).map((cell) => sanitizeRunsArray(cell, 120));
+      });
+      if (rows.length > 0) {
+        blocks.push({
+          id: typeof b.id === 'string' && b.id ? b.id.slice(0, 64) : makeBlockId(),
+          type: 'table',
+          rows,
+        });
+      }
       continue;
     }
 
@@ -701,7 +927,7 @@ function sanitizeParsedWordV1(rec: Record<string, unknown>): WazzimaWordDocument
     });
   }
 
-  return {
+  const sanitized: WazzimaWordDocumentV1 = {
     schema: WAZZIMA_WORD_JSON_SCHEMA,
     id:
       typeof rec.id === 'string' && rec.id.trim()
@@ -725,6 +951,21 @@ function sanitizeParsedWordV1(rec: Record<string, unknown>): WazzimaWordDocument
         ? blocks
         : [{ id: makeBlockId(), type: 'paragraph', align: 'left', runs: [{ text: '' }] }],
   };
+  if (typeof rec.subject === 'string') sanitized.subject = rec.subject.slice(0, 200);
+  if (typeof rec.keywords === 'string') sanitized.keywords = rec.keywords.slice(0, 200);
+  if (typeof rec.comments === 'string') sanitized.comments = rec.comments.slice(0, 600);
+  if (typeof rec.lineSpacing === 'number' && Number.isFinite(rec.lineSpacing)) {
+    sanitized.lineSpacing = Math.min(3, Math.max(0.8, rec.lineSpacing));
+  }
+  if (typeof rec.pageMarginMm === 'number' && Number.isFinite(rec.pageMarginMm)) {
+    sanitized.pageMarginMm = Math.min(45, Math.max(8, Math.round(rec.pageMarginMm)));
+  }
+  if (typeof rec.showHeader === 'boolean') sanitized.showHeader = rec.showHeader;
+  if (typeof rec.headerText === 'string') sanitized.headerText = rec.headerText.slice(0, 200);
+  if (typeof rec.showFooter === 'boolean') sanitized.showFooter = rec.showFooter;
+  if (typeof rec.footerText === 'string') sanitized.footerText = rec.footerText.slice(0, 200);
+  if (typeof rec.showPageNumbers === 'boolean') sanitized.showPageNumbers = rec.showPageNumbers;
+  return sanitized;
 }
 
 export function parseImportedWordJson(
@@ -843,12 +1084,35 @@ export function parseImportedWordJson(
   };
 }
 
+function estimatePortugueseSyllables(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-záàâãéêíóôõúüç]/g, '');
+  if (!clean) return 0;
+  const groups = clean.match(/[aeiouáàâãéêíóôõúü]+/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
 export function computeWordStats(doc: WazzimaWordDocumentV1): WordDocumentStats {
   let fullText = '';
   let paragraphs = 0;
+  let pageBreaks = 0;
 
   for (const blk of doc.blocks) {
     if (blk.type === 'divider') continue;
+    if (blk.type === 'page-break') {
+      pageBreaks += 1;
+      continue;
+    }
+    if (blk.type === 'table') {
+      for (const row of blk.rows || []) {
+        for (const cell of row) {
+          const line = cell.map((r) => r.text).join('');
+          if (line.trim()) fullText += `${line} `;
+        }
+        fullText += '\n';
+      }
+      paragraphs += (blk.rows || []).length;
+      continue;
+    }
     if (blk.type === 'bullet-list' || blk.type === 'numbered-list') {
       const items = blk.items || [];
       paragraphs += items.length;
@@ -864,26 +1128,280 @@ export function computeWordStats(doc: WazzimaWordDocumentV1): WordDocumentStats 
   }
 
   const trimmed = fullText.trim();
-  const words = trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
+  const wordList = trimmed ? trimmed.split(/\s+/).filter(Boolean) : [];
+  const words = wordList.length;
   const plain = fullText.replace(/\n/g, '');
   const chars = plain.length;
   const charsNoSpaces = plain.replace(/\s/g, '').length;
+  const sentenceMatches = trimmed ? trimmed.split(/[.!?]+/).filter((s) => s.trim().length > 0) : [];
+  const sentences = Math.max(words > 0 ? 1 : 0, sentenceMatches.length);
+  const readingMinutes = words > 0 ? Math.max(1, Math.ceil(words / 200)) : 0;
+  const estimatedPages = Math.max(1, pageBreaks + Math.ceil(Math.max(1, words) / 420));
+
+  let readabilityScore = 0;
+  if (words > 0 && sentences > 0) {
+    const syllables = wordList.reduce((acc, w) => acc + estimatePortugueseSyllables(w), 0);
+    // Flesch reading ease adapted for Portuguese (Martins et al.)
+    const raw = 248.835 - 1.015 * (words / sentences) - 84.6 * (syllables / words);
+    readabilityScore = Math.round(Math.min(100, Math.max(0, raw)));
+  }
 
   return {
     words,
     chars,
     charsNoSpaces,
     paragraphs,
+    sentences,
+    readingMinutes,
+    estimatedPages,
+    readabilityScore,
   };
 }
 
-export function normalizeWordJsonFileName(title: string): string {
-  const base = (title || 'documento_word')
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function runsToMarkdown(runs: WordTextRun[] | undefined): string {
+  if (!runs) return '';
+  return runs
+    .map((r) => {
+      let t = r.text;
+      if (!t) return '';
+      if (r.bold) t = `**${t}**`;
+      if (r.italic) t = `*${t}*`;
+      if (r.strike) t = `~~${t}~~`;
+      if (r.href) {
+        const safe = sanitizeSafeHref(r.href);
+        if (safe) t = `[${t}](${safe})`;
+      }
+      return t;
+    })
+    .join('');
+}
+
+export function exportWordDocumentAsMarkdown(doc: WazzimaWordDocumentV1): string {
+  const lines: string[] = [];
+  for (const blk of doc.blocks) {
+    switch (blk.type) {
+      case 'heading1':
+        lines.push(`# ${runsToMarkdown(blk.runs)}\n`);
+        break;
+      case 'heading2':
+        lines.push(`## ${runsToMarkdown(blk.runs)}\n`);
+        break;
+      case 'heading3':
+        lines.push(`### ${runsToMarkdown(blk.runs)}\n`);
+        break;
+      case 'quote':
+        lines.push(`> ${runsToMarkdown(blk.runs)}\n`);
+        break;
+      case 'code':
+        lines.push('```\n' + (blk.runs || []).map((r) => r.text).join('') + '\n```\n');
+        break;
+      case 'divider':
+      case 'page-break':
+        lines.push('---\n');
+        break;
+      case 'bullet-list':
+        (blk.items || []).forEach((it) => lines.push(`- ${runsToMarkdown(it)}`));
+        lines.push('');
+        break;
+      case 'numbered-list':
+        (blk.items || []).forEach((it, idx) => lines.push(`${idx + 1}. ${runsToMarkdown(it)}`));
+        lines.push('');
+        break;
+      case 'table':
+        (blk.rows || []).forEach((row, rIdx) => {
+          lines.push(`| ${row.map((c) => runsToMarkdown(c).replace(/\|/g, '\\|')).join(' | ')} |`);
+          if (rIdx === 0) {
+            lines.push(`| ${row.map(() => '---').join(' | ')} |`);
+          }
+        });
+        lines.push('');
+        break;
+      default:
+        lines.push(`${runsToMarkdown(blk.runs)}\n`);
+    }
+  }
+  return lines.join('\n').trim() + '\n';
+}
+
+export function exportWordDocumentAsPlainText(doc: WazzimaWordDocumentV1): string {
+  const lines: string[] = [];
+  for (const blk of doc.blocks) {
+    if (blk.type === 'divider' || blk.type === 'page-break') {
+      lines.push('----------------------------------------');
+      continue;
+    }
+    if (blk.type === 'bullet-list') {
+      (blk.items || []).forEach((it) => lines.push(`• ${it.map((r) => r.text).join('')}`));
+      continue;
+    }
+    if (blk.type === 'numbered-list') {
+      (blk.items || []).forEach((it, i) => lines.push(`${i + 1}. ${it.map((r) => r.text).join('')}`));
+      continue;
+    }
+    if (blk.type === 'table') {
+      (blk.rows || []).forEach((row) =>
+        lines.push(row.map((c) => c.map((r) => r.text).join('')).join('\t'))
+      );
+      continue;
+    }
+    lines.push((blk.runs || []).map((r) => r.text).join(''));
+  }
+  return lines.join('\n\n').trim() + '\n';
+}
+
+function runsToSafeHtml(runs: WordTextRun[] | undefined): string {
+  if (!runs) return '';
+  return runs
+    .map((r) => {
+      let out = escapeHtmlText(r.text).replace(/\n/g, '<br/>');
+      if (r.bold) out = `<strong>${out}</strong>`;
+      if (r.italic) out = `<em>${out}</em>`;
+      if (r.underline) out = `<u>${out}</u>`;
+      if (r.strike) out = `<s>${out}</s>`;
+      if (r.sup) out = `<sup>${out}</sup>`;
+      if (r.sub) out = `<sub>${out}</sub>`;
+      const styles: string[] = [];
+      const col = sanitizeWordColor(r.color);
+      if (col) styles.push(`color:${col}`);
+      const hi = sanitizeWordColor(r.highlight);
+      if (hi) styles.push(`background-color:${hi}`);
+      if (r.fontFamily) styles.push(`font-family:${getWordFontCssStack(r.fontFamily)}`);
+      if (r.fontSizePt) styles.push(`font-size:${sanitizeWordFontSizePt(r.fontSizePt)}pt`);
+      if (styles.length > 0) out = `<span style="${styles.join(';')}">${out}</span>`;
+      if (r.href) {
+        const safe = sanitizeSafeHref(r.href);
+        if (safe) {
+          out = `<a href="${escapeHtmlText(safe)}" target="_blank" rel="noopener noreferrer">${out}</a>`;
+        }
+      }
+      return out;
+    })
+    .join('');
+}
+
+export function exportWordDocumentAsSafeHtml(doc: WazzimaWordDocumentV1): string {
+  const marginMm = doc.pageMarginMm ?? 18;
+  const lineHeight = doc.lineSpacing ?? 1.5;
+  const bodyParts: string[] = [];
+
+  for (const blk of doc.blocks) {
+    const alignStyle = blk.align && blk.align !== 'left' ? `text-align:${blk.align};` : '';
+    const indentStyle =
+      blk.indentLevel && blk.indentLevel > 0 ? `margin-left:${blk.indentLevel * 24}px;` : '';
+    const styleAttr = alignStyle || indentStyle ? ` style="${alignStyle}${indentStyle}"` : '';
+
+    switch (blk.type) {
+      case 'heading1':
+        bodyParts.push(`<h1${styleAttr}>${runsToSafeHtml(blk.runs)}</h1>`);
+        break;
+      case 'heading2':
+        bodyParts.push(`<h2${styleAttr}>${runsToSafeHtml(blk.runs)}</h2>`);
+        break;
+      case 'heading3':
+        bodyParts.push(`<h3${styleAttr}>${runsToSafeHtml(blk.runs)}</h3>`);
+        break;
+      case 'quote':
+        bodyParts.push(
+          `<blockquote${styleAttr}>${runsToSafeHtml(blk.runs)}</blockquote>`
+        );
+        break;
+      case 'code':
+        bodyParts.push(`<pre>${escapeHtmlText((blk.runs || []).map((r) => r.text).join(''))}</pre>`);
+        break;
+      case 'divider':
+        bodyParts.push('<hr/>');
+        break;
+      case 'page-break':
+        bodyParts.push('<div style="page-break-after:always;"></div>');
+        break;
+      case 'bullet-list':
+        bodyParts.push(
+          `<ul${styleAttr}>${(blk.items || []).map((it) => `<li>${runsToSafeHtml(it)}</li>`).join('')}</ul>`
+        );
+        break;
+      case 'numbered-list':
+        bodyParts.push(
+          `<ol${styleAttr}>${(blk.items || []).map((it) => `<li>${runsToSafeHtml(it)}</li>`).join('')}</ol>`
+        );
+        break;
+      case 'table':
+        bodyParts.push(
+          `<table><tbody>${(blk.rows || [])
+            .map(
+              (row, ri) =>
+                `<tr>${row
+                  .map((c) => {
+                    const t = ri === 0 ? 'th' : 'td';
+                    return `<${t}>${runsToSafeHtml(c)}</${t}>`;
+                  })
+                  .join('')}</tr>`
+            )
+            .join('')}</tbody></table>`
+        );
+        break;
+      default:
+        bodyParts.push(`<p${styleAttr}>${runsToSafeHtml(blk.runs)}</p>`);
+    }
+  }
+
+  const headerHtml =
+    doc.showHeader && doc.headerText
+      ? `<header class="doc-header">${escapeHtmlText(doc.headerText)}</header>`
+      : '';
+  const footerHtml =
+    doc.showFooter && doc.footerText
+      ? `<footer class="doc-footer">${escapeHtmlText(doc.footerText)}</footer>`
+      : '';
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<title>${escapeHtmlText(doc.title)}</title>
+<meta name="author" content="${escapeHtmlText(doc.author)}"/>
+<style>
+  body { font-family: ${getWordFontCssStack(doc.fontFamily)}; font-size: ${doc.fontSizePt}pt; line-height: ${lineHeight}; color: #1e293b; background: #e2e8f0; margin: 0; padding: 24px; }
+  .sheet { background: #fff; max-width: ${doc.pageOrientation === 'landscape' ? '297mm' : '210mm'}; margin: 0 auto; padding: ${marginMm}mm; box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+  .doc-header { border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 16px; font-size: 9pt; color: #64748b; }
+  .doc-footer { border-top: 1px solid #cbd5e1; padding-top: 8px; margin-top: 24px; font-size: 9pt; color: #64748b; text-align: center; }
+  blockquote { border: 1px solid #cbd5e1; background: #f8fafc; padding: 10px 14px; font-style: italic; margin: 12px 0; }
+  pre { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px; font-family: "Liberation Mono", monospace; white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+  th, td { border: 1px solid #94a3b8; padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; font-weight: 600; }
+  @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; max-width: none; } }
+</style>
+</head>
+<body>
+  <article class="sheet">
+    ${headerHtml}
+    ${bodyParts.join('\n    ')}
+    ${footerHtml}
+  </article>
+</body>
+</html>`;
+}
+
+export function normalizeWordFileName(title: string, ext: 'json' | 'html' | 'md' | 'txt' | 'doc'): string {
+  const base = (title || 'documento_writer')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\.json$/i, '')
+    .replace(/\.(json|html|md|txt|doc)$/i, '')
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 95);
-  return `${base || 'documento_word'}.json`;
+  return `${base || 'documento_writer'}.${ext}`;
+}
+
+export function normalizeWordJsonFileName(title: string): string {
+  return normalizeWordFileName(title, 'json');
 }

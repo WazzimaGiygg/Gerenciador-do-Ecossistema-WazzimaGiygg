@@ -44,15 +44,18 @@ import {
   PanelRight,
   Play,
   Plus,
+  Presentation,
   Printer,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   Settings,
+  Shapes,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sigma,
   Square,
   Table2,
   Tag,
@@ -112,6 +115,10 @@ export type DesktopInternalAppId =
   | 'sistema'
   | 'apps'
   | 'word'
+  | 'calc'
+  | 'impress'
+  | 'draw'
+  | 'math'
   | 'paint'
   | 'minesweeper'
   | 'help';
@@ -131,6 +138,10 @@ export type DesktopWindowMode =
   | 'app-sistema'
   | 'app-apps'
   | 'app-word'
+  | 'app-calc'
+  | 'app-impress'
+  | 'app-draw'
+  | 'app-math'
   | 'app-paint'
   | 'app-minesweeper'
   | 'app-help';
@@ -190,12 +201,32 @@ const INTERNAL_APP_META: Record<
     mode: 'app-apps',
   },
   word: {
-    title: 'Editor de Texto Formatado (Word · JSON)',
+    title: 'LibreOffice Writer · Editor de Texto',
     iconKey: 'word-doc',
     mode: 'app-word',
   },
+  calc: {
+    title: 'LibreOffice Calc · Planilhas',
+    iconKey: 'calc-sheet',
+    mode: 'app-calc',
+  },
+  impress: {
+    title: 'LibreOffice Impress · Apresentações',
+    iconKey: 'impress-slides',
+    mode: 'app-impress',
+  },
+  draw: {
+    title: 'LibreOffice Draw · Desenho Vetorial',
+    iconKey: 'draw-vector',
+    mode: 'app-draw',
+  },
+  math: {
+    title: 'LibreOffice Math · Fórmulas',
+    iconKey: 'math-formula',
+    mode: 'app-math',
+  },
   paint: {
-    title: 'Editor de Imagem (Paint · JSON / PNG / JPG / GIF)',
+    title: 'Editor de Imagem (GIMP)',
     iconKey: 'paint-palette',
     mode: 'app-paint',
   },
@@ -235,6 +266,14 @@ function modeToInternalAppId(mode: DesktopWindowMode): DesktopInternalAppId | nu
       return 'apps';
     case 'app-word':
       return 'word';
+    case 'app-calc':
+      return 'calc';
+    case 'app-impress':
+      return 'impress';
+    case 'app-draw':
+      return 'draw';
+    case 'app-math':
+      return 'math';
     case 'app-paint':
       return 'paint';
     case 'app-minesweeper':
@@ -372,6 +411,14 @@ function renderDesktopIcon(iconKey: string, className = 'w-5 h-5'): React.ReactN
     case 'file-text':
     case 'word-doc':
       return <FileText className={className} />;
+    case 'calc-sheet':
+      return <Table2 className={className} />;
+    case 'impress-slides':
+      return <Presentation className={className} />;
+    case 'draw-vector':
+      return <Shapes className={className} />;
+    case 'math-formula':
+      return <Sigma className={className} />;
     case 'folder':
       return <Folder className={className} />;
     case 'apps-folder':
@@ -3373,6 +3420,10 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
               [
                 'apps',
                 'word',
+                'calc',
+                'impress',
+                'draw',
+                'math',
                 'paint',
                 'sheet',
                 'daily',
@@ -5234,18 +5285,50 @@ export const DesktopWorkspaceView: React.FC<DesktopWorkspaceViewProps> = ({
             },
             'tab/word': {
               summary:
-                'Editor de Texto Formatado estilo Word integrado ao sistema operacional, com download e importação de arquivos JSON.',
+                'Editor de texto inspirado no LibreOffice Writer, com barra de menus, régua, tabelas, estilos, navegador e exportação multipadrão.',
               details: [
-                'Formatação completa: estilos de título, fontes, tamanhos, negrito, itálico, sublinhado, cores, alinhamento e listas.',
-                'Os arquivos são baixados em JSON estruturado (wazzima-word-json/v1) para o computador e reimportados no site.',
+                'Inclui localizar/substituir, cabeçalho/rodapé, caracteres especiais, marcas de formatação (¶), legibilidade e inspetor JSON.',
+                'Mantém compatibilidade total com wazzima-word-json/v1 e exporta em JSON, DOC, HTML, Markdown, TXT e PDF.',
+              ],
+            },
+            'tab/calc': {
+              summary:
+                'Planilha eletrônica inspirada no LibreOffice Calc com múltiplas abas, fórmulas EN/PT-BR e gráficos.',
+              details: [
+                'Avaliador seguro de fórmulas (SUM/SOMA, AVERAGE/MEDIA, IF/SE, MIN, MAX, MEDIAN, ROUND, SQRT, etc.) com proteção contra ciclos.',
+                'Suporta formatação numérica (R$, %), ordenação, AutoSoma e importação/exportação CSV e JSON.',
+              ],
+            },
+            'tab/impress': {
+              summary:
+                'Editor de apresentações de slides inspirado no LibreOffice Impress.',
+              details: [
+                'Organizador de slides com 4 layouts, 5 temas visuais, blocos arrastáveis e notas do apresentador.',
+                'Inclui modo apresentação em tela cheia com navegação por teclado e exportação JSON.',
+              ],
+            },
+            'tab/draw': {
+              summary:
+                'Editor vetorial e de fluxogramas SVG inspirado no LibreOffice Draw.',
+              details: [
+                'Formas geométricas, fluxogramas, setas, texto vetorial, mão livre, grade com alinhamento e desfazer/refazer.',
+                'Exporta arquivos SVG vetoriais reais e projetos JSON.',
+              ],
+            },
+            'tab/math': {
+              summary:
+                'Editor de fórmulas e equações matemáticas inspirado no LibreOffice Math.',
+              details: [
+                'Biblioteca de estruturas (frações, raízes, potências, índices), operadores, letras gregas e pré-visualização imediata.',
+                'Permite salvar fórmulas localmente, copiar o código e exportar em .tex.',
               ],
             },
             'tab/paint': {
               summary:
-                'Editor de Imagem estilo MS Paint integrado à pasta Aplicações, com desenho em camadas de operação e exportação multipadrão.',
+                'Editor de Imagem inspirado no GIMP integrado à pasta Aplicações, com camadas, modos de mesclagem e filtros.',
               details: [
-                'Ferramentas de desenho: Lápis, Pincel, Borracha, Balde de tinta, Conta-gotas, Texto, Linha, Retângulo, Elipse e Seleção.',
-                'Exporta para JSON (modelo wazzima-paint-json/v1), PNG, JPG e GIF (GIF89a) e importa modelos ou imagens do computador.',
+                'Ferramentas de pintura e seleção com 16 modos de mesclagem, histograma RGB e histórico clicável.',
+                'Exporta para JSON (modelo wazzima-paint-json/v1), PNG, JPG, WebP e GIF (GIF89a).',
               ],
             },
             'tab/minesweeper': {

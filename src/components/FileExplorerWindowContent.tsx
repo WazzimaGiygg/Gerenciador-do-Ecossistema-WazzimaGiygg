@@ -1114,19 +1114,51 @@ export const FileExplorerWindowContent: React.FC<FileExplorerWindowContentProps>
     }> = [
       {
         appId: 'word',
-        fileName: 'Editor_de_Texto_Word.app',
-        originalName: 'Editor de Texto Formatado (Word)',
-        subtitle: 'Editor estilo Word · Exportação e Importação JSON',
+        fileName: 'LibreOffice_Writer.app',
+        originalName: 'LibreOffice Writer (Texto)',
+        subtitle: 'LibreOffice · Processador de texto JSON/DOC/HTML/MD/TXT',
         description:
-          'Editor de texto formatado completo (estilos, fontes, cores, alinhamento e listas) com download em JSON para o computador e reimportação direta.',
+          'Processador de texto inspirado no LibreOffice Writer com menus, régua, tabelas, estilos, navegador e exportação multipadrão.',
+      },
+      {
+        appId: 'calc',
+        fileName: 'LibreOffice_Calc.app',
+        originalName: 'LibreOffice Calc (Planilhas)',
+        subtitle: 'LibreOffice · Planilha com fórmulas EN/PT-BR e gráficos',
+        description:
+          'Planilha multi-aba com fórmulas, gráficos de barras, ordenação e exportação CSV/JSON.',
+      },
+      {
+        appId: 'impress',
+        fileName: 'LibreOffice_Impress.app',
+        originalName: 'LibreOffice Impress (Apresentações)',
+        subtitle: 'LibreOffice · Slides com temas e tela cheia',
+        description:
+          'Editor de apresentações de slides com temas, notas do apresentador e modo tela cheia.',
+      },
+      {
+        appId: 'draw',
+        fileName: 'LibreOffice_Draw.app',
+        originalName: 'LibreOffice Draw (Vetor)',
+        subtitle: 'LibreOffice · Desenho vetorial e fluxogramas SVG',
+        description:
+          'Editor vetorial SVG com formas geométricas, setas, grade magnética e exportação SVG/JSON.',
+      },
+      {
+        appId: 'math',
+        fileName: 'LibreOffice_Math.app',
+        originalName: 'LibreOffice Math (Fórmulas)',
+        subtitle: 'LibreOffice · Compositor de equações (.tex)',
+        description:
+          'Editor de equações matemáticas com símbolos, pré-visualização imediata e histórico local.',
       },
       {
         appId: 'paint',
-        fileName: 'Editor_de_Imagem_Paint.app',
-        originalName: 'Editor de Imagem (Paint)',
-        subtitle: 'Editor estilo MS Paint · Exportação JSON, PNG, JPG e GIF',
+        fileName: 'Editor_de_Imagem_GIMP.app',
+        originalName: 'Editor de Imagem (GIMP)',
+        subtitle: 'GIMP Studio · Camadas, filtros, JSON/PNG/JPG/WebP/GIF',
         description:
-          'Editor gráfico estilo MS Paint com ferramentas clássicas de desenho, seleção e exportação em JSON (modelo), PNG, JPG e GIF.',
+          'Editor gráfico inspirado no GIMP com camadas, modos de mesclagem, filtros interativos e exportação multipadrão.',
       },
       {
         appId: 'sheet',

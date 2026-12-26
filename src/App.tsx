@@ -147,6 +147,10 @@ import { ThemeIntroOverlay } from './components/ThemeIntroOverlay';
 import { SpreadsheetWindowContent } from './components/SpreadsheetWindowContent';
 import { AppsFolderWindowContent } from './components/AppsFolderWindowContent';
 import { PaintEditorWindowContent } from './components/PaintEditorWindowContent';
+import { LibreCalcWindowContent } from './components/LibreCalcWindowContent';
+import { LibreImpressWindowContent } from './components/LibreImpressWindowContent';
+import { LibreDrawWindowContent } from './components/LibreDrawWindowContent';
+import { LibreMathWindowContent } from './components/LibreMathWindowContent';
 import { WordEditorWindowContent } from './components/WordEditorWindowContent';
 import {
   DEFAULT_DESKTOP_SHORTCUTS,
@@ -253,6 +257,10 @@ function parseWorkspaceRouteFromLocation(): {
       tabParam === 'sistema' ||
       tabParam === 'apps' ||
       tabParam === 'word' ||
+      tabParam === 'calc' ||
+      tabParam === 'impress' ||
+      tabParam === 'draw' ||
+      tabParam === 'math' ||
       tabParam === 'paint' ||
       tabParam === 'minesweeper' ||
       tabParam === 'help'
@@ -3488,6 +3496,14 @@ export default function App() {
             onSaveJsonFile={isAdmin ? handleSaveJsonFile : undefined}
           />
         );
+      case 'calc':
+        return <LibreCalcWindowContent />;
+      case 'impress':
+        return <LibreImpressWindowContent />;
+      case 'draw':
+        return <LibreDrawWindowContent />;
+      case 'math':
+        return <LibreMathWindowContent />;
       case 'paint':
         return (
           <PaintEditorWindowContent

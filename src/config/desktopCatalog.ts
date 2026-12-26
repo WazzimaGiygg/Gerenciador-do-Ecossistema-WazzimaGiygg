@@ -743,19 +743,51 @@ export const DESKTOP_START_LINKS: DesktopMenuLink[] = [
   },
   {
     id: 'internal-word-editor',
-    name: 'Editor de Texto (Word)',
+    name: 'LibreOffice Writer (Texto)',
     url: 'internal://tab/word',
     iconKey: 'word-doc',
     menuTarget: 'menu_iniciar',
-    description: 'Editor de texto formatado estilo Word com exportação e importação em JSON',
+    description: 'Editor de texto estilo LibreOffice Writer com tabelas, régua, estilos e exportação JSON/DOC/HTML/MD/TXT',
+  },
+  {
+    id: 'internal-calc-app',
+    name: 'LibreOffice Calc (Planilha)',
+    url: 'internal://tab/calc',
+    iconKey: 'calc-sheet',
+    menuTarget: 'menu_iniciar',
+    description: 'Planilhas multi-aba com fórmulas (SUM/SOMA, AVERAGE/MEDIA, IF/SE), gráficos e exportação CSV/JSON',
+  },
+  {
+    id: 'internal-impress-app',
+    name: 'LibreOffice Impress (Slides)',
+    url: 'internal://tab/impress',
+    iconKey: 'impress-slides',
+    menuTarget: 'menu_iniciar',
+    description: 'Apresentações de slides com temas, notas do apresentador e modo tela cheia',
+  },
+  {
+    id: 'internal-draw-app',
+    name: 'LibreOffice Draw (Vetor)',
+    url: 'internal://tab/draw',
+    iconKey: 'draw-vector',
+    menuTarget: 'menu_iniciar',
+    description: 'Editor vetorial e de fluxogramas SVG com formas, setas, grade e exportação SVG/JSON',
+  },
+  {
+    id: 'internal-math-app',
+    name: 'LibreOffice Math (Fórmulas)',
+    url: 'internal://tab/math',
+    iconKey: 'math-formula',
+    menuTarget: 'menu_iniciar',
+    description: 'Compositor de fórmulas matemáticas com biblioteca de símbolos e exportação .tex',
   },
   {
     id: 'internal-paint-editor',
-    name: 'Editor de Imagem (Paint)',
+    name: 'Editor de Imagem (GIMP)',
     url: 'internal://tab/paint',
     iconKey: 'paint-palette',
     menuTarget: 'menu_iniciar',
-    description: 'Editor de imagem estilo MS Paint com exportação para JSON (modelo), PNG, JPG e GIF',
+    description: 'Editor de imagem estilo GIMP com camadas, filtros e exportação JSON, PNG, JPG, WebP e GIF',
   },
   {
     id: 'internal-minesweeper',
@@ -1031,19 +1063,51 @@ export const DESKTOP_TOOLS_LINKS: DesktopMenuLink[] = [
   },
   {
     id: 'internal-word-tools',
-    name: 'Editor de Texto Formatado (Word)',
+    name: 'LibreOffice Writer (Texto)',
     url: 'internal://tab/word',
     iconKey: 'word-doc',
     menuTarget: 'ferramentas',
-    description: 'Editor estilo Word com download e importação de arquivos JSON',
+    description: 'Processador de texto estilo LibreOffice Writer com exportação JSON, DOC, HTML, MD e TXT',
+  },
+  {
+    id: 'internal-calc-tools',
+    name: 'LibreOffice Calc (Planilha)',
+    url: 'internal://tab/calc',
+    iconKey: 'calc-sheet',
+    menuTarget: 'ferramentas',
+    description: 'Planilhas multi-aba com fórmulas, gráficos e exportação CSV/JSON',
+  },
+  {
+    id: 'internal-impress-tools',
+    name: 'LibreOffice Impress (Slides)',
+    url: 'internal://tab/impress',
+    iconKey: 'impress-slides',
+    menuTarget: 'ferramentas',
+    description: 'Editor de apresentações de slides com temas e modo tela cheia',
+  },
+  {
+    id: 'internal-draw-tools',
+    name: 'LibreOffice Draw (Vetor)',
+    url: 'internal://tab/draw',
+    iconKey: 'draw-vector',
+    menuTarget: 'ferramentas',
+    description: 'Editor de desenho vetorial e fluxogramas com exportação SVG/JSON',
+  },
+  {
+    id: 'internal-math-tools',
+    name: 'LibreOffice Math (Fórmulas)',
+    url: 'internal://tab/math',
+    iconKey: 'math-formula',
+    menuTarget: 'ferramentas',
+    description: 'Editor de fórmulas matemáticas com símbolos e exportação .tex',
   },
   {
     id: 'internal-paint-tools',
-    name: 'Editor de Imagem (Paint)',
+    name: 'Editor de Imagem (GIMP)',
     url: 'internal://tab/paint',
     iconKey: 'paint-palette',
     menuTarget: 'ferramentas',
-    description: 'Editor de imagem estilo MS Paint com exportação para JSON, PNG, JPG e GIF',
+    description: 'Editor de imagem estilo GIMP com camadas, filtros e exportação PNG/JPG/WebP/GIF/JSON',
   },
   {
     id: 'internal-minesweeper-tools',
@@ -1329,6 +1393,10 @@ export function parseInternalAction(
       tab === 'sistema' ||
       tab === 'apps' ||
       tab === 'word' ||
+      tab === 'calc' ||
+      tab === 'impress' ||
+      tab === 'draw' ||
+      tab === 'math' ||
       tab === 'paint' ||
       tab === 'minesweeper' ||
       tab === 'help'

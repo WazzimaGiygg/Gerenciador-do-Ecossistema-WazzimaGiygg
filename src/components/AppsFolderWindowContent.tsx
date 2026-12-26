@@ -18,7 +18,10 @@ import {
   Network,
   Palette,
   Play,
+  Presentation,
   Search,
+  Shapes,
+  Sigma,
   Table2,
   Upload,
   Users,
@@ -55,6 +58,10 @@ interface FolderAppEntry {
   featured?: boolean;
   iconKey:
     | 'word'
+    | 'calc'
+    | 'impress'
+    | 'draw'
+    | 'math'
     | 'paint'
     | 'files'
     | 'sheet'
@@ -72,23 +79,67 @@ interface FolderAppEntry {
 const FOLDER_APPS_CATALOG: FolderAppEntry[] = [
   {
     id: 'word',
-    fileName: 'Editor_de_Texto_Word.app',
-    title: 'Editor de Texto Formatado (Word)',
+    fileName: 'LibreOffice_Writer.app',
+    title: 'LibreOffice Writer (Texto)',
     category: 'Produtividade',
     description:
-      'Editor estilo Microsoft Word com formatação completa (fontes, cores, títulos, listas, alinhamento) e exportação/importação em JSON.',
-    version: '1.0 · JSON v1',
+      'Processador de texto inspirado no LibreOffice Writer com menus, régua, tabelas, estilos, navegador, legibilidade e exportação JSON/DOC/HTML/MD/TXT.',
+    version: 'LibreOffice · Writer',
     featured: true,
     iconKey: 'word',
   },
   {
-    id: 'paint',
-    fileName: 'Editor_de_Imagem_Paint.app',
-    title: 'Editor de Imagem (Paint)',
+    id: 'calc',
+    fileName: 'LibreOffice_Calc.app',
+    title: 'LibreOffice Calc (Planilhas)',
     category: 'Produtividade',
     description:
-      'Editor gráfico estilo MS Paint com pincéis, formas geométricas, balde de tinta, texto, seleção e exportação para JSON (modelo), PNG, JPG e GIF.',
-    version: '1.0 · Paint',
+      'Planilha multi-aba com fórmulas EN/PT-BR (SUM/SOMA, AVERAGE/MEDIA, IF/SE), gráficos de barras, ordenação e exportação CSV/JSON.',
+    version: 'LibreOffice · Calc',
+    featured: true,
+    iconKey: 'calc',
+  },
+  {
+    id: 'impress',
+    fileName: 'LibreOffice_Impress.app',
+    title: 'LibreOffice Impress (Slides)',
+    category: 'Produtividade',
+    description:
+      'Editor de apresentações com organizador de slides, temas, notas do apresentador e modo tela cheia.',
+    version: 'LibreOffice · Impress',
+    featured: true,
+    iconKey: 'impress',
+  },
+  {
+    id: 'draw',
+    fileName: 'LibreOffice_Draw.app',
+    title: 'LibreOffice Draw (Vetor)',
+    category: 'Produtividade',
+    description:
+      'Editor vetorial e de fluxogramas SVG com formas, setas, texto, grade magnética e exportação SVG/JSON.',
+    version: 'LibreOffice · Draw',
+    featured: true,
+    iconKey: 'draw',
+  },
+  {
+    id: 'math',
+    fileName: 'LibreOffice_Math.app',
+    title: 'LibreOffice Math (Fórmulas)',
+    category: 'Produtividade',
+    description:
+      'Editor de equações e fórmulas matemáticas com biblioteca de símbolos, pré-visualização imediata e exportação .tex.',
+    version: 'LibreOffice · Math',
+    featured: true,
+    iconKey: 'math',
+  },
+  {
+    id: 'paint',
+    fileName: 'Editor_de_Imagem_GIMP.app',
+    title: 'Editor de Imagem (GIMP)',
+    category: 'Produtividade',
+    description:
+      'Editor gráfico inspirado no GIMP com múltiplas camadas, 16 modos de mesclagem, filtros interativos e exportação JSON/PNG/JPG/WebP/GIF.',
+    version: 'GIMP Studio',
     featured: true,
     iconKey: 'paint',
   },
@@ -208,6 +259,14 @@ function renderAppEntryIcon(iconKey: FolderAppEntry['iconKey'], className = 'w-6
   switch (iconKey) {
     case 'word':
       return <FileText className={`${className} text-[#185abd]`} />;
+    case 'calc':
+      return <Table2 className={`${className} text-[#18a303]`} />;
+    case 'impress':
+      return <Presentation className={`${className} text-[#d04a02]`} />;
+    case 'draw':
+      return <Shapes className={`${className} text-[#c99200]`} />;
+    case 'math':
+      return <Sigma className={`${className} text-[#7c3aed]`} />;
     case 'paint':
       return <Palette className={`${className} text-rose-600`} />;
     case 'files':
@@ -406,41 +465,35 @@ export const AppsFolderWindowContent: React.FC<AppsFolderWindowContentProps> = (
           </div>
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900">
-              Suíte de Criação: Editor Word & Editor Paint (JSON / PNG / JPG / GIF)
+              Suíte LibreOffice & Estúdio Gráfico
             </h2>
             <p className="text-xs text-slate-600">
-              Crie textos formatados no Word ou ilustrações no Paint, baixe modelos em JSON para o
-              computador e exporte imagens em PNG, JPG ou GIF.
+              Writer (texto), Calc (planilhas), Impress (slides), Draw (vetores), Math (fórmulas) e editor GIMP integrados.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onOpenWordWithDocument(undefined)}
-            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-[#185abd] hover:bg-[#144ba0] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>Abrir Word</span>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button type="button" onClick={() => onOpenWordWithDocument(undefined)} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-[#185abd] hover:bg-[#144ba0] rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <FileText className="w-3.5 h-3.5" /><span>Writer</span>
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenPaintWithProject ? onOpenPaintWithProject(undefined) : onOpenApp('paint')
-            }
-            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Palette className="w-3.5 h-3.5" />
-            <span>Abrir Paint</span>
+          <button type="button" onClick={() => onOpenApp('calc')} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-[#18a303] hover:bg-[#148602] rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Table2 className="w-3.5 h-3.5" /><span>Calc</span>
           </button>
-          <button
-            type="button"
-            onClick={() => importInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-[#185abd]" />
-            <span>Importar .json</span>
+          <button type="button" onClick={() => onOpenApp('impress')} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-[#d04a02] hover:bg-[#b54002] rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Presentation className="w-3.5 h-3.5" /><span>Impress</span>
+          </button>
+          <button type="button" onClick={() => onOpenApp('draw')} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-[#c99200] hover:bg-[#ad7d00] rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Shapes className="w-3.5 h-3.5" /><span>Draw</span>
+          </button>
+          <button type="button" onClick={() => onOpenApp('math')} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-[#7c3aed] hover:bg-[#6d28d9] rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Sigma className="w-3.5 h-3.5" /><span>Math</span>
+          </button>
+          <button type="button" onClick={() => (onOpenPaintWithProject ? onOpenPaintWithProject(undefined) : onOpenApp('paint'))} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Palette className="w-3.5 h-3.5" /><span>GIMP</span>
+          </button>
+          <button type="button" onClick={() => importInputRef.current?.click()} className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+            <Upload className="w-3.5 h-3.5 text-[#185abd]" /><span>.json</span>
           </button>
         </div>
       </div>

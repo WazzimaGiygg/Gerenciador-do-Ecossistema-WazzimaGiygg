@@ -151,22 +151,13 @@ const TRACKING_PARAM_SET = new Set<string>(
 );
 
 const ALLOWED_AI_STUDIO_FRAME_HOST_REGEX =
-  /^(?:aistudio\.google\.com|makersuite\.google\.com|(?:[a-z0-9-]+\.)+aistudio\.google\.com|(?:[a-z0-9-]+\.)+usercontent\.goog|(?:[a-z0-9-]+\.)+googleusercontent\.com)$/i;
+  /^(?:aistudio\.google\.com|makersuite\.google\.com|(?:[a-z0-9-]+\.)+aistudio\.google\.com|(?:[a-z0-9-]+\.)+scf\.usercontent\.goog|(?:[a-z0-9-]+\.)+aistudio\.usercontent\.goog)$/i;
 
-export function isAllowedAiStudioFrameOrigin(
-  originOrUrl: string,
-  currentOrigin?: string
-): boolean {
+export function isAllowedAiStudioFrameOrigin(originOrUrl: string): boolean {
   if (!originOrUrl || originOrUrl === 'null') return false;
-  if (currentOrigin && currentOrigin !== 'null' && originOrUrl === currentOrigin) {
-    return true;
-  }
   try {
     const parsed = new URL(originOrUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    if (currentOrigin && currentOrigin !== 'null' && parsed.origin === currentOrigin) {
-      return true;
-    }
+    if (parsed.protocol !== 'https:') return false;
     return ALLOWED_AI_STUDIO_FRAME_HOST_REGEX.test(parsed.hostname);
   } catch {
     return false;
@@ -1000,19 +991,10 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
   }
 
   if (isEmbeddedFrame) {
-    let isSameOriginTop = false;
-    try {
-      isSameOriginTop = Boolean(
-        window.top && loc.origin !== 'null' && window.top.location.origin === loc.origin
-      );
-    } catch {
-      isSameOriginTop = false;
-    }
-
     if (loc.ancestorOrigins && loc.ancestorOrigins.length > 0) {
       for (let i = 0; i < loc.ancestorOrigins.length; i += 1) {
         const ancestorOrigin = loc.ancestorOrigins[i];
-        if (!isAllowedAiStudioFrameOrigin(ancestorOrigin, loc.origin)) {
+        if (!isAllowedAiStudioFrameOrigin(ancestorOrigin)) {
           return {
             allowed: false,
             reason: `${CHRONUS_DENIED_MESSAGE} (Incorporação em iframe bloqueada: este site só pode ser exibido diretamente ou no Google AI Studio)`,
@@ -1021,9 +1003,9 @@ export function evaluateTrackingProtection(): TrackingProtectionResult {
           };
         }
       }
-    } else if (!isSameOriginTop) {
+    } else {
       const parentReferrer = typeof document !== 'undefined' ? document.referrer || '' : '';
-      if (!isAllowedAiStudioFrameOrigin(parentReferrer, loc.origin)) {
+      if (!isAllowedAiStudioFrameOrigin(parentReferrer)) {
         return {
           allowed: false,
           reason: `${CHRONUS_DENIED_MESSAGE} (Incorporação em iframe bloqueada: origem pai não autorizada fora do Google AI Studio)`,
@@ -1381,10 +1363,8 @@ export function installAntiTrackingShield(): AntiTrackingSnapshot {
       window.self !== window.top &&
       ((ancestors &&
         ancestors.length > 0 &&
-        Array.from(ancestors).every((origin) =>
-          isAllowedAiStudioFrameOrigin(origin, window.location.origin)
-        )) ||
-        isAllowedAiStudioFrameOrigin(document.referrer || '', window.location.origin));
+        Array.from(ancestors).every((origin) => isAllowedAiStudioFrameOrigin(origin))) ||
+        isAllowedAiStudioFrameOrigin(document.referrer || ''));
 
     if (!isAiStudioFrame) {
       if (window.name && window.name !== OWN_WINDOW_MARKER) {
